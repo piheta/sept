@@ -1,0 +1,478 @@
+package store
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/piheta/sept/internal/identity"
+)
+
+const server = "room"
+
+func newStore(t *testing.T, name, owner string) *Store {
+	t.Helper()
+	dir := t.TempDir()
+	id, err := identity.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.SetName(name); err != nil {
+		t.Fatal(err)
+	}
+	if owner == "" {
+		owner = id.Key()
+	}
+	if err := s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: owner, Secret: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func add(t *testing.T, s *Store, e Entry) Signed {
+	t.Helper()
+	signed, err := s.Append(server, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func receive(t *testing.T, s *Store, entries ...Signed) {
+	t.Helper()
+	for _, e := range entries {
+		if _, _, err := s.Receive(server, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func page(t *testing.T, s *Store) []Message {
+	t.Helper()
+	m, err := s.Messages(server, "general", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// Members receive the same entries in different orders, and must still end up
+// looking at the same conversation.
+func TestOrderDoesNotMatter(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+
+	log := []Signed{
+		add(t, alice, Entry{Kind: KindServer, Name: "Renamed"}),
+		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
+		add(t, alice, Entry{Kind: KindText, Channel: "general", Name: "Alice", Text: "first"}),
+		add(t, alice, Entry{Kind: KindText, Channel: "general", Name: "Alice", Text: "second"}),
+	}
+	receive(t, bob, log...)
+	time.Sleep(10 * time.Millisecond) // Alice's entries are a millisecond apart, even if written at once
+	first, second := page(t, alice)[0].ID, page(t, alice)[1].ID
+	log = append(log,
+		add(t, bob, Entry{Kind: KindText, Channel: "general", Name: "Bob", Text: "reply", Target: first}),
+		add(t, bob, Entry{Kind: KindReact, Target: first, Emote: "KEKW"}),
+		add(t, bob, Entry{Kind: KindReact, Target: second, Emote: "KEKW"}),
+		add(t, bob, Entry{Kind: KindReact, Target: second, Emote: "KEKW", Off: true}),
+		add(t, bob, Entry{Kind: KindEdit, Target: first, Text: "not Bob's to edit"}),
+		add(t, alice, Entry{Kind: KindEdit, Target: first, Text: "first, edited"}),
+		add(t, alice, Entry{Kind: KindEdit, Target: first, Text: "first, edited twice"}),
+		add(t, alice, Entry{Kind: KindDelete, Target: second}),
+		add(t, alice, Entry{Kind: KindChannel, Channel: "later", Name: "later", Type: "voice"}),
+		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "lobby", Type: "text"}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartPicture, Data: picture(t, 10, 10)}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartAbout, Text: "older"}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartAbout, Text: "newer"}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartPicture, Data: picture(t, 20, 20)}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartBackground, Data: picture(t, 30, 10)}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartBackground}),
+	)
+
+	type view struct {
+		Messages []Message
+		Channels []Channel
+		Name     string
+		Bob      Member
+	}
+	look := func(s *Store) view {
+		v := view{Messages: page(t, s)}
+		for i := range v.Messages {
+			v.Messages[i].Pending = false
+		}
+		servers, err := s.Servers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Name = servers[0].Name
+		if v.Channels, err = s.Channels(server); err != nil {
+			t.Fatal(err)
+		}
+		for i := range v.Channels {
+			v.Channels[i].Unread = 0
+		}
+		members, err := s.Members(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range members {
+			if m.Key == bob.id.Key() {
+				v.Bob = m
+			}
+		}
+		return v
+	}
+
+	receive(t, alice, log...)
+	want := look(alice)
+	if len(want.Messages) != 2 || want.Messages[0].Text != "first, edited twice" || !want.Messages[0].Edited {
+		t.Fatalf("unexpected conversation: %+v", want.Messages)
+	}
+	if r := want.Messages[1].Reply; r == nil || r.Text != "first, edited twice" || r.Name != "Alice" {
+		t.Fatalf("unexpected quote: %+v", r)
+	}
+	if want.Name != "Renamed" || want.Channels[0].Name != "lobby" {
+		t.Fatalf("unexpected server: %q %+v", want.Name, want.Channels)
+	}
+	if want.Bob.Name != "Bob" || want.Bob.Profile != (Profile{Picture: pictureID(picture(t, 20, 20), nil), About: "newer"}) {
+		t.Fatalf("unexpected profile: %+v", want.Bob)
+	}
+
+	for range 25 {
+		rand.Shuffle(len(log), func(i, j int) { log[i], log[j] = log[j], log[i] })
+		carol := newStore(t, "Carol", alice.id.Key())
+		receive(t, carol, log...)
+		receive(t, carol, log...) // duplicates are harmless
+		if got := look(carol); !reflect.DeepEqual(got, want) {
+			t.Fatalf("order changed the outcome\n got %+v\nwant %+v", got, want)
+		}
+	}
+}
+
+func TestRejectsForgeries(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	mallory := newStore(t, "Mallory", alice.id.Key())
+
+	genuine := add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "hello"})
+	if padded := (Entry{Author: alice.id.Key() + "\n", Kind: KindText, Channel: "general", Text: "hi"}); true {
+		signed, err := sign(alice.id, server, padded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := mallory.Receive(server, signed); err == nil {
+			t.Error("accepted a second spelling of the same key")
+		}
+	}
+	tampered := genuine
+	tampered.Body = []byte(string(genuine.Body[:len(genuine.Body)-2]) + ` }`)
+	if _, _, err := mallory.Receive(server, tampered); err == nil {
+		t.Error("accepted a changed body")
+	}
+	if _, _, err := mallory.Receive("another room", genuine); err == nil {
+		t.Error("accepted an entry replayed from another server")
+	}
+
+	forged, err := sign(mallory.id, server, Entry{Author: alice.id.Key(), Kind: KindText, Channel: "general", Text: "I am Alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := alice.Receive(server, forged); err == nil {
+		t.Error("accepted an entry signed by someone else")
+	}
+
+	// Validly signed, but only the owner may manage the server.
+	receive(t, alice,
+		add(t, mallory, Entry{Kind: KindChannel, Channel: "evil", Name: "evil", Type: "text"}),
+		add(t, mallory, Entry{Kind: KindServer, Name: "Mallory's"}))
+	channels, _ := alice.Channels(server)
+	servers, _ := alice.Servers()
+	if len(channels) != 0 || servers[0].Name != "Test" {
+		t.Errorf("a member changed the server: %+v %+v", channels, servers)
+	}
+}
+
+// Two members with different parts of the history both end up with all of it.
+func TestComparing(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	var log []Signed
+	for i := range 600 {
+		e := Entry{Kind: KindText, Channel: "general", Text: fmt.Sprint(i)}
+		log = append(log, add(t, alice, e))
+		if i%3 == 0 {
+			add(t, bob, e)
+		}
+	}
+	receive(t, bob, log[:300]...)
+
+	digests := func() (a, b []byte) {
+		t.Helper()
+		a, err := alice.Digest(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err = bob.Digest(server); err != nil {
+			t.Fatal(err)
+		}
+		return a, b
+	}
+	differing := Differing(digests())
+	if len(differing) < 100 {
+		t.Fatalf("only %d buckets differ", len(differing))
+	}
+	give := func(from, to *Store) {
+		t.Helper()
+		lists, err := from.IDs(server, differing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all []string
+		for _, ids := range lists {
+			all = append(all, ids...)
+		}
+		for {
+			lacking, err := to.Lacking(server, all)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(lacking) == 0 {
+				return
+			}
+			entries, err := from.Entries(server, lacking, 4000)
+			if err != nil || len(entries) == 0 || len(entries) > 50 {
+				t.Fatalf("got %d entries, %v", len(entries), err)
+			}
+			receive(t, to, entries...)
+		}
+	}
+	give(alice, bob)
+	give(bob, alice)
+	if differing = Differing(digests()); len(differing) != 0 {
+		t.Errorf("%d buckets still differ", len(differing))
+	}
+	a, _ := alice.Messages(server, "general", "", 1000)
+	b, _ := bob.Messages(server, "general", "", 1000)
+	if len(a) != 800 || len(b) != 800 {
+		t.Errorf("Alice has %d messages and Bob %d, want 800", len(a), len(b))
+	}
+}
+
+func TestUnreadAndUnsent(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	receive(t, bob,
+		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
+		add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "one"}),
+		add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "hey @[Bob" + MentionOf(bob.id.Key())}))
+
+	old, err := sign(alice.id, server, Entry{Author: alice.id.Key(), SentAt: time.Now().Add(-time.Hour).UnixMilli(),
+		Kind: KindText, Channel: "general", Text: "before Bob joined"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receive(t, bob, old)
+
+	check := func(unread, mentions int) {
+		t.Helper()
+		c, err := bob.Channels(server)
+		if err != nil || len(c) != 1 || c[0].Unread != unread || c[0].Mentions != mentions {
+			t.Errorf("channels = %+v, %v; want %d unread, %d mentions", c, err, unread, mentions)
+		}
+	}
+	check(2, 1)
+	if err := bob.MarkRead(server, "general"); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 0)
+
+	add(t, bob, Entry{Kind: KindText, Channel: "general", Text: "mine"})
+	check(0, 0)
+	unsent, seqs, err := bob.Unsent(server, 10)
+	if err != nil || len(unsent) != 1 {
+		t.Fatalf("unsent = %v, %v", unsent, err)
+	}
+	last := func() Message { m := page(t, bob); return m[len(m)-1] }
+	if !last().Pending {
+		t.Error("an unsent message should be pending")
+	}
+	if err := bob.MarkSent(server, seqs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if last().Pending {
+		t.Error("a sent message should not be pending")
+	}
+}
+
+func TestPagingAndSearch(t *testing.T) {
+	s := newStore(t, "Alice", "")
+	add(t, s, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"})
+	for _, text := range []string{"a 100% b", "a 100 b", "c", "d", "e"} {
+		add(t, s, Entry{Kind: KindText, Channel: "general", Text: text})
+	}
+	var seen []string
+	for before := ""; ; {
+		m, err := s.Messages(server, "general", before, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m) == 0 {
+			break
+		}
+		for i := len(m) - 1; i >= 0; i-- {
+			seen = append(seen, m[i].ID)
+		}
+		before = m[0].ID
+	}
+	if len(seen) != 5 {
+		t.Errorf("paged through %d messages, want 5", len(seen))
+	}
+	found, err := s.Search(server, "100%", 10)
+	if err != nil || len(found) != 1 || found[0].Text != "a 100% b" {
+		t.Errorf("search = %+v, %v", found, err)
+	}
+}
+
+func TestValidation(t *testing.T) {
+	s := newStore(t, "Alice", "")
+	for name, e := range map[string]Entry{
+		"empty text":      {Kind: KindText, Channel: "general", Text: "  \n"},
+		"no channel":      {Kind: KindText, Text: "x"},
+		"too long":        {Kind: KindText, Channel: "general", Text: string(make([]rune, MaxText+1))},
+		"unnamed channel": {Kind: KindChannel, Channel: "x", Type: "text"},
+		"odd channel":     {Kind: KindChannel, Channel: "x", Name: "x", Type: "video"},
+	} {
+		if _, err := s.Append(server, e); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := open(server, Signed{Body: json.RawMessage(`{`)}); err == nil {
+		t.Error("malformed entry was accepted")
+	}
+}
+
+// handmade signs a body as it is, the way a changed app could.
+func handmade(t *testing.T, id *identity.Identity, fields string) Signed {
+	t.Helper()
+	body := fmt.Appendf(nil, `{"author":%q,"at":%d,"channel":"general",%s}`, id.Key(), time.Now().UnixMilli(), fields)
+	if !json.Valid(body) {
+		t.Fatal("not JSON")
+	}
+	return Signed{Body: body, Sig: id.Sign(entryContext, []byte(server), body)}
+}
+
+// Nobody can make a channel unreadable with an entry that looks fine to some
+// parsers and not to others.
+func TestOddEntries(t *testing.T) {
+	deep := strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
+	for name, fields := range map[string]string{
+		"deep":      `"kind":"text","text":"hi","x":` + deep,
+		"two lists": `"kind":"text","text":"hi","files":"odd","Files":[]`,
+		"bad file":  `"kind":"text","text":"hi","files":[{"size":"big"}],"FILES":null`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t, "Alice", "")
+			mallory, err := identity.Load(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			odd := handmade(t, mallory, fields)
+			_, _, _ = s.Receive(server, odd) // taken or refused, both are fine
+			add(t, s, Entry{Kind: KindText, Channel: "general", Text: "a reply", Target: odd.ID(server)})
+			if _, err := s.Messages(server, "general", "", 100); err != nil {
+				t.Errorf("the channel can't be read: %v", err)
+			}
+		})
+	}
+}
+
+func TestFileValidation(t *testing.T) {
+	s := newStore(t, "Alice", "")
+	good := File{Name: "a.png", Type: "image/png", Size: PieceSize + 1, Key: make([]byte, 32), Hashes: make([]byte, 64)}
+	for what, change := range map[string]func(*File){
+		"":                  func(*File) {},
+		"no name":           func(f *File) { f.Name = "" },
+		"a path as a name":  func(f *File) { f.Name = "../a" },
+		"a reversed name":   func(f *File) { f.Name = "a\u202egnp.exe" },
+		"empty":             func(f *File) { f.Size, f.Hashes = 0, nil },
+		"too large":         func(f *File) { f.Size, f.Hashes = MaxFileSize+1, make([]byte, 32*Pieces(MaxFileSize+1)) },
+		"a missing piece":   func(f *File) { f.Hashes = f.Hashes[:32] },
+		"a short key":       func(f *File) { f.Key = f.Key[:16] },
+		"a negative height": func(f *File) { f.Height = -1 },
+	} {
+		f := good
+		change(&f)
+		_, err := s.Append("room", Entry{Kind: KindText, Channel: "general", Files: []File{f}})
+		if (err == nil) != (what == "") {
+			t.Errorf("%q: %v", what, err)
+		}
+	}
+	if _, err := s.Append("room", Entry{Kind: KindText, Channel: "general", Files: make([]File, MaxFiles+1)}); err == nil {
+		t.Error("too many files were accepted")
+	}
+
+	// The largest message there can be still has to reach the others.
+	huge := good
+	huge.Name, huge.Size, huge.Hashes = strings.Repeat("ø", 100), MaxFileSize, bytes.Repeat([]byte{255}, 32*Pieces(MaxFileSize))
+	signed, err := s.Append("room", Entry{
+		Kind: KindText, Channel: "general", Text: strings.Repeat("<", MaxText), Files: slices.Repeat([]File{huge}, MaxFiles),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open("room", signed); err != nil {
+		t.Errorf("%d bytes: %v", len(signed.Body), err)
+	}
+}
+
+func TestFileNames(t *testing.T) {
+	long := strings.Repeat("x", 300) + ".jpeg"
+	for in, want := range map[string]string{
+		"photo.png": "photo.png", "": "file", "..": "file", " a. ": "a", "a/b\\c:d": "a_b_c_d", "sommerferie ☀️.jpg": "sommerferie ☀️.jpg",
+		"line\nbreak": "linebreak", long: long[:80] + "…" + long[len(long)-19:],
+	} {
+		got := CleanFileName(in)
+		if got != want || CleanFileName(got) != got {
+			t.Errorf("%q became %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestClocks(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	at := func(ahead time.Duration) Signed {
+		signed, err := sign(alice.id, server, Entry{Author: alice.id.Key(),
+			SentAt: time.Now().Add(ahead).UnixMilli(), Kind: KindText, Channel: "general", Text: "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	if _, _, err := bob.Receive(server, at(48*time.Hour)); err == nil {
+		t.Error("accepted a message from the day after tomorrow")
+	}
+	if _, _, err := bob.Receive(server, at(math.MaxInt64)); err == nil {
+		t.Error("accepted a message from the end of time")
+	}
+
+	// Alice's clock was an hour ahead. New messages still come after old ones.
+	receive(t, alice, at(time.Hour))
+	add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "newer"})
+	add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "newest"})
+	if m := page(t, alice); m[1].Text != "newer" || m[2].Text != "newest" || m[1].SentAt == m[2].SentAt {
+		t.Errorf("got %+v", m)
+	}
+}
