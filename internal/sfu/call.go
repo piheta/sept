@@ -1,0 +1,403 @@
+package sfu
+
+import (
+	"errors"
+	"log/slog"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
+)
+
+var validID = regexp.MustCompile(`^[A-Za-z0-9{}_-]{1,64}$`)
+
+// MaxShares limits how many microphones and screens one participant can send.
+const MaxShares = 8
+
+// Call is a set of peers who can receive each other's streams.
+type Call struct {
+	sfu *SFU
+
+	mu    sync.Mutex
+	peers map[*Peer]struct{}
+}
+
+func (s *SFU) NewCall() *Call {
+	return &Call{sfu: s, peers: map[*Peer]struct{}{}}
+}
+
+// share is a microphone or screen. Its id doubles as the WebRTC stream id.
+type share struct {
+	id     string
+	always bool // sent to everyone without asking, as microphones are
+	active bool
+	tracks []*track
+}
+
+// track is one incoming RTP stream and the copy that is fanned out.
+type track struct {
+	owner *Peer
+	out   *webrtc.TrackLocalStaticRTP
+	ssrc  webrtc.SSRC
+	video bool
+
+	mu      sync.Mutex
+	last    time.Time
+	waiting bool
+}
+
+// Peer is one participant. It has a connection for what it sends and another
+// for what it receives, so the two can be renegotiated independently.
+type Peer struct {
+	call  *Call
+	offer func(sdp string)
+	pub   *webrtc.PeerConnection
+	sub   *webrtc.PeerConnection
+
+	// Guarded by call.mu.
+	shares  map[string]*share
+	watched map[string]bool
+	gone    bool
+
+	// subMu serialises changes to sub. Lock it before call.mu, never after.
+	subMu    sync.Mutex
+	senders  map[*track]*webrtc.RTPSender
+	fresh    []*track // added since the last offer
+	awaiting bool     // an offer is out and unanswered
+	dirty    bool     // something changed in the meantime
+}
+
+// Join adds a peer. offer is called with SDP whenever the streams sent to this
+// peer change, and the reply belongs in Answer.
+func (c *Call) Join(offer func(sdp string)) (*Peer, error) {
+	pub, err := c.sfu.api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return nil, err
+	}
+	sub, err := c.sfu.api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		pub.Close()
+		return nil, err
+	}
+	p := &Peer{
+		call: c, offer: offer, pub: pub, sub: sub,
+		shares: map[string]*share{}, watched: map[string]bool{}, senders: map[*track]*webrtc.RTPSender{},
+	}
+	pub.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) { p.receive(remote) })
+	sub.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state == webrtc.PeerConnectionStateConnected {
+			p.refreshVideo()
+		}
+	})
+
+	c.mu.Lock()
+	c.peers[p] = struct{}{}
+	c.mu.Unlock()
+	go p.sync()
+	return p, nil
+}
+
+// Close removes the peer and everything it was sharing.
+func (p *Peer) Close() {
+	c := p.call
+	c.mu.Lock()
+	if p.gone {
+		c.mu.Unlock()
+		return
+	}
+	p.gone = true
+	delete(c.peers, p)
+	c.mu.Unlock()
+
+	if err := errors.Join(p.pub.Close(), p.sub.Close()); err != nil {
+		slog.Debug("close peer", "error", err)
+	}
+	c.sync()
+}
+
+// Publish announces a share whose media arrives on the stream with the same id.
+// Publishing an id again after Unpublish resumes it without renegotiation.
+func (p *Peer) Publish(id string, always bool) error {
+	if !validID.MatchString(id) {
+		return errors.New("invalid share id")
+	}
+	c := p.call
+	c.mu.Lock()
+	for other := range c.peers {
+		if other != p && other.shares[id] != nil {
+			c.mu.Unlock()
+			return errors.New("that share id is taken")
+		}
+	}
+	s := p.shares[id]
+	if s == nil {
+		if len(p.shares) >= MaxShares {
+			c.mu.Unlock()
+			return errors.New("too many shares")
+		}
+		s = &share{id: id, always: always}
+		p.shares[id] = s
+	}
+	if s.always != always {
+		c.mu.Unlock()
+		return errors.New("a microphone can't become a screen")
+	}
+	s.active = true
+	c.mu.Unlock()
+	c.sync()
+	return nil
+}
+
+func (p *Peer) Unpublish(id string) {
+	p.call.mu.Lock()
+	if s := p.shares[id]; s != nil {
+		s.active = false
+	}
+	p.call.mu.Unlock()
+	p.call.sync()
+}
+
+// Watch replaces the set of screens sent to this peer.
+func (p *Peer) Watch(ids []string) {
+	p.call.mu.Lock()
+	p.watched = make(map[string]bool, len(ids))
+	for _, id := range ids {
+		p.watched[id] = true
+	}
+	p.call.mu.Unlock()
+	p.sync()
+}
+
+// Offer handles SDP for what the peer sends, and returns the answer.
+func (p *Peer) Offer(sdp string) (string, error) {
+	if err := p.pub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
+		return "", err
+	}
+	answer, err := p.pub.CreateAnswer(nil)
+	if err != nil {
+		return "", err
+	}
+	return describe(p.pub, answer)
+}
+
+// Answer handles the reply to an SDP offer for what the peer receives.
+func (p *Peer) Answer(sdp string) error {
+	p.subMu.Lock()
+	if !p.awaiting {
+		p.subMu.Unlock()
+		return errors.New("unexpected answer")
+	}
+	if err := p.sub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
+		p.subMu.Unlock()
+		return err
+	}
+	fresh, again := p.fresh, p.dirty
+	p.fresh, p.awaiting, p.dirty = nil, false, false
+	p.subMu.Unlock()
+
+	for _, t := range fresh {
+		t.requestKeyframe()
+	}
+	if again {
+		p.sync()
+	}
+	return nil
+}
+
+// describe applies a local description and returns it with our candidates in
+// it. Gathering is instant, because all connections share known sockets.
+func describe(pc *webrtc.PeerConnection, desc webrtc.SessionDescription) (string, error) {
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(desc); err != nil {
+		return "", err
+	}
+	select {
+	case <-gathered:
+	case <-time.After(5 * time.Second):
+		return "", errors.New("timed out gathering addresses")
+	}
+	return pc.LocalDescription().SDP, nil
+}
+
+// receive copies packets from a publisher to all of its subscribers.
+func (p *Peer) receive(remote *webrtc.TrackRemote) {
+	p.call.mu.Lock()
+	s := p.shares[remote.StreamID()]
+	video := remote.Kind() == webrtc.RTPCodecTypeVideo
+	// One track of each kind, and microphones don't have a picture: they reach
+	// people who never asked for it.
+	if s == nil || p.gone || (video && s.always) || slices.ContainsFunc(s.tracks, func(t *track) bool { return t.video == video }) {
+		p.call.mu.Unlock()
+		slog.Debug("ignoring unannounced track", "stream", remote.StreamID())
+		return
+	}
+	out, err := webrtc.NewTrackLocalStaticRTP(remote.Codec().RTPCodecCapability, remote.Kind().String(), s.id)
+	if err != nil {
+		p.call.mu.Unlock()
+		slog.Error("forward track", "error", err)
+		return
+	}
+	t := &track{owner: p, out: out, ssrc: remote.SSRC(), video: video}
+	s.tracks = append(s.tracks, t)
+	p.call.mu.Unlock()
+	p.call.sync()
+
+	buf := make([]byte, 1600)
+	var packet rtp.Packet
+	for {
+		n, _, err := remote.Read(buf)
+		if err != nil {
+			return // the publisher left
+		}
+		if err := packet.Unmarshal(buf[:n]); err != nil {
+			continue
+		}
+		// Extension ids are negotiated per connection, so the publisher's would
+		// mean something else to a subscriber.
+		packet.Extension, packet.Extensions = false, nil
+		if err := out.WriteRTP(&packet); err != nil {
+			slog.Debug("forward packet", "error", err)
+		}
+	}
+}
+
+// keyframeInterval bounds how often viewers can make a publisher send a full
+// picture, which is expensive for everyone watching.
+const keyframeInterval = 750 * time.Millisecond
+
+func (t *track) requestKeyframe() {
+	if !t.video {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.waiting {
+		return
+	}
+	send := func() {
+		t.last = time.Now()
+		_ = t.owner.pub.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(t.ssrc)}})
+	}
+	wait := keyframeInterval - time.Since(t.last)
+	if wait <= 0 {
+		send()
+		return
+	}
+	t.waiting = true
+	time.AfterFunc(wait, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.waiting = false
+		send()
+	})
+}
+
+func (p *Peer) refreshVideo() {
+	p.subMu.Lock()
+	defer p.subMu.Unlock()
+	for t := range p.senders {
+		t.requestKeyframe()
+	}
+}
+
+// sync brings every peer's received streams up to date.
+func (c *Call) sync() {
+	c.mu.Lock()
+	peers := make([]*Peer, 0, len(c.peers))
+	for p := range c.peers {
+		peers = append(peers, p)
+	}
+	c.mu.Unlock()
+	for _, p := range peers {
+		go p.sync()
+	}
+}
+
+func (p *Peer) wanted() (tracks []*track, gone bool) {
+	p.call.mu.Lock()
+	defer p.call.mu.Unlock()
+	for other := range p.call.peers {
+		if other == p {
+			continue
+		}
+		for _, s := range other.shares {
+			if s.active && (s.always || p.watched[s.id]) {
+				tracks = append(tracks, s.tracks...)
+			}
+		}
+	}
+	return tracks, p.gone
+}
+
+func (p *Peer) sync() {
+	p.subMu.Lock()
+	defer p.subMu.Unlock()
+	if p.awaiting {
+		p.dirty = true
+		return
+	}
+	want, gone := p.wanted()
+	if gone {
+		return
+	}
+
+	changed := false
+	for t, sender := range p.senders {
+		if !slices.Contains(want, t) {
+			if err := p.sub.RemoveTrack(sender); err != nil {
+				slog.Debug("remove track", "error", err)
+			}
+			delete(p.senders, t)
+			changed = true
+		}
+	}
+	for _, t := range want {
+		if p.senders[t] != nil {
+			continue
+		}
+		sender, err := p.sub.AddTrack(t.out)
+		if err != nil {
+			slog.Error("add track", "error", err)
+			continue
+		}
+		p.senders[t] = sender
+		p.fresh = append(p.fresh, t)
+		changed = true
+		go listen(sender, t)
+	}
+	if !changed {
+		return
+	}
+
+	offer, err := p.sub.CreateOffer(nil)
+	if err == nil {
+		var sdp string
+		if sdp, err = describe(p.sub, offer); err == nil {
+			p.awaiting = true
+			p.offer(sdp)
+			return
+		}
+	}
+	slog.Error("offer streams", "error", err)
+}
+
+// listen passes a viewer's requests for a fresh picture on to the publisher.
+// Reading is also what drives retransmission of lost packets.
+func listen(sender *webrtc.RTPSender, t *track) {
+	for {
+		packets, _, err := sender.ReadRTCP()
+		if err != nil {
+			return
+		}
+		for _, packet := range packets {
+			switch packet.(type) {
+			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+				t.requestKeyframe()
+			}
+		}
+	}
+}

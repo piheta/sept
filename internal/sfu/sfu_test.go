@@ -1,0 +1,448 @@
+package sfu
+
+import (
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
+
+	"github.com/piheta/sept/internal/direct"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	c, err := net.ListenUDP("udp", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port
+}
+
+func newSFU(t *testing.T) *SFU {
+	t.Helper()
+	s, err := New(Config{Port: freePort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// stream counts what a client receives for one share.
+type stream struct {
+	packets, bytes, lost atomic.Int64
+}
+
+// client stands in for the app's side of a call.
+type client struct {
+	t        *testing.T
+	peer     *Peer
+	pub, sub *webrtc.PeerConnection
+	plis     atomic.Int64
+	left     atomic.Bool
+
+	mu       sync.Mutex
+	received map[string]*stream
+}
+
+func join(t *testing.T, call *Call) *client {
+	t.Helper()
+	c := &client{t: t, received: map[string]*stream{}}
+	var err error
+	if c.pub, err = webrtc.NewPeerConnection(webrtc.Configuration{}); err != nil {
+		t.Fatal(err)
+	}
+	if c.sub, err = webrtc.NewPeerConnection(webrtc.Configuration{}); err != nil {
+		t.Fatal(err)
+	}
+	c.sub.OnTrack(c.count)
+	offers := make(chan string, 64)
+	if c.peer, err = call.Join(func(sdp string) { offers <- sdp }); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case sdp := <-offers:
+				c.answer(sdp)
+			case <-done:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { close(done); c.leave() })
+	return c
+}
+
+func (c *client) leave() {
+	c.left.Store(true)
+	c.peer.Close()
+	c.pub.Close()
+	c.sub.Close()
+}
+
+func (c *client) answer(sdp string) {
+	if err := c.sub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
+		if !c.left.Load() {
+			c.t.Errorf("apply offer: %v", err)
+		}
+		return
+	}
+	answer, err := c.sub.CreateAnswer(nil)
+	if err == nil {
+		err = c.sub.SetLocalDescription(answer)
+	}
+	if err == nil {
+		err = c.peer.Answer(answer.SDP)
+	}
+	if err != nil && !c.left.Load() {
+		c.t.Errorf("answer: %v", err)
+	}
+}
+
+func (c *client) count(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+	s := c.stream(remote.StreamID())
+	last, started := uint16(0), false
+	for {
+		p, _, err := remote.ReadRTP()
+		if err != nil {
+			return
+		}
+		s.packets.Add(1)
+		s.bytes.Add(int64(len(p.Payload)))
+		if gap := p.SequenceNumber - last; started && gap > 1 && gap < 1<<15 {
+			s.lost.Add(int64(gap - 1))
+		}
+		last, started = p.SequenceNumber, true
+	}
+}
+
+func (c *client) stream(id string) *stream {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.received[id] == nil {
+		c.received[id] = &stream{}
+	}
+	return c.received[id]
+}
+
+// share publishes a stream and returns a function that sends one packet on it.
+func (c *client) share(id, mime string, always bool) func(payload []byte, step uint32) {
+	c.t.Helper()
+	rate := uint32(90000)
+	if mime == webrtc.MimeTypeOpus {
+		rate = 48000
+	}
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: mime, ClockRate: rate}, "t", id)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	sender, err := c.pub.AddTrack(track)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	go func() {
+		for {
+			packets, _, err := sender.ReadRTCP()
+			if err != nil {
+				return
+			}
+			for _, p := range packets {
+				if _, ok := p.(*rtcp.PictureLossIndication); ok {
+					c.plis.Add(1)
+				}
+			}
+		}
+	}()
+	if err := c.peer.Publish(id, always); err != nil {
+		c.t.Fatal(err)
+	}
+	offer, err := c.pub.CreateOffer(nil)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := c.pub.SetLocalDescription(offer); err != nil {
+		c.t.Fatal(err)
+	}
+	sdp, err := c.peer.Offer(offer.SDP)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := c.pub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
+		c.t.Fatal(err)
+	}
+	var seq uint16
+	var ts uint32
+	return func(payload []byte, step uint32) {
+		seq++
+		ts += step
+		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: true}, Payload: payload})
+	}
+}
+
+// keep sends small packets until the test ends.
+func (c *client) keep(send func([]byte, uint32)) {
+	done := make(chan struct{})
+	c.t.Cleanup(func() { close(done) })
+	go func() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				send(make([]byte, 100), 900)
+			case <-done:
+				return
+			}
+		}
+	}()
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("timed out: %s", what)
+}
+
+// flows reports whether packets are arriving for a share right now.
+func (c *client) flows(id string) bool {
+	s := c.stream(id)
+	before := s.packets.Load()
+	time.Sleep(150 * time.Millisecond)
+	return s.packets.Load() > before
+}
+
+func TestCall(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice, bob := join(t, call), join(t, call)
+	alice.keep(alice.share("alice-mic", webrtc.MimeTypeOpus, true))
+	bob.keep(bob.share("bob-mic", webrtc.MimeTypeOpus, true))
+	alice.keep(alice.share("alice-screen", webrtc.MimeTypeVP9, false))
+
+	eventually(t, "microphones reach everyone", func() bool { return alice.flows("bob-mic") && bob.flows("alice-mic") })
+	if bob.flows("alice-screen") {
+		t.Fatal("a screen was sent to someone who is not watching it")
+	}
+	if alice.flows("alice-mic") {
+		t.Fatal("a participant hears themselves")
+	}
+
+	before := alice.plis.Load()
+	bob.peer.Watch([]string{"alice-screen"})
+	eventually(t, "a watched screen arrives", func() bool { return bob.flows("alice-screen") })
+	eventually(t, "a new viewer triggers a full picture", func() bool { return alice.plis.Load() > before })
+
+	// Someone who joins later gets everything already going on.
+	carol := join(t, call)
+	carol.peer.Watch([]string{"alice-screen"})
+	eventually(t, "late joiners catch up", func() bool {
+		return carol.flows("alice-mic") && carol.flows("bob-mic") && carol.flows("alice-screen")
+	})
+
+	bob.peer.Watch(nil)
+	eventually(t, "unwatching stops the stream", func() bool { return !bob.flows("alice-screen") })
+	if !carol.flows("alice-screen") {
+		t.Fatal("one viewer leaving stopped the stream for another")
+	}
+
+	alice.peer.Unpublish("alice-screen")
+	eventually(t, "stopping a share stops it for viewers", func() bool { return !carol.flows("alice-screen") })
+	if err := alice.peer.Publish("alice-screen", false); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a share can be resumed", func() bool { return carol.flows("alice-screen") })
+
+	if err := bob.peer.Publish("alice-screen", false); err == nil {
+		t.Error("a share id could be hijacked")
+	}
+
+	alice.leave()
+	eventually(t, "leaving ends all of a participant's streams", func() bool { return !carol.flows("alice-mic") })
+	if !carol.flows("bob-mic") {
+		t.Fatal("one participant leaving disturbed another")
+	}
+}
+
+// Behind a router, people outside use the public address and people inside the
+// local one, so both have to be offered.
+func TestPublicAddress(t *testing.T) {
+	const public = "192.0.2.1" // reserved for documentation, so nothing answers
+	port := freePort(t)
+	s, err := New(Config{Port: port, PublicIPs: []string{public}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	call := s.NewCall()
+	alice, bob := join(t, call), join(t, call)
+	alice.keep(alice.share("voice", webrtc.MimeTypeOpus, true))
+	if sdp := alice.pub.RemoteDescription().SDP; !strings.Contains(sdp, fmt.Sprintf(" %s %d typ host", public, port)) {
+		t.Errorf("the public address isn't offered:\n%s", sdp)
+	}
+	eventually(t, "Bob hears Alice on the local network", func() bool { return bob.flows("voice") })
+}
+
+// Microphones reach everyone, so nothing else may pass for one.
+func TestMicrophoneIsOnlySound(t *testing.T) {
+	call := newSFU(t).NewCall()
+	mallory, bob := join(t, call), join(t, call)
+	mallory.keep(mallory.share("picture", webrtc.MimeTypeVP8, true))
+	mallory.keep(mallory.share("voice", webrtc.MimeTypeOpus, true))
+	mallory.keep(mallory.share("screen", webrtc.MimeTypeVP8, false))
+	if err := mallory.peer.Publish("screen", true); err == nil {
+		t.Error("a screen became a microphone")
+	}
+	eventually(t, "Bob hears the voice", func() bool { return bob.flows("voice") })
+	for _, id := range []string{"picture", "screen"} {
+		if n := bob.stream(id).packets.Load(); n > 0 {
+			t.Errorf("Bob received %d packets of the %s", n, id)
+		}
+	}
+}
+
+func TestToggleManyTimes(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice, bob := join(t, call), join(t, call)
+	alice.keep(alice.share("a1", webrtc.MimeTypeVP9, false))
+	alice.keep(alice.share("a2", webrtc.MimeTypeVP8, false))
+	for i := range 40 {
+		bob.peer.Watch([][]string{{"a1"}, {"a2"}, {"a1", "a2"}, nil}[i%4])
+		time.Sleep(time.Duration(i%5) * time.Millisecond)
+	}
+	bob.peer.Watch([]string{"a1", "a2"})
+	eventually(t, "streams settle on the last choice", func() bool { return bob.flows("a1") && bob.flows("a2") })
+}
+
+// TestTenPeopleThreeScreens is the case this app is for: a full call in which
+// several people share their screen and everyone watches all of them.
+func TestTenPeopleThreeScreens(t *testing.T) {
+	if testing.Short() {
+		t.Skip("load test")
+	}
+	const people, screens, mbps, seconds = 10, 3, 5, 5
+	call := newSFU(t).NewCall()
+
+	var clients []*client
+	var ids []string
+	for range people {
+		clients = append(clients, join(t, call))
+	}
+	for i := range screens {
+		ids = append(ids, fmt.Sprintf("screen-%d", i))
+	}
+	stop := make(chan struct{})
+	var sending sync.WaitGroup
+	for i, c := range clients {
+		mic := c.share(fmt.Sprintf("mic-%d", i), webrtc.MimeTypeOpus, true)
+		c.keep(mic)
+		if i < screens {
+			send := c.share(ids[i], webrtc.MimeTypeVP9, false)
+			sending.Go(func() {
+				// 60 bursts a second, like the frames of a screen share.
+				const perFrame = mbps * 1_000_000 / 8 / 60 / 1100
+				tick := time.NewTicker(time.Second / 60)
+				defer tick.Stop()
+				payload := make([]byte, 1100)
+				for {
+					select {
+					case <-tick.C:
+						for range perFrame + 1 {
+							send(payload, 300)
+						}
+					case <-stop:
+						return
+					}
+				}
+			})
+		}
+	}
+	for i, c := range clients {
+		c.peer.Watch(slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return i < screens && id == ids[i] }))
+	}
+	expected := func(i int) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return i < screens && id == ids[i] })
+	}
+	eventually(t, "every screen reaches every viewer", func() bool {
+		for i, c := range clients {
+			for _, id := range expected(i) {
+				if c.stream(id).packets.Load() == 0 {
+					return false
+				}
+			}
+		}
+		return true
+	})
+
+	type count struct{ packets, bytes, lost int64 }
+	total := func() (n count, slowest int64) {
+		slowest = 1 << 62
+		for i, c := range clients {
+			for _, id := range expected(i) {
+				s := c.stream(id)
+				n.packets += s.packets.Load()
+				n.bytes += s.bytes.Load()
+				n.lost += s.lost.Load()
+				slowest = min(slowest, s.bytes.Load())
+			}
+		}
+		return n, slowest
+	}
+	before, _ := total()
+	start := time.Now()
+	time.Sleep(seconds * time.Second)
+	after, _ := total()
+	took := time.Since(start).Seconds()
+	close(stop)
+	sending.Wait()
+
+	rate := float64(after.bytes-before.bytes) * 8 / took / 1e6
+	loss := float64(after.lost-before.lost) / float64(after.packets-before.packets+after.lost-before.lost) * 100
+	t.Logf("forwarded %.0f Mbit/s of screens to %d viewers, %.3f%% lost", rate, people, loss)
+	if want := float64(screens * (people - 1) * mbps); rate < want*0.9 {
+		t.Errorf("forwarded %.0f Mbit/s, want about %.0f", rate, want)
+	}
+	if loss > 1 {
+		t.Errorf("lost %.2f%% of packets", loss)
+	}
+}
+
+// Apps ask for their address on the port for calls, and calls keep working.
+func TestAddress(t *testing.T) {
+	s, err := New(Config{Port: freePort(t), PublicIPs: []string{"203.0.113.5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	addrs := s.Addrs()
+	if len(addrs) < 2 || !strings.HasPrefix(addrs[0], "203.0.113.5:") {
+		t.Fatalf("addresses are %v", addrs)
+	}
+	i := slices.IndexFunc(addrs, func(a string) bool { return strings.HasPrefix(a, "127.0.0.1:") })
+	if i < 0 {
+		t.Fatalf("no local address in %v", addrs)
+	}
+	socket, err := direct.Listen(0, func([]byte, netip.AddrPort) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	want := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(socket.Port()))
+	if got := socket.Seen(t.Context(), []netip.AddrPort{netip.MustParseAddrPort(addrs[i])}); len(got) != 1 || got[0] != want {
+		t.Errorf("the node sees %v, want %v", got, want)
+	}
+}

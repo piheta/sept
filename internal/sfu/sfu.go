@@ -1,0 +1,145 @@
+// Package sfu forwards live audio and video between the participants of a call.
+//
+// Everyone uploads each of their streams once, and the SFU copies the packets
+// to whoever wants them. It never decodes media, and cannot: frames are
+// encrypted by the sender with a key only members of the server have.
+package sfu
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"github.com/pion/interceptor"
+	"github.com/pion/transport/v5/stdnet"
+	"github.com/pion/webrtc/v4"
+)
+
+type Config struct {
+	// Port carries all media, over UDP and, for networks that block UDP, TCP.
+	Port int
+	// PublicIPs are advertised instead of the local addresses. Needed when the
+	// machine is behind NAT, as most cloud servers are.
+	PublicIPs []string
+	// Listener accepts the TCP media connections; nil turns TCP off.
+	Listener net.Listener
+}
+
+type SFU struct {
+	api    *webrtc.API
+	mux    *ice.MultiUDPMuxDefault
+	tcp    ice.TCPMux
+	port   int
+	public []string
+}
+
+const socketBuffer = 4 << 20
+
+func New(cfg Config) (*SFU, error) {
+	media := &webrtc.MediaEngine{}
+	if err := registerCodecs(media); err != nil {
+		return nil, err
+	}
+	// NACK, RTCP reports and transport-wide congestion control feedback.
+	interceptors := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(media, interceptors); err != nil {
+		return nil, err
+	}
+
+	system, err := stdnet.NewNet()
+	if err != nil {
+		return nil, fmt.Errorf("read network addresses: %w", err)
+	}
+	mux, err := ice.NewMultiUDPMuxFromPort(cfg.Port,
+		ice.UDPMuxFromPortWithNet(network{system}),
+		ice.UDPMuxFromPortWithLoopback(),
+		ice.UDPMuxFromPortWithReadBufferSize(socketBuffer),
+		ice.UDPMuxFromPortWithWriteBufferSize(socketBuffer))
+	if err != nil {
+		return nil, fmt.Errorf("listen for media on UDP port %d: %w", cfg.Port, err)
+	}
+
+	var settings webrtc.SettingEngine
+	settings.SetICEUDPMux(mux)
+	settings.SetIncludeLoopbackCandidate(true)
+	// Lite: we are publicly reachable, so clients connect to us and we never
+	// have to find our way to them. No candidates need to be exchanged.
+	settings.SetLite(true)
+	settings.SetICETimeouts(10*time.Second, 20*time.Second, 2*time.Second)
+	networks := []webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6}
+	s := &SFU{mux: mux, port: cfg.Port, public: cfg.PublicIPs}
+	if cfg.Listener != nil {
+		s.tcp = ice.NewTCPMuxDefault(ice.TCPMuxParams{
+			Listener:        cfg.Listener,
+			ReadBufferSize:  32,
+			WriteBufferSize: socketBuffer, // so one slow receiver cannot hold up the others
+		})
+		settings.SetICETCPMux(s.tcp)
+		networks = append(networks, webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6)
+	}
+	settings.SetNetworkTypes(networks)
+	if len(cfg.PublicIPs) > 0 {
+		// In addition to our own addresses, not instead of them: people on the
+		// same network often can't reach us by the public one.
+		if err := settings.SetICEAddressRewriteRules(webrtc.ICEAddressRewriteRule{
+			External:        cfg.PublicIPs,
+			AsCandidateType: webrtc.ICECandidateTypeHost,
+			Mode:            webrtc.ICEAddressRewriteAppend,
+		}); err != nil {
+			s.Close()
+			return nil, fmt.Errorf("use public address: %w", err)
+		}
+	}
+
+	s.api = webrtc.NewAPI(
+		webrtc.WithMediaEngine(media),
+		webrtc.WithInterceptorRegistry(interceptors),
+		webrtc.WithSettingEngine(settings))
+	return s, nil
+}
+
+func (s *SFU) Close() error {
+	err := s.mux.Close()
+	if s.tcp != nil {
+		err = errors.Join(err, s.tcp.Close())
+	}
+	return err
+}
+
+// registerCodecs is limited to codecs whose packets can be built without
+// looking inside the encrypted frame, which rules out H.264 and AV1.
+func registerCodecs(m *webrtc.MediaEngine) error {
+	feedback := []webrtc.RTCPFeedback{{Type: "ccm", Parameter: "fir"}, {Type: "nack"}, {Type: "nack", Parameter: "pli"}}
+	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+			SDPFmtpLine:  "minptime=10;useinbandfec=1",
+			RTCPFeedback: []webrtc.RTCPFeedback{{Type: "nack"}},
+		},
+		PayloadType: 111,
+	}, webrtc.RTPCodecTypeAudio); err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		mime, fmtp string
+		pt         webrtc.PayloadType
+	}{
+		{webrtc.MimeTypeVP9, "profile-id=0", 98},
+		{webrtc.MimeTypeVP8, "", 96},
+	} {
+		if err := errors.Join(
+			m.RegisterCodec(webrtc.RTPCodecParameters{
+				RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: c.mime, ClockRate: 90000, SDPFmtpLine: c.fmtp, RTCPFeedback: feedback},
+				PayloadType:        c.pt,
+			}, webrtc.RTPCodecTypeVideo),
+			m.RegisterCodec(webrtc.RTPCodecParameters{
+				RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeRTX, ClockRate: 90000, SDPFmtpLine: fmt.Sprintf("apt=%d", c.pt)},
+				PayloadType:        c.pt + 1,
+			}, webrtc.RTPCodecTypeVideo)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
