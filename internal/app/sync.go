@@ -1,0 +1,603 @@
+package app
+
+import (
+	"encoding/json"
+	"log/slog"
+	"maps"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/piheta/sept/internal/direct"
+	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/proto"
+	"github.com/piheta/sept/internal/store"
+)
+
+// Messages spread in two ways. New entries go through the node, which stores
+// them sealed for members who are offline. And members who are online together
+// compare what they have and fill each other's gaps, which covers anything the
+// node no longer has:
+//
+//	A to B: Digest, a summary of everything A has
+//	B to A: IDs, what B has in the Buckets where the two differ
+//	A to B: IDs, what B turns out to lack there
+//
+// Each then asks the other for the entries it lacks, one Want at a time.
+
+const (
+	profileContext = "sept-profile-v1"
+	resyncEvery    = 2 * time.Minute
+	// giveUp is how long we wait for an answer before trying again.
+	giveUp = 30 * time.Second
+	// batchBytes keeps a sealed packet, base64 included, under proto.MaxPayload.
+	batchBytes = 256 << 10
+	// idBytes is what an id takes up in a packet, and wantAtOnce how many we ask
+	// for together.
+	idBytes    = 25
+	wantAtOnce = 2000
+	// recent is how old a message can be and still be worth a notification.
+	recent = 2 * time.Minute
+)
+
+type profile struct {
+	Name string `json:"name"`
+	Sig  []byte `json:"sig"`
+	// Direct means they can be connected to directly.
+	Direct bool `json:"direct,omitempty"`
+}
+
+// packet is what members send each other, sealed with the server's key.
+type packet struct {
+	Entries []store.Signed `json:"entries,omitempty"`
+	// Answer marks the reply to a Want, even if it has no entries.
+	Answer  bool     `json:"answer,omitempty"`
+	Digest  []byte   `json:"digest,omitempty"`
+	Buckets []byte   `json:"buckets,omitempty"`
+	IDs     []string `json:"ids,omitempty"`
+	Want    []string `json:"want,omitempty"`
+	Typing  string   `json:"typing,omitempty"`
+
+	// For direct connections, see direct.go. All but Signal only go over those.
+	Signal *direct.Signal `json:"signal,omitempty"`
+	Hello  *hello         `json:"hello,omitempty"`
+	Bye    bool           `json:"bye,omitempty"` // we left the server
+	Got    []string       `json:"got,omitempty"` // which of your entries arrived
+	Tell   *tell          `json:"tell,omitempty"`
+}
+
+// tell is for the web view of someone in the same call.
+type tell struct {
+	Channel string `json:"channel"`
+	Data    string `json:"data"`
+}
+
+// fetch is a list of entries we are getting from another member.
+type fetch struct {
+	from   string // their session
+	ids    []string
+	gained bool
+	asked  time.Time
+}
+
+// relay sends a packet to one session, or to someone near as nearby and their key,
+// or to everyone online if to is empty.
+func (a *App) relay(s *server, to string, p packet) {
+	if key, ok := strings.CutPrefix(to, nearby); ok {
+		if n := s.near[key]; n != nil {
+			a.over(s, n.link, p)
+		}
+		return
+	}
+	if to == "" {
+		for _, n := range s.near {
+			a.over(s, n.link, p)
+		}
+		far := func(key string) bool { return s.near[key] == nil }
+		if !slices.ContainsFunc(slices.Collect(maps.Values(s.present)), far) {
+			return
+		}
+	}
+	a.send(s, proto.TSend, proto.Send{Room: s.ID, To: to, Data: s.seal(p)})
+}
+
+func (s *server) seal(p packet) []byte {
+	data, err := json.Marshal(p)
+	if err != nil {
+		panic(err) // only strings, numbers and bytes
+	}
+	return s.keys.Seal(data)
+}
+
+// flush sends our oldest unconfirmed entries. The next batch follows once the
+// node confirms this one.
+func (a *App) flush(s *server) {
+	if time.Since(s.sending) < giveUp || !s.caughtUp || s.handing != nil {
+		return
+	}
+	entries, positions, err := a.store.Unsent(s.ID, 50)
+	if err != nil {
+		slog.Error("read unsent", "error", err)
+		return
+	}
+	size := 0
+	for i, e := range entries {
+		if size += len(e.Body) + len(e.Sig); size > batchBytes && i > 0 {
+			entries, positions = entries[:i], positions[:i]
+			break
+		}
+	}
+	if len(entries) == 0 {
+		return
+	}
+	s.sending = time.Now()
+	a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: entries}), Keep: true, Ref: positions[len(positions)-1]})
+}
+
+func (a *App) online(l *link, ready proto.Ready) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l.storage, l.session, l.addrs = ready.Storage, ready.Session, ready.Addrs
+	for _, s := range a.servers {
+		if s.link == l {
+			a.enter(s)
+		}
+	}
+}
+
+func (a *App) offline(l *link) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l.addrs = nil
+	for _, s := range a.servers {
+		if s.link != l {
+			continue
+		}
+		s.caughtUp, s.sending, s.handing, s.calls = false, time.Time{}, nil, nil
+		if !strings.HasPrefix(fetching(s), nearby) {
+			s.fetch = nil
+		}
+		clear(s.present)
+		clear(s.willing)
+		if a.call == s.ID {
+			a.call = ""
+			a.emit(EventCall, CallEvent{Type: "lost"})
+		}
+	}
+	a.touch()
+}
+
+func (a *App) frame(l *link, f proto.Frame) {
+	var err error
+	switch f.Type {
+	case proto.TBacklog:
+		err = on(a, l, f, func(d proto.Backlog) string { return d.Room }, a.backlog)
+	case proto.TMembers:
+		err = on(a, l, f, func(d proto.Members) string { return d.Room }, a.members)
+	case proto.TMessage:
+		err = on(a, l, f, func(d proto.Message) string { return d.Room }, a.message)
+	case proto.TAck:
+		err = on(a, l, f, func(d proto.Ack) string { return d.Room }, a.acked)
+	case proto.TCalls:
+		err = on(a, l, f, func(d proto.Calls) string { return d.Room }, func(s *server, d proto.Calls) {
+			s.calls = d.Calls
+			a.touch()
+		})
+	case proto.TJoined:
+		a.callEvent(l, CallEvent{Type: "joined"})
+	case proto.TFailed:
+		var d proto.CallFailed
+		if err = json.Unmarshal(f.Data, &d); err == nil {
+			a.callEvent(l, CallEvent{Type: "failed", Reason: d.Reason})
+		}
+	case proto.TRTC:
+		var d proto.RTC
+		if err = json.Unmarshal(f.Data, &d); err == nil {
+			kind := "answer"
+			if d.Target == proto.TargetSub {
+				kind = "offer"
+			}
+			a.callEvent(l, CallEvent{Type: kind, SDP: d.SDP})
+		}
+	}
+	if err != nil {
+		slog.Warn("bad frame from node", "type", f.Type, "error", err)
+	}
+}
+
+// callEvent passes on what a node says about our call, if the call is there.
+func (a *App) callEvent(l *link, e CallEvent) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.servers[a.call]; s != nil && s.link == l {
+		a.emit(EventCall, e)
+	}
+}
+
+// on decodes a frame and runs handle with the server it is about. Nodes have no
+// say in servers that live elsewhere.
+func on[T any](a *App, l *link, f proto.Frame, room func(T) string, handle func(*server, T)) error {
+	var d T
+	if err := json.Unmarshal(f.Data, &d); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.servers[room(d)]; s != nil && s.link == l {
+		handle(s, d)
+	}
+	return nil
+}
+
+func (a *App) backlog(s *server, d proto.Backlog) {
+	for _, item := range d.Items {
+		a.receive(s, "", item.Data, false)
+		s.Cursor = item.N
+	}
+	if len(d.Items) > 0 {
+		a.saveCursor(s)
+	}
+	if d.Done && !s.caughtUp {
+		s.caughtUp = true
+		a.introduce(s) // only now do we know what is already there
+		a.catchUp(s)
+		a.compare(s)
+		a.touch()
+	}
+}
+
+func (a *App) saveCursor(s *server) {
+	if err := a.store.SetCursor(s.ID, s.Storage, s.Cursor); err != nil {
+		slog.Error("save position", "error", err)
+	}
+}
+
+func (a *App) members(s *server, d proto.Members) {
+	before := maps.Clone(s.present)
+	clear(s.present)
+	clear(s.willing)
+	for _, m := range d.Members {
+		data, err := s.keys.Open(m.Profile)
+		if err != nil {
+			continue // someone with the room id but not the secret
+		}
+		var p profile
+		if json.Unmarshal(data, &p) != nil || !identity.Verify(m.Key, profileContext, p.Sig, []byte(s.ID), []byte(p.Name)) {
+			continue
+		}
+		if p.Name, err = store.CleanName(p.Name); err != nil {
+			continue
+		}
+		if err := a.store.SetMember(s.ID, m.Key, p.Name); err != nil {
+			slog.Error("save member", "error", err)
+		}
+		if m.Key == a.id.Key() {
+			continue
+		}
+		s.present[m.Session] = m.Key
+		if p.Direct {
+			s.willing[m.Session] = true
+		}
+		if a.socket == nil || !p.Direct {
+			continue
+		}
+		person := a.peer(m.Key)
+		if before[m.Session] == "" {
+			person.failed, person.next = 0, time.Time{} // something changed for them, or us
+		}
+		a.greet(s, person) // if we are connected because of another server
+	}
+	a.look()
+	if _, ok := s.who(fetching(s)); !ok && s.fetch != nil {
+		s.fetch = nil
+		a.compare(s)
+	}
+	a.touch()
+}
+
+func fetching(s *server) string {
+	if s.fetch == nil {
+		return ""
+	}
+	return s.fetch.from
+}
+
+// compare starts a comparison with a random member. Everyone online has compared
+// with someone before, so one is enough.
+func (a *App) compare(s *server) {
+	if s.fetch != nil && time.Since(s.fetch.asked) < giveUp {
+		return
+	}
+	s.fetch = nil
+	var sessions []string
+	for key := range s.near {
+		sessions = append(sessions, nearby+key)
+	}
+	if s.caughtUp {
+		for session, key := range s.present {
+			if s.near[key] == nil {
+				sessions = append(sessions, session)
+			}
+		}
+	}
+	if len(sessions) == 0 {
+		return
+	}
+	digest, err := a.store.Digest(s.ID)
+	if err != nil {
+		slog.Error("compare entries", "error", err)
+		return
+	}
+	a.relay(s, sessions[rand.IntN(len(sessions))], packet{Digest: digest})
+}
+
+// compared answers a digest with what we have where it differs from ours.
+func (a *App) compared(s *server, from string, digest []byte) error {
+	ours, err := a.store.Digest(s.ID)
+	if err != nil || len(digest) != len(ours) {
+		return err
+	}
+	differing := store.Differing(ours, digest)
+	if len(differing) == 0 {
+		return nil
+	}
+	lists, err := a.store.IDs(s.ID, differing)
+	if err != nil {
+		return err
+	}
+	// What doesn't fit has its turn in a later comparison. The order is random so
+	// that entries one of us refuses can't keep the rest from being compared.
+	rand.Shuffle(len(differing), func(i, j int) { differing[i], differing[j] = differing[j], differing[i] })
+	var p packet
+	for _, b := range differing {
+		if len(p.Buckets) > 0 && (len(p.IDs)+len(lists[b]))*idBytes > batchBytes {
+			break
+		}
+		p.Buckets, p.IDs = append(p.Buckets, b), append(p.IDs, lists[b]...)
+	}
+	a.relay(s, from, p)
+	return nil
+}
+
+// listed handles what another member has: we offer what they lack in return, and
+// start fetching what we lack.
+func (a *App) listed(s *server, from string, p packet) error {
+	if len(p.Buckets) > 0 {
+		lists, err := a.store.IDs(s.ID, p.Buckets)
+		if err != nil {
+			return err
+		}
+		theirs := make(map[string]bool, len(p.IDs))
+		for _, id := range p.IDs {
+			theirs[id] = true
+		}
+		var offer []string
+		for _, ids := range lists {
+			for _, id := range ids {
+				if !theirs[id] && len(offer)*idBytes < batchBytes {
+					offer = append(offer, id)
+				}
+			}
+		}
+		if len(offer) > 0 {
+			a.relay(s, from, packet{IDs: offer})
+		}
+	}
+	if s.fetch != nil && time.Since(s.fetch.asked) < giveUp {
+		return nil // one at a time; we compare again when it's done
+	}
+	lacking, err := a.store.Lacking(s.ID, p.IDs)
+	if err != nil {
+		return err
+	}
+	s.fetch = &fetch{from: from, ids: lacking}
+	a.want(s)
+	return nil
+}
+
+// want asks for the next entries of a fetch, or ends it.
+func (a *App) want(s *server) {
+	f := s.fetch
+	if len(f.ids) > 0 {
+		f.asked = time.Now()
+		a.relay(s, f.from, packet{Want: f.ids[:min(len(f.ids), wantAtOnce)]})
+		return
+	}
+	s.fetch = nil
+	if f.gained {
+		a.compare(s) // there may be more than one comparison covers
+	}
+}
+
+// answered continues a fetch after entries came in.
+func (a *App) answered(s *server) error {
+	f := s.fetch
+	left, err := a.store.Lacking(s.ID, f.ids)
+	if err != nil {
+		return err
+	}
+	if len(left) < len(f.ids) {
+		f.gained = true
+	} else {
+		// They don't have these after all, or we refused them.
+		left = left[min(len(left), wantAtOnce):]
+	}
+	f.ids = left
+	a.want(s)
+	return nil
+}
+
+// resync repairs whatever slipped through, such as entries the node failed to
+// store or a member who left before answering.
+func (a *App) resync() {
+	tick := time.NewTicker(resyncEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+		case <-a.ctx.Done():
+			return
+		}
+		a.mu.Lock()
+		for _, s := range a.servers {
+			a.flush(s)
+			a.compare(s)
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *App) message(s *server, d proto.Message) {
+	a.receive(s, d.From, d.Data, d.N > 0)
+	// Until we have caught up, older payloads are still on their way and the
+	// position must not jump past them.
+	if d.N > 0 && s.caughtUp {
+		s.Cursor = d.N
+		a.saveCursor(s)
+	}
+}
+
+func (a *App) acked(s *server, d proto.Ack) {
+	s.sending = time.Time{}
+	if err := a.store.MarkSent(s.ID, d.Ref); err != nil {
+		slog.Error("mark sent", "error", err)
+		return
+	}
+	if s.caughtUp {
+		s.Cursor = max(s.Cursor, d.N)
+		a.saveCursor(s)
+	}
+	a.refresh(s)
+	a.flush(s)
+}
+
+// refresh makes the UI read all messages again.
+func (a *App) refresh(s *server) {
+	channels, err := a.store.Channels(s.ID)
+	if err != nil {
+		slog.Error("read channels", "error", err)
+	}
+	for _, c := range channels {
+		if c.Kind == "text" {
+			a.emit(EventMessages, MessagesEvent{Server: s.ID, Channel: c.ID})
+		}
+	}
+}
+
+// receive handles a sealed packet. live is false for history.
+func (a *App) receive(s *server, from string, sealed []byte, live bool) {
+	data, err := s.keys.Open(sealed)
+	if err != nil {
+		slog.Warn("unreadable payload", "error", err)
+		return
+	}
+	var p packet
+	if err := json.Unmarshal(data, &p); err != nil {
+		slog.Warn("malformed packet", "error", err)
+		return
+	}
+
+	if p.Hello != nil && strings.HasPrefix(from, nearby) {
+		a.greeted(s, a.peer(strings.TrimPrefix(from, nearby)), p.Hello)
+	}
+	key, ok := s.who(from)
+	isNear := ok && strings.HasPrefix(from, nearby)
+	if len(p.Entries) > 0 {
+		// What someone found out by comparing is history, and has been around.
+		valid, fresh := a.accept(s, p.Entries, live && !p.Answer)
+		if isNear {
+			a.received(s, from, key, valid, fresh)
+		}
+	}
+	if !ok {
+		return // history, or from someone who can't prove to be a member
+	}
+	if p.Signal != nil {
+		a.signalled(s, key, *p.Signal)
+	}
+	if isNear {
+		a.fromNear(s, key, p)
+	}
+	if p.Typing != "" {
+		a.emit(EventTyping, TypingEvent{Server: s.ID, Channel: p.Typing, Key: key})
+	}
+	if p.Digest != nil {
+		err = a.compared(s, from, p.Digest)
+	}
+	if err == nil && (len(p.Buckets) > 0 || len(p.IDs) > 0) {
+		err = a.listed(s, from, p)
+	}
+	if err == nil && len(p.Want) > 0 {
+		var entries []store.Signed
+		if entries, err = a.store.Entries(s.ID, p.Want, batchBytes); err == nil {
+			a.relay(s, from, packet{Entries: entries, Answer: true})
+		}
+	}
+	if err == nil && p.Answer && fetching(s) == from {
+		err = a.answered(s)
+	}
+	if err != nil {
+		slog.Error("compare entries", "error", err)
+	}
+}
+
+func (a *App) notify(s *server, e store.Entry) {
+	// The name in the entry is whatever its author wrote there.
+	name, err := a.store.NameOf(s.ID, e.Author)
+	if err != nil {
+		slog.Error("read name", "error", err)
+	}
+	text := e.Text
+	if text == "" && len(e.Files) > 0 {
+		text = e.Files[0].Name
+	}
+	a.emit(EventNotify, NotifyEvent{
+		Server: s.ID, Channel: e.Channel, Name: name, Text: text,
+		Mention: strings.Contains(e.Text, store.MentionOf(a.id.Key())),
+	})
+}
+
+// accept stores entries and tells the UI which channels changed. It returns those
+// that are valid, and those of them that we didn't have yet.
+func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []store.Entry, added []store.Signed) {
+	var channels []string
+	refresh := func(channel string) {
+		if channel != "" && !slices.Contains(channels, channel) {
+			channels = append(channels, channel)
+		}
+	}
+	for _, signed := range entries {
+		e, fresh, err := a.store.Receive(s.ID, signed)
+		if err != nil {
+			slog.Warn("rejected entry", "error", err)
+			continue
+		}
+		valid = append(valid, e)
+		if !fresh {
+			continue
+		}
+		added = append(added, signed)
+		switch e.Kind {
+		case store.KindText:
+			refresh(e.Channel)
+			if live && e.Author != a.id.Key() && time.Since(time.UnixMilli(e.SentAt)) < recent {
+				a.notify(s, e)
+			}
+		case store.KindEdit, store.KindDelete, store.KindReact:
+			if channel, _, err := a.store.ChannelOf(s.ID, e.Target); err == nil {
+				refresh(channel)
+			}
+			if e.Kind == store.KindDelete {
+				a.forget(s, e.Target, e.Author)
+			}
+		case store.KindProfile:
+			a.tidy() // it may have replaced a GIF
+		}
+	}
+	for _, c := range channels {
+		a.emit(EventMessages, MessagesEvent{Server: s.ID, Channel: c})
+	}
+	a.touch()
+	return valid, added
+}

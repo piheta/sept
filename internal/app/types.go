@@ -1,0 +1,177 @@
+package app
+
+import "github.com/piheta/sept/internal/store"
+
+// These types are the JSON the UI works with. frontend/src/lib/types.ts
+// describes the same shapes.
+
+// Profile is what people show of themselves, empty where they set nothing.
+// Picture and Background are ids for ServeHTTP.
+type Profile struct {
+	Picture    string `json:"picture"`
+	Background string `json:"background"`
+	About      string `json:"about"`
+}
+
+type Me struct {
+	Key     string  `json:"key"`
+	Name    string  `json:"name"`
+	Profile Profile `json:"profile"`
+}
+
+type Channel struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Unread   int    `json:"unread"`
+	Mentions int    `json:"mentions"`
+}
+
+type Member struct {
+	Key     string  `json:"key"`
+	Name    string  `json:"name"`
+	Profile Profile `json:"profile"`
+	Online  bool    `json:"online"`
+	Owner   bool    `json:"owner"`
+	Direct  bool    `json:"direct"`
+}
+
+type Share struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+type Participant struct {
+	Session  string  `json:"session"`
+	Key      string  `json:"key"`
+	Muted    bool    `json:"muted"`
+	Deafened bool    `json:"deafened"`
+	Shares   []Share `json:"shares"`
+}
+
+type Call struct {
+	Channel      string        `json:"channel"`
+	Participants []Participant `json:"participants"`
+}
+
+type Server struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Node     string    `json:"node"`
+	Owner    bool      `json:"owner"`
+	Online   bool      `json:"online"`
+	NodeUp   bool      `json:"nodeUp"`
+	Channels []Channel `json:"channels"`
+	Members  []Member  `json:"members"`
+	Calls    []Call    `json:"calls"`
+}
+
+type State struct {
+	Me      *Me      `json:"me"`
+	Servers []Server `json:"servers"`
+	Direct  bool     `json:"direct"`
+}
+
+type Reaction struct {
+	Emote string   `json:"emote"`
+	Keys  []string `json:"keys"`
+}
+
+type Quote struct {
+	ID   string `json:"id"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+type File struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Size   int64  `json:"size"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+type Message struct {
+	ID        string     `json:"id"`
+	Channel   string     `json:"channel"`
+	Key       string     `json:"key"`
+	Name      string     `json:"name"`
+	SentAt    int64      `json:"sentAt"`
+	Edited    bool       `json:"edited"`
+	Pending   bool       `json:"pending"`
+	Text      string     `json:"text"`
+	Reply     *Quote     `json:"reply"`
+	Reactions []Reaction `json:"reactions"`
+	Files     []File     `json:"files"`
+}
+
+func describe(in []store.Message) []Message {
+	out := make([]Message, len(in))
+	for i, m := range in {
+		out[i] = Message{
+			ID: m.ID, Channel: m.Channel, Key: m.Key, Name: m.Name, SentAt: m.SentAt,
+			Edited: m.Edited, Pending: m.Pending, Text: m.Text, Reactions: make([]Reaction, len(m.Reactions)),
+			Files: make([]File, len(m.Files)),
+		}
+		if m.Reply != nil {
+			out[i].Reply = &Quote{ID: m.Reply.ID, Key: m.Reply.Key, Name: m.Reply.Name, Text: m.Reply.Text}
+		}
+		for j, r := range m.Reactions {
+			out[i].Reactions[j] = Reaction(r)
+		}
+		for j, f := range m.Files {
+			out[i].Files[j] = File{ID: f.ID(), Name: f.Name, Type: f.Type, Size: f.Size, Width: f.Width, Height: f.Height}
+		}
+	}
+	return out
+}
+
+// Events sent to the UI.
+const (
+	EventState    = "state"
+	EventMessages = "messages"
+	EventNotify   = "notify"
+	EventTyping   = "typing"
+	EventCall     = "call"
+	EventFile     = "file"
+)
+
+type MessagesEvent struct {
+	Server  string `json:"server"`
+	Channel string `json:"channel"`
+}
+
+type NotifyEvent struct {
+	Server  string `json:"server"`
+	Channel string `json:"channel"`
+	Name    string `json:"name"`
+	Text    string `json:"text"`
+	Mention bool   `json:"mention"`
+}
+
+type TypingEvent struct {
+	Server  string `json:"server"`
+	Channel string `json:"channel"`
+	Key     string `json:"key"`
+}
+
+// FileEvent tells how many bytes of a file have been fetched so far.
+type FileEvent struct {
+	ID   string `json:"id"`
+	Done int64  `json:"done"`
+}
+
+// CallEvent drives the WebRTC side of a call, which lives in the webview.
+// Type is "joined", "failed", "lost", "offer" or "answer", which are about the
+// node, or "tell", with Data from the web view of Key.
+type CallEvent struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
+	SDP    string `json:"sdp"`
+	// Direct means there is no node in the call that we joined.
+	Direct bool   `json:"direct"`
+	Key    string `json:"key"`
+	Data   string `json:"data"`
+}
