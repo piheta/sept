@@ -1,0 +1,92 @@
+import { expect, test } from "bun:test";
+
+// The worker talks to its global scope, so the test plays the part of WebRTC.
+const scope = globalThis as any;
+scope.self = scope;
+await import("../src/lib/e2ee.worker.ts");
+
+type Frame = { type?: string; data: ArrayBuffer };
+
+const newKey = () => crypto.getRandomValues(new Uint8Array(32)).buffer;
+const setKey = (name: string, key: ArrayBuffer) => scope.onmessage({ data: { name, key } });
+const frame = (size: number, type?: string): Frame => ({
+  type,
+  data: new Uint8Array(size).map((_, i) => i * 7 + size).buffer,
+});
+const copy = (f: Frame): Frame => ({ ...f, data: f.data.slice(0) });
+const hex = (frames: Frame[]) => frames.map((f) => Buffer.from(f.data).toString("hex"));
+
+async function run(op: "encrypt" | "decrypt", key: string, frames: Frame[]) {
+  const out: Frame[] = [];
+  await new Promise<void>((close) => {
+    const readable = new ReadableStream({
+      start(controller) {
+        for (const f of frames) controller.enqueue(copy(f));
+        controller.close();
+      },
+    });
+    const writable = new WritableStream({ write: (f) => void out.push(f), close });
+    scope.onrtctransform({ transformer: { options: { op, key }, readable, writable } });
+  });
+  return out;
+}
+
+const plain = [frame(500, "key"), frame(200, "delta"), frame(80), frame(2, "delta"), frame(0)];
+
+test("frames survive the round trip, and only with the right key", async () => {
+  const key = newKey();
+  setKey("a", key);
+  setKey("b", newKey());
+  const sealed = await run("encrypt", "a", plain);
+  expect(await run("decrypt", "b", sealed)).toEqual([]);
+  expect(await run("decrypt", "unknown", sealed)).toEqual([]);
+  expect(await run("encrypt", "unknown", plain)).toEqual([]);
+  expect(hex(await run("decrypt", "a", sealed))).toEqual(hex(plain));
+});
+
+test("what is said isn't readable on the way", async () => {
+  setKey("a", newKey());
+  setKey("b", newKey());
+  const sealed = await run("encrypt", "a", plain);
+  expect(Buffer.from(sealed[0].data).includes(Buffer.from(plain[0].data, 12, 28))).toBe(false);
+  const again = await run("encrypt", "b", [plain[0], plain[0]]);
+  expect(hex(again)[0]).not.toBe(hex(again)[1]);
+});
+
+test("changed frames are dropped", async () => {
+  setKey("a", newKey());
+  const [sealed] = await run("encrypt", "a", plain);
+  const size = sealed.data.byteLength;
+  for (const at of [0, 20, size - 3, size - 1]) {
+    const bad = copy(sealed);
+    new Uint8Array(bad.data)[at] ^= 1;
+    expect(await run("decrypt", "a", [bad])).toEqual([]);
+  }
+  expect(await run("decrypt", "a", [frame(3), frame(400, "key")])).toEqual([]);
+  expect((await run("decrypt", "a", [sealed])).length).toBe(1);
+});
+
+test("several connections can send with one key, but never the same counter", async () => {
+  setKey("a", newKey());
+  const both = await Promise.all([run("encrypt", "a", plain), run("encrypt", "a", plain)]);
+  const counter = (f: Frame) => new DataView(f.data).getUint32(f.data.byteLength - 5);
+  expect(new Set(both.flat().map(counter)).size).toBe(2 * plain.length);
+  // Someone who moves from one to the other misses nothing.
+  expect((await run("decrypt", "a", both[0])).length).toBe(plain.length);
+  expect((await run("decrypt", "a", both[1])).length).toBe(plain.length);
+});
+
+test("frames play once, in any order, but not when they are old", async () => {
+  setKey("a", newKey());
+  const sealed = await run(
+    "encrypt",
+    "a",
+    Array.from({ length: 3000 }, () => frame(60)),
+  );
+  const swapped = [sealed[1], sealed[0], sealed[3], sealed[2]];
+  expect((await run("decrypt", "a", swapped)).length).toBe(4);
+  expect(await run("decrypt", "a", swapped)).toEqual([]);
+  expect((await run("decrypt", "a", sealed.slice(-1))).length).toBe(1);
+  expect(await run("decrypt", "a", sealed.slice(4, 900))).toEqual([]); // never played, but long past
+  expect((await run("decrypt", "a", sealed.slice(2000))).length).toBe(999);
+});

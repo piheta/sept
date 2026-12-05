@@ -1,0 +1,61 @@
+import { app } from "./app.svelte";
+import { matches } from "./platform";
+
+interface Shortcut {
+  keys: string;
+  label: string;
+  run: () => void;
+}
+
+/** Moves to the next channel of the same list, skipping to unread ones if asked. */
+function step(by: number, unreadOnly: boolean) {
+  const channels = app.server?.channels.filter((c) => c.kind === "text") ?? [];
+  if (!app.server || !channels.length) return;
+  const at = channels.findIndex((c) => c.id === app.channelId);
+  for (let i = 1; i <= channels.length; i++) {
+    const next = channels[(((at + by * i) % channels.length) + channels.length) % channels.length];
+    if (next.id === app.channelId || (unreadOnly && !next.unread)) continue;
+    app.open(app.server.id, next.id);
+    return;
+  }
+}
+
+export const shortcuts: Shortcut[] = [
+  { keys: "mod+k", label: "Go to a channel", run: () => app.search() },
+  { keys: "mod+f", label: "Search messages", run: () => app.search() },
+  { keys: "alt+up", label: "Previous channel", run: () => step(-1, false) },
+  { keys: "alt+down", label: "Next channel", run: () => step(1, false) },
+  { keys: "alt+shift+up", label: "Previous unread channel", run: () => step(-1, true) },
+  { keys: "alt+shift+down", label: "Next unread channel", run: () => step(1, true) },
+  { keys: "mod+shift+m", label: "Mute or unmute", run: () => app.toggleMute() },
+  { keys: "mod+shift+d", label: "Deafen or undeafen", run: () => app.toggleDeafen() },
+  {
+    keys: "mod+shift+u",
+    label: "Show or hide people",
+    run: () => app.showTab(app.tab === "people" ? "servers" : "people"),
+  },
+  { keys: "mod+,", label: "Settings", run: () => app.openSettings() },
+];
+
+/** Keys that belong to the message box or a focused message. */
+export const localShortcuts: { keys: string; label: string }[] = [
+  { keys: "enter", label: "Send" },
+  { keys: "shift+enter", label: "New line" },
+  { keys: "up", label: "Edit your last message (when the box is empty)" },
+  { keys: "mod+b", label: "Bold" },
+  { keys: "mod+i", label: "Italic" },
+  { keys: "mod+u", label: "Underline" },
+  { keys: "mod+e", label: "Code" },
+  { keys: "r", label: "Reply to the focused message" },
+  { keys: "e", label: "Edit the focused message" },
+  { keys: "c", label: "Copy the focused message" },
+];
+
+export function onshortcut(e: KeyboardEvent) {
+  if (e.defaultPrevented || !app.me || e.isComposing) return;
+  const hit = shortcuts.find((s) => matches(e, s.keys));
+  // Behind an open dialog only the call toggles make sense.
+  if (!hit || (app.dialog && !hit.keys.startsWith("mod+shift+"))) return;
+  e.preventDefault();
+  hit.run();
+}

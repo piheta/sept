@@ -1,0 +1,143 @@
+/**
+ * Encrypts every audio and video frame on its way to the others, and decrypts
+ * theirs, so that the node can forward calls without being able to follow them.
+ * Frames without a valid key are dropped, never passed through.
+ *
+ * Frame layout: clear header | AES-GCM ciphertext and tag | counter (4) | header size (1)
+ */
+
+export interface TransformOptions {
+  op: "encrypt" | "decrypt";
+  /** Which key to use, see `keyName` in call.svelte.ts. */
+  key: string;
+}
+
+export interface KeyMessage {
+  name: string;
+  /**
+   * The raw key, or null to forget it. Not a CryptoKey: to copy one, WebKit needs
+   * a master key from the keychain, and asks for a password after every update.
+   */
+  key: ArrayBuffer | null;
+}
+
+interface Frame {
+  data: ArrayBuffer;
+  type?: "key" | "delta" | "empty";
+}
+
+interface Transformer {
+  options: TransformOptions;
+  readable: ReadableStream<Frame>;
+  writable: WritableStream<Frame>;
+}
+
+const TRAILER = 5;
+
+/** How far out of order frames may arrive, and how many we remember having seen. */
+const WINDOW = 2048;
+
+interface Key {
+  key: Promise<CryptoKey>;
+  /** The counter for the next frame we encrypt. */
+  next: number;
+  newest: number;
+  /** The counters of recent frames plus one, each at its remainder by WINDOW. */
+  seen: Uint32Array;
+}
+
+const keys = new Map<string, Key>();
+
+self.onmessage = ({ data: { name, key } }: MessageEvent<KeyMessage>) => {
+  if (!key) {
+    keys.delete(name);
+    return;
+  }
+  keys.set(name, {
+    key: crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]),
+    next: 0,
+    newest: 0,
+    seen: new Uint32Array(WINDOW),
+  });
+};
+
+// WebRTC's VP8 and VP9 code peeks at the start of a frame to tell keyframes
+// apart, so those bytes stay readable. They are still authenticated.
+function headerSize(frame: Frame): number {
+  if (frame.type === undefined) return 0;
+  return Math.min(frame.type === "key" ? 10 : 3, frame.data.byteLength);
+}
+
+function nonce(counter: number): Uint8Array<ArrayBuffer> {
+  const iv = new Uint8Array(12);
+  new DataView(iv.buffer).setUint32(8, counter);
+  return iv;
+}
+
+// A track can go to the node and to several people at once, each with their own
+// encryptor. They share one counter per key, so no nonce is used twice.
+function encryptor(name: string) {
+  return async (frame: Frame, out: TransformStreamDefaultController<Frame>) => {
+    const state = keys.get(name);
+    const key = await state?.key;
+    if (!state || !key || state.next === 0xffffffff) return;
+    const n = state.next++;
+    const header = headerSize(frame);
+    const clear = new Uint8Array(frame.data, 0, header);
+    const sealed = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: nonce(n), additionalData: clear },
+      key,
+      new Uint8Array(frame.data, header),
+    );
+    const data = new Uint8Array(header + sealed.byteLength + TRAILER);
+    data.set(clear);
+    data.set(new Uint8Array(sealed), header);
+    const trailer = new DataView(data.buffer, header + sealed.byteLength);
+    trailer.setUint32(0, n);
+    trailer.setUint8(4, header);
+    frame.data = data.buffer;
+    out.enqueue(frame);
+  };
+}
+
+function decryptor(name: string) {
+  return async (frame: Frame, out: TransformStreamDefaultController<Frame>) => {
+    const state = keys.get(name);
+    const size = frame.data.byteLength - TRAILER;
+    if (!state || size < 0) return;
+    const { seen } = state;
+    const trailer = new DataView(frame.data, size);
+    const n = trailer.getUint32(0);
+    const header = trailer.getUint8(4);
+    if (header > size) return;
+    // The node may not play something again that was already shown.
+    if (n + WINDOW <= state.newest || seen[n % WINDOW] === n + 1) return;
+    const clear = new Uint8Array(frame.data, 0, header);
+    try {
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: nonce(n), additionalData: clear },
+        await state.key,
+        new Uint8Array(frame.data, header, size - header),
+      );
+      const data = new Uint8Array(header + plain.byteLength);
+      data.set(clear);
+      data.set(new Uint8Array(plain), header);
+      frame.data = data.buffer;
+    } catch {
+      return; // tampered with, or meant for someone else
+    }
+    seen[n % WINDOW] = n + 1;
+    state.newest = Math.max(state.newest, n);
+    out.enqueue(frame);
+  };
+}
+
+(
+  self as unknown as { onrtctransform: (event: { transformer: Transformer }) => void }
+).onrtctransform = ({ transformer: { options, readable, writable } }) => {
+  const transform = options.op === "encrypt" ? encryptor(options.key) : decryptor(options.key);
+  readable
+    .pipeThrough(new TransformStream({ transform }))
+    .pipeTo(writable)
+    .catch(() => {});
+};

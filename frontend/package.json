@@ -1,29 +1,28 @@
 {
-  "name": "frontend",
+  "name": "sept-frontend",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "format": "prettier --write \"src/**/*.{js,jsx,ts,tsx,css,scss,md,svelte}\"",
-    "format:check": "prettier --check \"src/**/*.{js,jsx,ts,tsx,css,scss,md,svelte}\""
-  },
-  "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^3.0.2",
-    "@tsconfig/svelte": "^5.0.4",
-    "autoprefixer": "^10.4.19",
-    "postcss": "^8.4.39",
-    "svelte": "^4.2.19",
-    "svelte-preprocess": "^6.0.3",
-    "tailwindcss": "^3.4.6",
-    "typescript": "^5.6.3",
-    "vite": "^5.4.7"
+    "build:dev": "vite build --minify false --mode development",
+    "build": "vite build --mode production",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "format": "prettier --write src tests"
   },
   "dependencies": {
-    "prettier-plugin-svelte": "^3.3.3",
-    "svelte-dnd-list": "^0.1.8",
-    "svelte-spa-router": "^4.0.1"
+    "@wailsio/runtime": "3.1.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.0.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "prettier": "^3.6.0",
+    "prettier-plugin-svelte": "^4.2.0",
+    "svelte": "^5.46.4",
+    "svelte-check": "^4.4.8",
+    "tailwindcss": "^4.1.0",
+    "tslib": "^2.6.2",
+    "typescript": "^5.2.2",
+    "vite": "^8.2.4"
   }
 }

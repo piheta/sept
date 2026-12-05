@@ -1,0 +1,1095 @@
+import { Events as Wails } from "@wailsio/runtime";
+import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
+import type { CallEvent } from "../../bindings/github.com/piheta/sept/internal/app/models";
+import { backend } from "./backend";
+import { Peer, type Host } from "./direct";
+import type { KeyMessage, TransformOptions } from "./e2ee.worker";
+import E2EEWorker from "./e2ee.worker?worker";
+import {
+  feed,
+  limit,
+  newSlot,
+  preferCodecs,
+  QUALITY,
+  queue,
+  type Incoming,
+  type Slot,
+} from "./media";
+import { Player } from "./player";
+import type {
+  AudioSettings,
+  CallEngine,
+  CallStats,
+  CallStatus,
+  Participant,
+  ShareQuality,
+  State,
+} from "./types";
+
+// Not in TypeScript's DOM library yet.
+declare const RTCRtpScriptTransform: new (
+  worker: Worker,
+  options: TransformOptions,
+) => RTCRtpScriptTransform;
+type Transformable = { transform: RTCRtpScriptTransform | null };
+
+const REPLY_TIMEOUT = 15_000;
+const REWATCH_FOR = 45_000;
+/** How long sound may take to get through to the node. */
+const REACH_TIMEOUT = 12_000;
+
+/** With this many others in a call, direct connections are still a good idea. */
+const MOST_DIRECT = 3;
+/** How long the next way for sound and video runs along before anyone listens to it. */
+const SWITCH = 1_000;
+
+const NO_STATS: CallStats = { rtt: 0, up: 0, down: 0, loss: 0, held: "" };
+
+/** A screen we share. */
+interface Screen {
+  stream: MediaStream;
+  quality: ShareQuality;
+  /** The share's id, or empty while it isn't published. */
+  id: string;
+}
+
+/** Totals of every connection at some moment. */
+interface Traffic {
+  at: number;
+  totals: Map<RTCPeerConnection, { up: number; down: number; received: number; lost: number }>;
+}
+
+const keyName = (share: string, kind: string) => `${share}/${kind}`;
+
+function load<T extends object>(name: string, fallback: T): T {
+  try {
+    return { ...fallback, ...JSON.parse(localStorage.getItem(name) ?? "{}") };
+  } catch {
+    return fallback;
+  }
+}
+
+const save = (name: string, value: unknown) => localStorage.setItem(name, JSON.stringify(value));
+
+/** Turns errors from Go and from the browser into one line of text. */
+function explain(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Resolves once media can get through. Signaling takes another way, so it proves nothing. */
+function reached(pc: RTCPeerConnection): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (pc.connectionState === "connected") settle(resolve);
+      else if (["failed", "closed"].includes(pc.connectionState)) fail();
+    };
+    const fail = () =>
+      settle(() =>
+        reject(
+          new Error(
+            "Sound and video can't get through to this server's node, though chat can. Whoever runs the node has to open its ports for calls.",
+          ),
+        ),
+      );
+    const timer = setTimeout(fail, REACH_TIMEOUT);
+    const settle = (then: () => void) => {
+      clearTimeout(timer);
+      pc.removeEventListener("connectionstatechange", check);
+      then();
+    };
+    pc.addEventListener("connectionstatechange", check);
+    check();
+  });
+}
+
+class Call implements CallEngine {
+  status = $state<CallStatus>("idle");
+  server = $state("");
+  channel = $state("");
+  error = $state("");
+  muted = $state(false);
+  deafened = $state(false);
+  speaking = $state<Record<string, boolean>>({});
+  streams = $state.raw<Record<string, MediaStream>>({});
+  watching = $state<string[]>([]);
+  sharing = $state<string[]>([]);
+  stats = $state<CallStats>(NO_STATS);
+  direct = $state(false);
+  audio = $state<AudioSettings>(
+    load("sept.audio", {
+      input: "",
+      output: "",
+      noiseSuppression: true,
+      echoCancellation: true,
+      autoGain: true,
+    }),
+  );
+
+  #state: State = { me: null, servers: [], direct: false };
+  #volumes = $state(load<Record<string, number>>("sept.volumes", {}));
+  #mutedBeforeDeafen = false;
+
+  #worker: Worker | null = null;
+  #context: AudioContext | null = null;
+  #mediaKey: CryptoKey | null = null;
+  #keyed = new Set<string>();
+
+  #mic: MediaStreamTrack | null = null;
+  /** Everything being captured. It stays here until it stops, also while reconnecting. */
+  #screens = new Set<Screen>();
+  /** The first is for the microphone. */
+  #slots: Slot[] = [];
+
+  /** Our connections to the node, if it's there. */
+  #pub: RTCPeerConnection | null = null;
+  #sub: RTCPeerConnection | null = null;
+  /** Whether sound and video get through to it. */
+  #onNode = false;
+  /** Whether it gets ours at the moment. */
+  #toNode = true;
+  #incoming = new Map<string, Incoming[]>();
+  #answered: { resolve: (sdp: string) => void; reject: (reason: Error) => void } | null = null;
+  #joined: { resolve: (node: boolean) => void; reject: (reason: Error) => void } | null = null;
+
+  /** Direct connections to others in the call, by their key. */
+  #peers = new Map<string, Peer>();
+  /** Whether everyone can do without the node, and since when that is so. */
+  #allDirect = false;
+  /** Set while we move to the node, see `leaveDirect`. */
+  #leaving = false;
+  #since = -Infinity;
+
+  #offering = queue();
+  #answering = queue();
+  #requesting = queue();
+
+  /** Increases whenever a call starts or ends, so late async work can tell it is stale. */
+  #generation = 0;
+  /** The generation that is trying to get back to the node. */
+  #returning = 0;
+  #timers: number[] = [];
+  /** People whose screens we were watching when the connection dropped. */
+  #rewatch = new Set<string>();
+
+  constructor() {
+    backend.on("state", (state) => this.#update(state));
+    void backend.getState().then((state) => this.#update(state));
+    Wails.On("call", ({ data }) => this.#event(data));
+    navigator.mediaDevices?.addEventListener("devicechange", () => {
+      if (this.#mic?.readyState === "ended") void this.#replaceMic();
+    });
+  }
+
+  // --- Joining and leaving ---
+
+  async join(server: string, channel: string) {
+    if (this.status !== "idle" && this.server === server && this.channel === channel) return;
+    if (this.status !== "idle") await this.leave();
+    this.error = "";
+    if (typeof RTCRtpScriptTransform === "undefined" || typeof RTCPeerConnection === "undefined") {
+      this.error =
+        "This system's web view can't make encrypted calls. Updating the system may help.";
+      return;
+    }
+    const generation = ++this.#generation;
+    this.status = "connecting";
+    this.server = server;
+    this.channel = channel;
+    try {
+      const [raw] = await Promise.all([App.MediaKey(server, channel), this.#openMic()]);
+      if (generation !== this.#generation) return;
+      const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+      this.#mediaKey = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits"]);
+      this.#worker ??= new E2EEWorker();
+      this.#context ??= new AudioContext();
+      void this.#context.resume();
+      await this.#connect(generation);
+    } catch (error) {
+      if (generation === this.#generation) await this.#fail(explain(error));
+    }
+  }
+
+  async leave() {
+    this.#generation++;
+    const active = this.status !== "idle";
+    this.#disconnect();
+    this.#mic?.stop();
+    this.#mic = null;
+    for (const { stream } of this.#screens) for (const track of stream.getTracks()) track.stop();
+    this.#screens.clear();
+    this.#rewatch.clear();
+    this.status = "idle";
+    this.server = this.channel = "";
+    if (active) await App.CallLeave().catch(() => {});
+  }
+
+  async #fail(reason: string) {
+    await this.leave();
+    this.error = reason;
+  }
+
+  async #connect(generation: number) {
+    const stale = () => generation !== this.#generation;
+    const node = await this.#enter(() => App.CallJoin(this.server, this.channel));
+    if (stale()) return;
+    if (node) this.#open(); // at once, or we miss the first offer
+    // Our key is part of those for sound and video, so the state has to be there.
+    if (!this.#me) this.#state = await backend.getState();
+    // The first screen gets its place in advance, so sharing it starts quickly.
+    this.#slots = [newSlot("mic"), newSlot("screen")];
+    for (const { id } of this.#slots) await this.#learnKey(id, this.#me);
+    if (stale()) return;
+    await this.#publish("mic", null, this.#mic);
+    if (stale()) return;
+    if (this.#pub) {
+      await reached(this.#pub);
+      if (stale()) return;
+      this.#reached();
+    }
+    this.status = "connected";
+    if (!node) void this.#return();
+    this.#sendStatus();
+    this.#timers.push(
+      window.setInterval(() => void this.#measureLevels(), 200),
+      window.setInterval(() => void this.#measureTraffic(), 2000),
+      window.setInterval(() => this.#tick(), 500),
+    );
+    void this.#measureTraffic(); // the baseline for the first interval
+    this.#update(this.#state); // connects directly where that's possible
+    for (const screen of [...this.#screens]) {
+      await this.#publishScreen(screen);
+      if (stale()) return;
+    }
+  }
+
+  /** Joins the call. Tells whether that was on the node, or only among direct connections. */
+  #enter(join: () => Promise<unknown>) {
+    return new Promise<boolean>((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.#joined?.reject(new Error("The node didn't answer. Try again.")),
+        REPLY_TIMEOUT,
+      );
+      const settle = () => {
+        clearTimeout(timer);
+        this.#joined = null;
+      };
+      this.#joined = {
+        resolve: (node) => (settle(), resolve(node)),
+        reject: (reason) => (settle(), reject(reason)),
+      };
+      join().catch((error) => this.#joined?.reject(error));
+    });
+  }
+
+  /** Makes new connections to the node. They start working when something is published. */
+  #open() {
+    this.#pub = new RTCPeerConnection();
+    this.#sub = new RTCPeerConnection();
+    this.#sub.ontrack = (event) => this.#receive(event);
+  }
+
+  #reached() {
+    this.#onNode = true;
+    for (const pc of [this.#pub, this.#sub]) {
+      pc!.onconnectionstatechange = () => {
+        if (pc!.connectionState === "failed") this.#nodeGone();
+      };
+    }
+  }
+
+  /** The call goes on without the node if we are directly connected to someone. */
+  #nodeGone() {
+    const live = [...this.#peers.values()].some((peer) => peer.live);
+    if (this.status !== "connected" || !live) return void this.#reconnect();
+    this.#closeNode(new Error("The node is gone."));
+    void this.#return();
+    this.#steer();
+  }
+
+  #closeNode(reason: Error) {
+    this.#joined?.reject(reason);
+    this.#answered?.reject(reason);
+    this.#answered = null;
+    this.#pub?.close();
+    this.#sub?.close();
+    this.#pub = this.#sub = null;
+    this.#onNode = false;
+    this.#offering = queue();
+    this.#answering = queue();
+    for (const slot of this.#slots) slot.node = null;
+    for (const share of [...this.#incoming.keys()]) this.#drop(share);
+  }
+
+  /** Joins on the node as well, once it's back. Our shares stay what they are. */
+  async #return() {
+    const generation = this.#generation;
+    if (this.#returning === generation) return;
+    this.#returning = generation;
+    const stale = () => generation !== this.#generation;
+    let wait = 1000;
+    while (!this.#onNode) {
+      await sleep(wait);
+      if (stale()) return;
+      wait = 1000;
+      if (!this.#current?.nodeUp) continue;
+      try {
+        await this.#enter(() => App.CallReturn());
+        if (stale()) return;
+        this.#open();
+        const pub = this.#pub!;
+        for (const slot of this.#slots) if (slot.busy) await this.#carry(slot);
+        await reached(pub);
+        if (stale()) return;
+        if (pub === this.#pub) this.#reached();
+      } catch (error) {
+        if (stale()) return;
+        console.warn("return to the node", error);
+        this.#closeNode(new Error("The node is gone."));
+        wait = 10_000;
+      }
+    }
+    this.#returning = 0;
+    this.#sendStatus();
+    this.#sendWatching();
+    this.#steer();
+  }
+
+  /** Tears down the transport but keeps the microphone and shared screens open. */
+  #disconnect() {
+    for (const timer of this.#timers) clearInterval(timer);
+    this.#timers = [];
+    for (const peer of this.#peers.values()) peer.close();
+    this.#peers.clear();
+    this.#closeNode(new Error("The call ended."));
+    this.#requesting = queue();
+    this.#slots = [];
+    this.#toNode = true;
+    this.#allDirect = this.direct = false;
+    this.#since = -Infinity;
+    for (const name of this.#keyed)
+      this.#worker?.postMessage({ name, key: null } satisfies KeyMessage);
+    this.#keyed.clear();
+    this.#traffic = this.#measured = null;
+    for (const screen of this.#screens) screen.id = "";
+    this.sharing = [];
+    this.streams = {};
+    this.watching = [];
+    this.speaking = {};
+    this.stats = NO_STATS;
+  }
+
+  /** Starts over with the same microphone and screens once we can reach anyone. */
+  async #reconnect() {
+    if (this.status === "idle") return;
+    for (const { key, shares } of this.#participants()) {
+      if (shares.some((share) => this.watching.includes(share.id))) this.#rewatch.add(key);
+    }
+    const generation = ++this.#generation;
+    this.status = "reconnecting";
+    this.#disconnect();
+    while (generation === this.#generation) {
+      if (this.#current?.online) {
+        try {
+          await this.#connect(generation);
+          if (generation !== this.#generation) return;
+          // The others reconnect in their own time, so keep looking for a while.
+          setTimeout(() => generation === this.#generation && this.#rewatch.clear(), REWATCH_FOR);
+          return;
+        } catch {
+          if (generation !== this.#generation) return;
+          this.#disconnect();
+        }
+      }
+      await sleep(1000);
+    }
+  }
+
+  /** The same as comparing the status, for code where TypeScript assumes it can't have changed. */
+  get #idle() {
+    return this.status === "idle";
+  }
+
+  // --- Messages from the node and from others in the call ---
+
+  #event(event: CallEvent) {
+    switch (event.type) {
+      case "joined":
+        this.#joined?.resolve(!event.direct);
+        break;
+      case "failed":
+        if (this.#joined) this.#joined.reject(new Error(event.reason));
+        else if (this.status !== "idle") void this.#fail(explain(event.reason));
+        break;
+      case "lost":
+        this.#nodeGone();
+        break;
+      case "tell":
+        this.#peers.get(event.key)?.hear(event.data);
+        break;
+      case "answer":
+        this.#answered?.resolve(event.sdp);
+        break;
+      case "offer": {
+        const sub = this.#sub;
+        void this.#answering(async () => {
+          if (!sub || sub !== this.#sub) return;
+          await sub.setRemoteDescription({ type: "offer", sdp: event.sdp });
+          await sub.setLocalDescription(await sub.createAnswer());
+          await App.CallAnswer(sub.localDescription!.sdp);
+        }).catch((error) => {
+          if (sub !== this.#sub) return; // we hung up meanwhile
+          console.error("answer streams", error);
+          this.#nodeGone();
+        });
+      }
+    }
+  }
+
+  #update(state: State) {
+    this.#state = state;
+    if (this.status === "idle") return;
+    const server = this.#current;
+    if (!server || !server.channels.some((c) => c.id === this.channel)) {
+      void this.#fail("The voice channel was removed.");
+      return;
+    }
+    const others = this.#others();
+    const live = new Set(others.flatMap((p) => p.shares.map((s) => s.id)));
+    if (this.watching.some((id) => !live.has(id))) {
+      this.watching = this.watching.filter((id) => live.has(id));
+      this.#sendWatching(); // or it would start again along with the next share
+    }
+    for (const id of this.#incoming.keys()) if (!live.has(id)) this.#drop(id);
+    for (const id of Object.keys(this.streams)) if (!live.has(id)) this.#show(id); // hides it
+    for (const { key, shares } of others) {
+      for (const share of shares) {
+        void this.#learnKey(share.id, key);
+        if (share.kind === "screen" && this.status === "connected" && this.#rewatch.has(key))
+          this.watch(share.id);
+      }
+      this.#adjust(key);
+    }
+    this.#meet();
+    this.#steer();
+  }
+
+  get #me() {
+    return this.#state.me?.key ?? "";
+  }
+
+  get #current() {
+    return this.#state.servers.find((s) => s.id === this.server);
+  }
+
+  #participants(): Participant[] {
+    return this.#current?.calls.find((c) => c.channel === this.channel)?.participants ?? [];
+  }
+
+  /** Without us. With our key there can still be an earlier connection that the node hasn't missed yet. */
+  #others(): Participant[] {
+    const own = new Set(this.#slots.map((s) => s.id));
+    return this.#participants().filter(
+      (p) => p.key !== this.#me || p.shares.some((s) => !own.has(s.id)),
+    );
+  }
+
+  // --- Direct connections ---
+
+  #host: Host = {
+    slots: () => this.#slots,
+    watching: () => this.watching,
+    onNode: () => this.#onNode,
+    willing: () => !this.#leaving,
+    learnKey: (share, sender) => this.#learnKey(share, sender),
+    transform: (...args) => this.#transform(...args),
+    play: (track) => {
+      const player = new Player(track, this.#context!, this.audio.output);
+      player.silent = true; // until #adjust
+      return player;
+    },
+    changed: () => this.#steer(),
+  };
+
+  /** Connects to everyone in a small call who allows it, and drops who left. */
+  #meet() {
+    if (this.status !== "connected") return;
+    const others = this.#others();
+    const open = new Set(this.#current?.members.filter((m) => m.direct).map((m) => m.key));
+    for (const [key, peer] of this.#peers) {
+      if (open.has(key) && others.some((p) => p.key === key)) continue;
+      peer.close();
+      this.#peers.delete(key);
+    }
+    if (others.length > MOST_DIRECT && this.#onNode) return;
+    for (const { key } of others) {
+      if (key !== this.#me && open.has(key) && !this.#peers.has(key))
+        this.#peers.set(key, new Peer(key, this.#me < key, this.#host));
+    }
+  }
+
+  /**
+   * Decides which way sound and video go. What we send goes to everyone directly,
+   * or if that isn't possible for someone, to everyone through the node: sending
+   * the same thing both ways would cost more than either.
+   *
+   * To switch without a gap, both ways run for a moment, and the others change
+   * over halfway. To go direct, that moment starts once everyone gets our sound.
+   */
+  #steer() {
+    if (this.status !== "connected") return;
+    const others = this.#others();
+    const possible =
+      !this.#leaving &&
+      others.length > 0 &&
+      others.length <= MOST_DIRECT &&
+      others.every((p) => this.#peers.get(p.key)?.hears);
+    const all = possible && others.every((p) => this.#peers.get(p.key)!.gets);
+    if (all !== this.#allDirect) {
+      this.#allDirect = all;
+      this.#since = performance.now();
+    }
+    const age = performance.now() - this.#since;
+    const switched = age > SWITCH;
+    const done = age > 2 * SWITCH;
+    this.#toNode = !all || !done;
+    for (const slot of this.#slots) {
+      if (slot.node) feed(slot.node, this.#toNode && slot.busy ? slot : null).catch(() => {});
+    }
+    for (const [key, peer] of this.#peers) {
+      const only = !this.#onNode || peer.news?.node === false;
+      peer.steer(
+        only || possible || !done,
+        only || (all ? switched : !switched && peer.gets), // at once if it has gone silent
+      );
+      if (others.length > MOST_DIRECT && done && !only) {
+        peer.close();
+        this.#peers.delete(key);
+      }
+    }
+    this.direct = !this.#onNode || (all && others.every((p) => this.#via(p.key)));
+    for (const key of new Set(others.map((p) => p.key))) this.#adjust(key);
+    for (const share of this.watching) this.#show(share);
+  }
+
+  /** The direct connection on which to listen to someone, or null for the node. */
+  #via(key: string): Peer | null {
+    const peer = this.#peers.get(key);
+    return peer?.live && (peer.news!.listen || !this.#onNode) ? peer : null;
+  }
+
+  /** What we receive of a share, the way we are to play it. */
+  #entries(share: string, owner: string): Incoming[] {
+    const peer = this.#via(owner);
+    return (peer ? peer.incoming.get(share) : this.#incoming.get(share)) ?? [];
+  }
+
+  async leaveDirect(turnOff: () => Promise<void>) {
+    this.#leaving = true;
+    this.#steer();
+    if (this.#onNode && this.#peers.size) await sleep(3 * SWITCH);
+    try {
+      await turnOff();
+    } finally {
+      this.#leaving = false;
+    }
+  }
+
+  #tick() {
+    if (!this.#onNode && !this.#current?.online) return void this.#reconnect();
+    for (const peer of this.#peers.values()) peer.tick();
+    this.#steer();
+  }
+
+  // --- Encryption ---
+
+  /**
+   * Every stream has its own key, derived from the server's secret, the share
+   * id and the sender. If the node passes a stream off as someone else's, the
+   * key comes out wrong and nothing plays.
+   */
+  async #learnKey(share: string, sender: string) {
+    if (!this.#mediaKey || !this.#worker) return;
+    for (const kind of ["audio", "video"]) {
+      const name = keyName(share, kind);
+      if (this.#keyed.has(name)) continue;
+      this.#keyed.add(name);
+      const text = new TextEncoder();
+      const key = await crypto.subtle.deriveBits(
+        {
+          name: "HKDF",
+          hash: "SHA-256",
+          salt: text.encode(share),
+          info: text.encode(`sept-frame-v1 ${sender} ${kind}`),
+        },
+        this.#mediaKey,
+        256,
+      );
+      if (this.#keyed.has(name)) this.#worker.postMessage({ name, key } satisfies KeyMessage);
+    }
+  }
+
+  #transform(
+    target: RTCRtpSender | RTCRtpReceiver,
+    op: TransformOptions["op"],
+    share: string,
+    kind: string,
+  ) {
+    (target as Transformable).transform = new RTCRtpScriptTransform(this.#worker!, {
+      op,
+      key: keyName(share, kind),
+    });
+  }
+
+  // --- Sending ---
+
+  async #publish(
+    kind: Slot["kind"],
+    video: MediaStreamTrack | null,
+    audio: MediaStreamTrack | null,
+    quality: ShareQuality | null = null,
+  ) {
+    // Reusing a finished share's slot avoids renegotiating, and keeps the
+    // connections from growing with every share.
+    let slot = this.#slots.find((s) => s.kind === kind && !s.busy);
+    if (!slot) this.#slots.push((slot = newSlot(kind)));
+    // Taken before we wait for anything, or another share could take it as well.
+    Object.assign(slot, { busy: true, video, audio, quality });
+    const pub = this.#pub;
+    try {
+      await this.#learnKey(slot.id, this.#me);
+      if (pub) await this.#carry(slot);
+      else await App.CallPublish(slot.id, kind);
+    } catch (error) {
+      if (pub === this.#pub) {
+        Object.assign(slot, { busy: false, video: null, audio: null, quality: null });
+        throw error;
+      }
+      // The node went away meanwhile, but the call didn't.
+      await App.CallPublish(slot.id, kind);
+    }
+    this.#steer();
+    return slot;
+  }
+
+  /** Publishes what is in a slot on the node. */
+  async #carry(slot: Slot) {
+    const pub = this.#pub;
+    if (!pub) throw new Error("The call ended.");
+    if (slot.node) {
+      await feed(slot.node, this.#toNode ? slot : null);
+      await App.CallPublish(slot.id, slot.kind);
+      return;
+    }
+    const init: RTCRtpTransceiverInit = { direction: "sendonly", streams: [slot.stream] };
+    const video = slot.kind === "screen" ? pub.addTransceiver("video", init) : null;
+    const audio = pub.addTransceiver("audio", init);
+    slot.node = { video, audio };
+    this.#transform(audio.sender, "encrypt", slot.id, "audio");
+    if (video) {
+      this.#transform(video.sender, "encrypt", slot.id, "video");
+      preferCodecs(video);
+    }
+    await feed(slot.node, this.#toNode ? slot : null);
+    await App.CallPublish(slot.id, slot.kind);
+    await this.#offer(pub);
+    if (video && slot.quality) await limit(video.sender, slot.quality);
+  }
+
+  #offer(pub: RTCPeerConnection) {
+    return this.#offering(async () => {
+      await pub.setLocalDescription(await pub.createOffer());
+      const answer = new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(
+          () => this.#answered?.reject(new Error("The node didn't answer. Try again.")),
+          REPLY_TIMEOUT,
+        );
+        this.#answered = {
+          resolve: (sdp) => (clearTimeout(timer), resolve(sdp)),
+          reject: (reason) => (clearTimeout(timer), reject(reason)),
+        };
+      });
+      answer.catch(() => {}); // it can fail before we get to wait for it
+      await App.CallOffer(pub.localDescription!.sdp);
+      await pub.setRemoteDescription({ type: "answer", sdp: await answer });
+    });
+  }
+
+  async share(quality: ShareQuality) {
+    if (this.status !== "connected") return;
+    const { fps, hint } = QUALITY[quality];
+    const { server, channel } = this;
+    let stream: MediaStream;
+    const asked = performance.now();
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { max: fps } },
+        audio: true,
+      });
+    } catch (error) {
+      if ((error as DOMException).name !== "NotAllowedError") {
+        this.error = `Couldn't share the screen: ${explain(error)}`;
+      } else if (performance.now() - asked < 300) {
+        // Cancelling the picker gives the same error, but nobody is that fast:
+        // the system refused before showing it.
+        this.error =
+          "Sept isn't allowed to record the screen. You can allow it in your system's privacy settings.";
+      }
+      return;
+    }
+    if (this.#idle || this.server !== server || this.channel !== channel) {
+      for (const track of stream.getTracks()) track.stop(); // the call ended meanwhile
+      return;
+    }
+    for (const track of stream.getVideoTracks()) track.contentHint = hint;
+    const screen: Screen = { stream, quality, id: "" };
+    this.#screens.add(screen);
+    for (const video of stream.getVideoTracks())
+      video.onended = () => void this.#stopScreen(screen);
+    if (this.status !== "connected") return; // connecting publishes it
+    const generation = this.#generation;
+    try {
+      await this.#publishScreen(screen);
+    } catch (error) {
+      if (generation !== this.#generation) return;
+      await this.#stopScreen(screen);
+      this.error = `Couldn't share the screen: ${explain(error)}`;
+    }
+  }
+
+  async #publishScreen(screen: Screen) {
+    const generation = this.#generation;
+    const { stream, quality } = screen;
+    const [video] = stream.getVideoTracks();
+    if (!video || video.readyState === "ended") return this.#stopScreen(screen);
+    const slot = await this.#publish("screen", video, stream.getAudioTracks()[0] ?? null, quality);
+    if (generation !== this.#generation) return;
+    if (!this.#screens.has(screen)) return this.#release(slot); // stopped meanwhile
+    screen.id = slot.id;
+    this.streams = { ...this.streams, [slot.id]: new MediaStream([video]) };
+    this.sharing = [...this.sharing, slot.id];
+  }
+
+  async stopShare(id: string) {
+    const screen = [...this.#screens].find((s) => s.id === id);
+    if (screen) await this.#stopScreen(screen);
+  }
+
+  async #stopScreen(screen: Screen) {
+    this.#screens.delete(screen);
+    for (const track of screen.stream.getTracks()) track.stop();
+    const slot = this.#slots.find((s) => s.id === screen.id);
+    if (!slot) return;
+    this.sharing = this.sharing.filter((share) => share !== slot.id);
+    const { [slot.id]: _, ...rest } = this.streams;
+    this.streams = rest;
+    await this.#release(slot);
+  }
+
+  /** Ends a share and makes its slot available for the next. */
+  async #release(slot: Slot) {
+    await App.CallUnpublish(slot.id).catch(() => {});
+    if (slot.node) await feed(slot.node, null).catch(() => {});
+    Object.assign(slot, { busy: false, video: null, audio: null, quality: null });
+    this.#steer();
+  }
+
+  // --- Receiving ---
+
+  #receive({ track, receiver, streams: [stream] }: RTCTrackEvent) {
+    if (!stream) return;
+    const share = stream.id;
+    this.#transform(receiver, "decrypt", share, track.kind);
+    const entry: Incoming = {
+      track,
+      player: track.kind === "audio" ? new Player(track, this.#context!, this.audio.output) : null,
+    };
+    this.#incoming.set(share, [...(this.#incoming.get(share) ?? []), entry]);
+    this.#show(share);
+    // Only this track: someone who came back uses the same id for the next ones.
+    stream.onremovetrack = (event) => {
+      const entries = this.#incoming.get(share) ?? [];
+      const rest = entries.filter((e) => e.track !== event.track);
+      if (rest.length === entries.length) return;
+      for (const { track, player } of entries) if (track === event.track) player?.close();
+      if (rest.length) this.#incoming.set(share, rest);
+      else this.#incoming.delete(share);
+      this.#show(share);
+    };
+    const owner = this.#participants().find((p) => p.shares.some((s) => s.id === share));
+    if (owner) {
+      void this.#learnKey(share, owner.key);
+      this.#adjust(owner.key);
+    } else if (entry.player) {
+      entry.player.silent = this.deafened;
+    }
+  }
+
+  #drop(share: string) {
+    for (const { player } of this.#incoming.get(share) ?? []) player?.close();
+    this.#incoming.delete(share);
+    this.#show(share);
+  }
+
+  watch(id: string) {
+    if (this.status !== "connected" || this.watching.includes(id)) return;
+    this.watching = [...this.watching, id];
+    this.#show(id);
+    this.#sendWatching();
+    this.#steer();
+  }
+
+  unwatch(id: string) {
+    if (!this.watching.includes(id)) return;
+    this.watching = this.watching.filter((other) => other !== id);
+    this.#show(id);
+    this.#sendWatching();
+    this.#steer();
+  }
+
+  /**
+   * Shows or hides a share's picture. Its tracks stay until the node removes
+   * them: if we watch it again before that, we aren't sent new ones.
+   */
+  #show(share: string) {
+    if (this.#slots.some((s) => s.id === share)) return; // our own
+    const { [share]: shown, ...rest } = this.streams;
+    const owner = this.#participants().find((p) => p.shares.some((s) => s.id === share));
+    const entries = owner ? this.#entries(share, owner.key) : [];
+    const video = entries.findLast((e) => e.track.kind === "video")?.track;
+    if (!video || !this.watching.includes(share)) {
+      if (shown) this.streams = rest;
+    } else if (shown?.getVideoTracks()[0] !== video) {
+      this.streams = { ...rest, [share]: new MediaStream([video]) };
+    }
+    if (owner) this.#adjust(owner.key);
+  }
+
+  // Requests to Go can overtake each other, so these go one at a time, each with
+  // the newest list.
+  #sendWatching() {
+    void this.#requesting(async () => this.#pub && App.CallWatch(this.watching)).catch((error) =>
+      console.warn("watch", error),
+    );
+  }
+
+  // --- Sound ---
+
+  setMuted(muted: boolean) {
+    if (!muted && this.deafened) return this.setDeafened(false);
+    this.muted = muted;
+    if (this.#mic) this.#mic.enabled = !muted;
+    this.#sendStatus();
+  }
+
+  setDeafened(deafened: boolean) {
+    if (deafened === this.deafened) return;
+    if (deafened) this.#mutedBeforeDeafen = this.muted;
+    this.deafened = deafened;
+    this.muted = deafened || this.#mutedBeforeDeafen;
+    if (this.#mic) this.#mic.enabled = !this.muted;
+    for (const { key } of this.#participants()) this.#adjust(key);
+    this.#sendStatus();
+  }
+
+  #sendStatus() {
+    void this.#requesting(async () => {
+      if (this.status === "connected") await App.CallStatus(this.muted, this.deafened);
+    }).catch(() => {});
+  }
+
+  volume(key: string) {
+    return this.#volumes[key] ?? 1;
+  }
+
+  setVolume(key: string, volume: number) {
+    this.#volumes[key] = Math.min(Math.max(volume, 0), 2);
+    save("sept.volumes", this.#volumes);
+    this.#adjust(key);
+  }
+
+  #adjust(key: string) {
+    for (const participant of this.#participants()) {
+      if (participant.key !== key) continue;
+      for (const { id, kind } of participant.shares) {
+        const hidden = kind === "screen" && !this.watching.includes(id);
+        const playing = this.#entries(id, key);
+        const direct = this.#peers.get(key)?.incoming.get(id) ?? [];
+        for (const entry of [...(this.#incoming.get(id) ?? []), ...direct]) {
+          if (!entry.player) continue;
+          entry.player.volume = this.volume(key);
+          entry.player.silent = this.deafened || hidden || !playing.includes(entry);
+        }
+      }
+    }
+  }
+
+  async setAudio(settings: Partial<AudioSettings>) {
+    const before = this.audio;
+    this.audio = { ...before, ...settings };
+    save("sept.audio", this.audio);
+    if (this.audio.output !== before.output) {
+      for (const { incoming } of [{ incoming: this.#incoming }, ...this.#peers.values()]) {
+        for (const { player } of [...incoming.values()].flat())
+          void player?.setOutput(this.audio.output);
+      }
+    }
+    const { output: _, ...capture } = settings;
+    if (Object.keys(capture).length > 0 && this.status !== "idle") await this.#replaceMic();
+  }
+
+  async devices() {
+    const all = (await navigator.mediaDevices?.enumerateDevices()) ?? [];
+    // Names and ids stay hidden until the microphone has been allowed once.
+    const usable = all.filter((d) => d.deviceId !== "");
+    return {
+      inputs: usable.filter((d) => d.kind === "audioinput"),
+      outputs:
+        "setSinkId" in HTMLMediaElement.prototype
+          ? usable.filter((d) => d.kind === "audiooutput")
+          : [],
+    };
+  }
+
+  async #openMic() {
+    const { input, noiseSuppression, echoCancellation, autoGain } = this.audio;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: input ? { ideal: input } : undefined,
+          noiseSuppression,
+          echoCancellation,
+          autoGainControl: autoGain,
+        },
+      });
+      if (this.status === "idle") {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      this.#mic?.stop();
+      this.#mic = stream.getAudioTracks()[0] ?? null;
+      if (this.#mic) this.#mic.enabled = !this.muted;
+    } catch (error) {
+      const denied = (error as DOMException).name === "NotAllowedError";
+      this.error = denied
+        ? "Sept isn't allowed to use the microphone, so others can't hear you. You can allow it in your system's privacy settings."
+        : "No working microphone was found, so others can't hear you.";
+    }
+  }
+
+  async #replaceMic() {
+    await this.#openMic();
+    const [slot] = this.#slots;
+    if (slot?.busy) slot.audio = this.#mic;
+    this.#steer();
+  }
+
+  // --- Measuring ---
+
+  /** All connections, to the node and to others. */
+  get #connections(): RTCPeerConnection[] {
+    const all = [this.#pub, this.#sub, ...[...this.#peers.values()].map((peer) => peer.pc)];
+    return all.filter((pc) => pc !== null);
+  }
+
+  async #measureLevels() {
+    const generation = this.#generation;
+    const connections = this.#connections;
+    const reports = await Promise.all(connections.map((pc) => pc.getStats()));
+    if (generation !== this.#generation) return;
+    const levels = new Map<string, number>();
+    let own = 0;
+    connections.forEach((pc, i) => {
+      // By line, because WebKit gives every track the name of the first.
+      const tracks = new Map(pc.getTransceivers().map((t) => [t.mid, t.receiver.track.id]));
+      for (const report of reports[i].values()) {
+        if (report.kind !== "audio") continue;
+        if (report.type === "inbound-rtp")
+          levels.set(tracks.get(report.mid) ?? report.trackIdentifier, report.audioLevel ?? 0);
+        else if (report.type === "media-source" && report.trackIdentifier === this.#mic?.id)
+          own = Math.max(own, report.audioLevel ?? 0);
+      }
+    });
+    const speaking: Record<string, boolean> = {};
+    for (const { session, key, muted, shares } of this.#participants()) {
+      const mic = shares.find((s) => s.kind === "mic");
+      if (!mic) continue;
+      const level = this.#slots.some((s) => s.id === mic.id)
+        ? own
+        : Math.max(
+            0,
+            ...this.#entries(mic.id, key).map(
+              ({ track, player }) => player?.level ?? levels.get(track.id) ?? 0,
+            ),
+          );
+      speaking[session] = !muted && level > 0.015;
+    }
+    if (JSON.stringify(speaking) !== JSON.stringify(this.speaking)) this.speaking = speaking;
+  }
+
+  #traffic: Traffic | null = null;
+
+  #measured: Pick<CallStats, "rtt" | "loss" | "held"> | null = null;
+
+  async #measureTraffic() {
+    const generation = this.#generation;
+    const now: Traffic = { at: performance.now(), totals: new Map() };
+    let rtt = 0;
+    let lostUp = 0;
+    let held: CallStats["held"] = "";
+    for (const pc of this.#connections) {
+      const total = { up: 0, down: 0, received: 0, lost: 0 };
+      const used = !this.direct || (pc !== this.#pub && pc !== this.#sub);
+      for (const report of (await pc.getStats()).values()) {
+        if (report.type === "candidate-pair" && report.nominated && report.currentRoundTripTime) {
+          if (used) rtt = Math.max(rtt, report.currentRoundTripTime * 1000);
+        } else if (report.type === "outbound-rtp") {
+          total.up += report.bytesSent;
+          if (!used || !this.sharing.length) continue;
+          if (report.qualityLimitationReason === "bandwidth") held = "upload";
+          else if (report.qualityLimitationReason === "cpu") held ||= "computer";
+        } else if (report.type === "remote-inbound-rtp") {
+          if (used) lostUp = Math.max(lostUp, report.fractionLost ?? 0);
+        } else if (report.type === "inbound-rtp") {
+          total.down += report.bytesReceived;
+          total.received += report.packetsReceived;
+          total.lost += report.packetsLost;
+        }
+      }
+      now.totals.set(pc, total);
+    }
+    if (generation !== this.#generation) return;
+    const before = this.#traffic;
+    this.#traffic = now;
+    if (!before) return;
+    const since = { up: 0, down: 0, received: 0, lost: 0 };
+    for (const [pc, total] of now.totals) {
+      const last = before.totals.get(pc);
+      if (!last) continue;
+      for (const key of ["up", "down", "received", "lost"] as const)
+        since[key] += Math.max(0, total[key] - last[key]);
+    }
+    const rate = (bytes: number) => Math.round((bytes * 8) / (now.at - before.at));
+    const total = since.lost + since.received;
+    const loss = 100 * Math.max(lostUp, total ? since.lost / total : 0);
+    // Short trouble is normal, for instance when a screen share starts, so only
+    // what lasts for two measurements counts.
+    const last = this.#measured;
+    this.#measured = { rtt, loss, held };
+    this.stats = {
+      rtt: Math.min(rtt, last?.rtt ?? rtt),
+      up: rate(since.up),
+      down: rate(since.down),
+      loss: Math.min(loss, last?.loss ?? 0),
+      held: held === last?.held ? held : "",
+    };
+  }
+
+  dismissError() {
+    this.error = "";
+  }
+}
+
+export const call: CallEngine = new Call();

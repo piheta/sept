@@ -1,0 +1,275 @@
+/**
+ * The contract between the UI and the rest of the app.
+ *
+ * Data shapes mirror the JSON produced by internal/app in Go. `key` is always a
+ * member's public key and is the only stable identity: names can repeat.
+ */
+
+export type ChannelKind = "text" | "voice";
+
+/** What people show of themselves. Parts they didn't set are empty. */
+export interface Profile {
+  /** Show these with ProfilePicture. A GIF has its own id after a dot. */
+  picture: string;
+  background: string;
+  /** Formatted like a message. */
+  about: string;
+}
+
+export interface Me {
+  key: string;
+  name: string;
+  profile: Profile;
+}
+
+export interface Channel {
+  id: string;
+  name: string;
+  kind: ChannelKind;
+  unread: number;
+  mentions: number;
+}
+
+export interface Member {
+  key: string;
+  name: string;
+  profile: Profile;
+  online: boolean;
+  owner: boolean;
+  /** True while we are connected to them without the node in between. */
+  direct: boolean;
+}
+
+/** One published microphone or screen. `id` is what you pass to `watch`. */
+export interface Share {
+  id: string;
+  kind: "mic" | "screen";
+}
+
+export interface Participant {
+  /** Unique per connection; `key` identifies the person. */
+  session: string;
+  key: string;
+  muted: boolean;
+  deafened: boolean;
+  shares: Share[];
+}
+
+export interface Call {
+  channel: string;
+  participants: Participant[];
+}
+
+export interface Server {
+  id: string;
+  name: string;
+  /** Address of the supernode this server runs on, without its access token. */
+  node: string;
+  /** True when we created it, and so may rename it and manage channels. */
+  owner: boolean;
+  /** True while connected to the node, or directly to at least one member. */
+  online: boolean;
+  /** True while connected to the node. */
+  nodeUp: boolean;
+  channels: Channel[];
+  members: Member[];
+  calls: Call[];
+}
+
+export interface State {
+  /** Null until the user has picked a name. */
+  me: Me | null;
+  servers: Server[];
+  /** Whether we connect directly to members who allow that too. */
+  direct: boolean;
+}
+
+export interface Reaction {
+  /** A unicode emoji, or an emote name such as "KEKW". */
+  emote: string;
+  keys: string[];
+}
+
+export interface Quote {
+  id: string;
+  key: string;
+  name: string;
+  /** Empty when the original was deleted or has not arrived yet. */
+  text: string;
+}
+
+export interface SharedFile {
+  /** Hash of the contents as they were sent. */
+  id: string;
+  name: string;
+  /** Claimed by the sender, such as "image/png". Use `kindOf` to decide what to do with it. */
+  type: string;
+  size: number;
+  /** 0 unless the sender could show it as a picture or video. */
+  width: number;
+  height: number;
+}
+
+export interface Message {
+  id: string;
+  channel: string;
+  key: string;
+  name: string;
+  /** Unix milliseconds. */
+  sentAt: number;
+  edited: boolean;
+  /** Ours, and not handed to the node yet (we are offline). */
+  pending: boolean;
+  /** Markdown subset plus :emote: names and @[name](key) mentions. Never HTML. Can be empty next to files. */
+  text: string;
+  reply: Quote | null;
+  reactions: Reaction[];
+  files: SharedFile[];
+}
+
+export interface Events {
+  /** Full snapshot, sent whenever anything in it changes. */
+  state: State;
+  /** Messages in a channel were added, edited, removed or synced: refetch. */
+  messages: { server: string; channel: string };
+  /** Someone else wrote a new message. Not sent for history being synced. */
+  notify: { server: string; channel: string; name: string; text: string; mention: boolean };
+  typing: { server: string; channel: string; key: string };
+  /** How many bytes of a file have been fetched so far. */
+  file: { id: string; done: number };
+}
+
+export interface Backend {
+  getState(): Promise<State>;
+  setName(name: string): Promise<void>;
+  setAbout(text: string): Promise<void>;
+  /** Connecting directly shows your IP address to the members of your servers. */
+  setDirect(on: boolean): Promise<void>;
+  /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the picture. */
+  setPicture(part: "picture" | "background", picture: Blob | null, gif?: File): Promise<void>;
+  /** Where to show a picture of a profile from. */
+  pictureUrl(id: string): string;
+  /** Gets a GIF, which can take a while, and returns an address that stays valid. */
+  fetchGif(id: string): Promise<string>;
+
+  /** Both return the new server's id. `node` is host[:port] or token@host[:port]. */
+  createServer(name: string, node: string): Promise<string>;
+  joinServer(invite: string): Promise<string>;
+  leaveServer(server: string): Promise<void>;
+  renameServer(server: string, name: string): Promise<void>;
+  invite(server: string): Promise<string>;
+
+  /** Pass an empty id to create. Returns the channel id. Owner only. */
+  saveChannel(server: string, id: string, name: string, kind: ChannelKind): Promise<string>;
+  deleteChannel(server: string, id: string): Promise<void>;
+
+  /** Oldest first. `before` is a message id, or "" for the newest page. */
+  messages(server: string, channel: string, before: string, limit: number): Promise<Message[]>;
+  /** `files` are ids from `upload`. */
+  send(
+    server: string,
+    channel: string,
+    text: string,
+    replyTo: string,
+    files: string[],
+  ): Promise<void>;
+  /**
+   * Hands a file to the node, sealed. It only becomes visible to others through `send`.
+   * Without a server it stays on this device, for `setPicture`.
+   */
+  upload(
+    server: string,
+    file: File,
+    size: { width: number; height: number },
+    onprogress: (done: number) => void,
+    signal: AbortSignal,
+  ): Promise<string>;
+  /** Forgets an upload that won't be sent. */
+  dropUpload(id: string): void;
+  /** Gets a message's nth file and returns an address to show it from. Revoke it after use. */
+  fetchFile(server: string, message: string, index: number, file: SharedFile): Promise<string>;
+  /** Asks where to save a copy. Resolves quietly if the user cancels. */
+  saveFile(server: string, message: string, index: number): Promise<void>;
+  edit(server: string, id: string, text: string): Promise<void>;
+  remove(server: string, id: string): Promise<void>;
+  react(server: string, id: string, emote: string, on: boolean): Promise<void>;
+  markRead(server: string, channel: string): Promise<void>;
+  typing(server: string, channel: string): Promise<void>;
+  /** Newest first, across every text channel of the server. */
+  search(server: string, query: string): Promise<Message[]>;
+
+  /** Returns an unsubscribe function. */
+  on<K extends keyof Events>(event: K, handler: (data: Events[K]) => void): () => void;
+}
+
+export type CallStatus = "idle" | "connecting" | "connected" | "reconnecting";
+export type ShareQuality = "text" | "balanced" | "motion";
+
+export interface AudioSettings {
+  input: string;
+  output: string;
+  noiseSuppression: boolean;
+  echoCancellation: boolean;
+  autoGain: boolean;
+}
+
+export interface CallStats {
+  /** Round trip in ms, to the node or else to whoever is furthest away. */
+  rtt: number;
+  /** In kbit/s. */
+  up: number;
+  down: number;
+  /** Percentage of sound and video that gets lost, whichever way is worse. */
+  loss: number;
+  /** What keeps our shared screens from being sent in full quality, if anything. */
+  held: "" | "upload" | "computer";
+}
+
+/**
+ * The voice call. Every readonly field is reactive ($state), so components can
+ * use them directly. There is at most one call at a time.
+ */
+export interface CallEngine {
+  readonly status: CallStatus;
+  readonly server: string;
+  readonly channel: string;
+  /** Last problem in words a person can act on, or "". */
+  readonly error: string;
+
+  readonly muted: boolean;
+  readonly deafened: boolean;
+  /** By participant session, including our own. */
+  readonly speaking: Record<string, boolean>;
+  /** Playing screens by share id, our own included. */
+  readonly streams: Record<string, MediaStream>;
+  /** Ids of other people's screens we asked to receive. */
+  readonly watching: string[];
+  /** Ids of the screens we are sharing. */
+  readonly sharing: string[];
+  readonly stats: CallStats;
+  /** Whether sound and video go straight from person to person, without the node. */
+  readonly direct: boolean;
+  /** Moves the call to the node before direct connections are turned off, so nobody misses a word. */
+  leaveDirect(turnOff: () => Promise<void>): Promise<void>;
+
+  join(server: string, channel: string): Promise<void>;
+  leave(): Promise<void>;
+  setMuted(muted: boolean): void;
+  setDeafened(deafened: boolean): void;
+
+  /** Opens the system picker. Resolves quietly if the user cancels. */
+  share(quality: ShareQuality): Promise<void>;
+  stopShare(id: string): Promise<void>;
+  watch(id: string): void;
+  unwatch(id: string): void;
+
+  /** 0 to 2, where 1 is normal. Remembered per person. */
+  volume(key: string): number;
+  setVolume(key: string, volume: number): void;
+
+  readonly audio: AudioSettings;
+  setAudio(settings: Partial<AudioSettings>): Promise<void>;
+  devices(): Promise<{ inputs: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }>;
+
+  dismissError(): void;
+}

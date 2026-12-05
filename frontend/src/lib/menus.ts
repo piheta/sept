@@ -1,0 +1,108 @@
+import { app } from "./app.svelte";
+import { action, openMenu, type MenuItem } from "./overlay.svelte";
+import { copyText } from "./platform";
+import { call } from "./services";
+import type { Channel, Server } from "./types";
+
+export async function copy(what: string, text: string) {
+  if (await app.attempt(`Couldn't copy the ${what}`, () => copyText(text))) {
+    app.toast("info", "Copied", `The ${what} is on your clipboard.`);
+  }
+}
+
+export function serverMenu(event: MouseEvent, server: Server, below = false) {
+  const items: MenuItem[] = [
+    action(
+      "Invite people",
+      "user-plus",
+      () => (app.dialog = { kind: "invite", server: server.id }),
+    ),
+  ];
+  if (server.owner) {
+    items.push(
+      action("New channel", "plus", () => newChannel(server, "text")),
+      action(
+        "Rename server",
+        "pencil",
+        () => (app.dialog = { kind: "rename-server", server: server.id }),
+      ),
+    );
+  }
+  items.push(
+    { type: "line" },
+    action(
+      "Leave server",
+      "log-out",
+      () => (app.dialog = { kind: "leave-server", server: server.id }),
+      true,
+    ),
+  );
+  openMenu(event, server.name, items, below);
+}
+
+export function newChannel(server: Server, channelKind: "text" | "voice") {
+  app.dialog = { kind: "channel", server: server.id, id: "", name: "", channelKind };
+}
+
+export function channelMenu(event: MouseEvent, server: Server, channel: Channel) {
+  if (!server.owner) return event.preventDefault();
+  const { id, name, kind: channelKind } = channel;
+  openMenu(event, name, [
+    action("Rename channel", "pencil", () => {
+      app.dialog = { kind: "channel", server: server.id, id, name, channelKind };
+    }),
+    action(
+      "Delete channel",
+      "trash",
+      () => (app.dialog = { kind: "delete-channel", server: server.id, id, name }),
+      true,
+    ),
+  ]);
+}
+
+/** Joins the server's only voice channel, or asks which one. */
+export function joinMenu(event: MouseEvent, server: Server) {
+  const rooms = server.channels.filter((c) => c.kind === "voice");
+  if (rooms.length === 1) return void app.joinCall(server.id, rooms[0].id);
+  const items = rooms.map((room) => {
+    const people = server.calls.find((c) => c.channel === room.id)?.participants.length;
+    return action(people ? `${room.name} (${people})` : room.name, "volume", () => {
+      void app.joinCall(server.id, room.id);
+    });
+  });
+  openMenu(event, "Join a call", items, true);
+}
+
+export function personMenu(event: MouseEvent, key: string, server = app.server) {
+  const name = app.nameOf(key, server);
+  const items: MenuItem[] = [{ type: "profile", key, name }];
+  const mine = key === app.me?.key;
+  if (mine) {
+    items.push(action("Edit profile", "pencil", () => app.openSettings("profile")));
+  }
+  if (mine && call.status !== "idle") {
+    items.push(
+      action(call.muted ? "Unmute" : "Mute", call.muted ? "mic" : "mic-off", () =>
+        app.toggleMute(),
+      ),
+      action(
+        call.deafened ? "Undeafen" : "Deafen",
+        call.deafened ? "headphones" : "headphones-off",
+        () => app.toggleDeafen(),
+      ),
+    );
+  } else if (!mine && app.callPeople.some((p) => p.key === key)) {
+    items.push({ type: "volume", key });
+  }
+  const member = app.server?.members.find((m) => m.key === key);
+  if (!mine && member && app.mention && server === app.server) {
+    items.push(
+      action("Mention", "at", () => {
+        app.drawer = false;
+        app.mention?.(member);
+      }),
+    );
+  }
+  items.push(action("Copy public key", "copy", () => void copy("public key", key)));
+  openMenu(event, name, items);
+}
