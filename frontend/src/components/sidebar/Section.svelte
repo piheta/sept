@@ -1,0 +1,62 @@
+<script module lang="ts">
+  import { load, save } from "../../lib/storage";
+
+  const folded = $state<Record<string, boolean>>(load("folded", {}));
+</script>
+
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import Icon from "../ui/Icon.svelte";
+
+  type Props = {
+    /** Remembers whether this section is folded. */
+    id: string;
+    title: string;
+    dim?: boolean;
+    /** Beside the title. Gets whether the section is open. */
+    marks?: Snippet<[boolean]>;
+    /** Buttons that appear when the pointer is on the header. */
+    actions?: Snippet;
+    oncontextmenu?: (e: MouseEvent) => void;
+    /** Rows. Gets whether the section is open, as some rows stay when it isn't. */
+    children: Snippet<[boolean]>;
+  };
+  let { id, title, dim = false, marks, actions, oncontextmenu, children }: Props = $props();
+
+  const open = $derived(!folded[id]);
+
+  function toggle() {
+    folded[id] = open;
+    save("folded", folded);
+  }
+</script>
+
+<section class="pb-1">
+  <h2 class="group mt-2 flex items-center pb-1 pl-3">
+    <button
+      type="button"
+      data-row
+      class="flex min-w-0 flex-1 items-center rounded-md text-left leading-6 {dim
+        ? 'text-gray-400'
+        : ''}"
+      aria-expanded={open}
+      onclick={toggle}
+      {oncontextmenu}
+    >
+      <Icon
+        name="chevron-down"
+        class="transition-transform duration-150 {open ? '' : '-rotate-90'}"
+      />
+      <span class="ml-1 truncate">{title}</span>
+      {@render marks?.(open)}
+    </button>
+    {#if actions}
+      <span
+        class="flex shrink-0 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100"
+      >
+        {@render actions()}
+      </span>
+    {/if}
+  </h2>
+  {@render children(open)}
+</section>

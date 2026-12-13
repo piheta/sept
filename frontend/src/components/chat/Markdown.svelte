@@ -1,0 +1,49 @@
+<script lang="ts">
+  import { isJumbo, parse } from "../../lib/markdown";
+  import { copy } from "../../lib/menus";
+  import IconButton from "../ui/IconButton.svelte";
+  import Inlines from "./Inlines.svelte";
+
+  let { text }: { text: string } = $props();
+  const blocks = $derived(parse(text));
+  const jumbo = $derived(isJumbo(blocks));
+</script>
+
+{#each blocks as block, i (i)}
+  {#if block.type === "paragraph"}
+    <p class={jumbo ? "text-[2.4rem] leading-tight" : ""}>
+      {#each block.lines as line, n (n)}{#if n}<br />{/if}<Inlines nodes={line} {jumbo} />{/each}
+    </p>
+  {:else if block.type === "heading"}
+    <p class="mt-1 text-[1.1rem] font-bold"><Inlines nodes={block.children} /></p>
+  {:else if block.type === "quote"}
+    <blockquote class="my-0.5 border-l-2 border-gray-500 pl-2.5 text-gray-300">
+      {#each block.lines as line, n (n)}{#if n}<br />{/if}<Inlines nodes={line} />{/each}
+    </blockquote>
+  {:else if block.type === "list"}
+    <svelte:element
+      this={block.ordered ? "ol" : "ul"}
+      start={block.ordered ? block.start : undefined}
+      class="my-0.5 pl-5 {block.ordered ? 'list-decimal' : 'list-disc'} marker:text-gray-400"
+    >
+      {#each block.items as item, n (n)}<li><Inlines nodes={item} /></li>{/each}
+    </svelte:element>
+  {:else}
+    <div class="group/code relative my-1 max-w-3xl rounded-md border border-line bg-black/25">
+      <pre
+        class="scroll-thin overflow-x-auto p-2.5 pr-10 font-mono text-[0.82rem] leading-relaxed"><code
+          >{block.text}</code
+        ></pre>
+      <span class="absolute top-1 right-1 flex items-center gap-1 text-[0.72rem] text-gray-400">
+        {block.language}
+        <IconButton
+          icon="copy"
+          label="Copy code"
+          size="sm"
+          class="opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100"
+          onclick={() => copy("code", block.text)}
+        />
+      </span>
+    </div>
+  {/if}
+{/each}

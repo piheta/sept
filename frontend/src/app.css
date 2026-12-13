@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Nunito";
+  font-weight: 200 1000;
+  font-display: block;
+  src: url("./assets/fonts/nunito_variable.ttf") format("truetype");
+}
+
+@custom-variant short (@media (max-height: 360px));
+
+@theme {
+  --font-sans: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
+
+  --color-panel: rgb(17 24 39 / 0.5);
+  --color-field: rgb(17 24 39 / 0.6);
+  --color-raised: rgb(19 27 42);
+  --color-line: rgb(229 231 235 / 0.05);
+  --color-hover: rgb(0 0 0 / 0.125);
+  --color-lift: rgb(229 231 235 / 0.05);
+
+  --color-ok: #34d399;
+  --color-warn: #fbbf24;
+  --color-bad: #fb7185;
+  --color-live: #e11d48;
+
+  --animate-appear: appear 120ms ease-out;
+  --animate-flash: flash 1.8s ease-out;
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  @keyframes flash {
+    from {
+      background-color: rgb(255 255 255 / 0.16);
+    }
+  }
+}
+
+@layer base {
+  html {
+    height: 100%;
+    overflow: hidden;
+    color-scheme: dark;
+    color: white;
+    background-color: rgb(22 33 49 / 0.55);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(186 230 253 / 0.75);
+    outline-offset: 1px;
+  }
+
+  textarea:focus-visible,
+  input:not([type="range"], [type="checkbox"]):focus-visible {
+    outline: none;
+  }
+
+  img {
+    -webkit-user-drag: none;
+  }
+
+  dialog::backdrop {
+    background: rgb(8 12 20 / 0.6);
+  }
+
+  ::placeholder {
+    color: var(--color-gray-400);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility drag {
+  --wails-draggable: drag;
+}
+
+@utility no-drag {
+  --wails-draggable: no-drag;
+}
+
+@utility selectable {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+@utility scroll-hidden {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility scroll-thin {
+  &::-webkit-scrollbar {
+    width: 0.4rem;
+    height: 0.4rem;
+  }
+  &::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: transparent;
+  }
+  &:hover::-webkit-scrollbar-thumb {
+    background: rgb(17 24 39 / 0.9);
+  }
+}
+
+/* A composer, dialog or search input: the wrapper shows focus, not the input. */
+@utility field {
+  border-radius: var(--radius-md);
+  background: var(--color-field);
+  transition: box-shadow 120ms;
+  &:focus-within {
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+  }
+}

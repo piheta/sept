@@ -1,0 +1,135 @@
+<script lang="ts">
+  import { app } from "../../lib/app.svelte";
+  import { call } from "../../lib/services";
+  import Avatar from "../ui/Avatar.svelte";
+  import Button from "../ui/Button.svelte";
+  import IconButton from "../ui/IconButton.svelte";
+  import LiveBadge from "../ui/LiveBadge.svelte";
+
+  type Props = {
+    id: string;
+    /** Public key of whoever shares it. */
+    owner: string;
+    small?: boolean;
+    focused?: boolean;
+    filled?: boolean;
+    onfocus?: () => void;
+    onfill?: () => void;
+  };
+  let {
+    id,
+    owner,
+    small = false,
+    focused = false,
+    filled = false,
+    onfocus,
+    onfill,
+  }: Props = $props();
+
+  const own = $derived(call.sharing.includes(id));
+  const watching = $derived(call.watching.includes(id));
+  const stream = $derived(call.streams[id]);
+  const name = $derived(own ? "Your screen" : `${app.nameOf(owner, app.callServer)}'s screen`);
+
+  /** The stream the picture has arrived of. Until then there is only black. */
+  let shown = $state<MediaStream | null>(null);
+
+  const stop = () => app.attempt("Couldn't stop sharing", () => call.stopShare(id));
+</script>
+
+<div
+  class="group relative flex size-full items-center justify-center overflow-hidden rounded-md bg-black/45 [container-type:size]"
+>
+  {#if own || watching}
+    {#if stream}
+      <!-- Sound is played by the call engine, so volume and deafen apply to it. -->
+      <video
+        class="size-full object-contain"
+        autoplay
+        playsinline
+        muted
+        aria-label={name}
+        onloadeddata={() => (shown = stream)}
+        {@attach (node) => {
+          node.srcObject = stream;
+          return () => (node.srcObject = null);
+        }}
+      ></video>
+    {/if}
+    {#if !stream || shown !== stream}
+      <p class="absolute animate-pulse text-[0.88rem] text-gray-300" role="status">
+        Waiting for picture
+      </p>
+    {/if}
+
+    {#if onfocus}
+      <button
+        type="button"
+        class="absolute inset-0 rounded-md"
+        aria-label="{focused ? 'Show all screens' : 'Focus'}: {name}"
+        onclick={onfocus}
+        ondblclick={onfill}
+      ></button>
+    {/if}
+
+    {#if !small}
+      <div
+        class="absolute top-1.5 right-1.5 flex gap-0.5 [@container_(max-height:4.5rem)]:hidden rounded-md bg-black/60 p-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+      >
+        {#if onfill}
+          <IconButton
+            icon={filled ? "minimize" : "maximize"}
+            label={filled ? "Exit full screen" : "Full screen"}
+            size="sm"
+            onclick={onfill}
+          />
+        {/if}
+        {#if own}
+          <IconButton
+            icon="screen-share-off"
+            label="Stop sharing"
+            tone="bad"
+            size="sm"
+            onclick={stop}
+          />
+        {:else}
+          <IconButton
+            icon="eye-off"
+            label="Stop watching"
+            size="sm"
+            onclick={() => call.unwatch(id)}
+          />
+        {/if}
+      </div>
+    {/if}
+  {:else if small}
+    <button
+      type="button"
+      class="flex size-full flex-col items-center justify-center gap-1 pb-4 text-[0.82rem] font-semibold text-gray-200 hover:bg-white/5"
+      onclick={() => call.watch(id)}
+    >
+      <Avatar id={owner} size="1.75rem" />
+      Watch
+    </button>
+  {:else}
+    <div
+      class="flex size-full flex-col items-center justify-center gap-2.5 pb-5 [container-type:size]"
+    >
+      <Avatar
+        id={owner}
+        size="clamp(2rem, 30cqh, 5rem)"
+        class="[@container_(max-height:8.5rem)]:hidden"
+      />
+      <Button look="main" icon="eye" onclick={() => call.watch(id)}>Watch</Button>
+    </div>
+  {/if}
+
+  <span
+    class="pointer-events-none absolute bottom-1 left-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded bg-black/55 px-1.5 text-[0.78rem] leading-5 {filled
+      ? 'opacity-0 group-hover:opacity-100'
+      : ''}"
+  >
+    <LiveBadge />
+    <span class="truncate">{small ? app.nameOf(owner, app.callServer) : name}</span>
+  </span>
+</div>

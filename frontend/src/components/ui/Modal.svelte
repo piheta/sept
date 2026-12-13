@@ -1,0 +1,48 @@
+<script lang="ts">
+  import { untrack, type Snippet } from "svelte";
+  import { overlay } from "../../lib/overlay.svelte";
+  import ContextMenu from "./ContextMenu.svelte";
+  import IconButton from "./IconButton.svelte";
+
+  type Props = {
+    title: string;
+    onclose: () => void;
+    /** Widths of the standard dialogs; "bare" leaves layout to the content. */
+    size?: "sm" | "bare";
+    class?: string;
+    children: Snippet;
+  };
+  let { title, onclose, size = "sm", class: className = "", children }: Props = $props();
+
+  let pressedBackdrop = false;
+
+  let depth = $state(-1);
+  $effect(() => {
+    depth = untrack(() => ++overlay.dialogs);
+    return () => {
+      overlay.dialogs--;
+      overlay.menu = null;
+    };
+  });
+</script>
+
+<dialog
+  aria-label={title}
+  class="m-auto max-h-[calc(100vh-1.5rem)] max-w-[calc(100vw-1.5rem)] animate-appear overflow-auto rounded-lg border border-line bg-raised text-white shadow-2xl scroll-thin {size ===
+  'sm'
+    ? 'w-96 p-4'
+    : ''} {className}"
+  {@attach (node) => node.showModal()}
+  {onclose}
+  onpointerdown={(e) => (pressedBackdrop = e.target === e.currentTarget)}
+  onclick={(e) => pressedBackdrop && e.target === e.currentTarget && e.currentTarget.close()}
+>
+  {#if size === "sm"}
+    <div class="mb-3 flex items-center justify-between">
+      <h2 class="text-[1.1rem] font-semibold">{title}</h2>
+      <IconButton icon="x" label="Close" size="sm" onclick={onclose} />
+    </div>
+  {/if}
+  {@render children()}
+  <ContextMenu {depth} />
+</dialog>

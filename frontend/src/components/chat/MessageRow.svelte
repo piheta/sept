@@ -1,0 +1,268 @@
+<script lang="ts">
+  import { app } from "../../lib/app.svelte";
+  import { mentions, plain } from "../../lib/markdown";
+  import { copy, personMenu } from "../../lib/menus";
+  import { action, justClosed, openMenu, tip, type MenuItem } from "../../lib/overlay.svelte";
+  import { backend } from "../../lib/services";
+  import { fullDate, shortTimeOf, stamp } from "../../lib/time";
+  import type { Message } from "../../lib/types";
+  import Avatar from "../ui/Avatar.svelte";
+  import Icon from "../ui/Icon.svelte";
+  import IconButton from "../ui/IconButton.svelte";
+  import EmotePicker from "./EmotePicker.svelte";
+  import Markdown from "./Markdown.svelte";
+  import MessageFile from "./MessageFile.svelte";
+  import MessageEdit from "./MessageEdit.svelte";
+  import Reactions from "./Reactions.svelte";
+
+  type Props = {
+    server: string;
+    message: Message;
+    /** Follows another message by the same person. */
+    compact: boolean;
+    flash: boolean;
+    active: boolean;
+    editing: boolean;
+    onactive: (id: string) => void;
+    onreply: (message: Message) => void;
+    onedit: (id: string) => void;
+    onjump: (id: string) => void;
+  };
+  let {
+    server,
+    message,
+    compact,
+    flash,
+    active,
+    editing,
+    onactive,
+    onreply,
+    onedit,
+    onjump,
+  }: Props = $props();
+
+  const mine = $derived(message.key === app.me?.key);
+  const aboutMe = $derived(
+    mentions(message.text, app.me?.key ?? "-") || (!mine && message.reply?.key === app.me?.key),
+  );
+
+  let picking = $state<Element | null>(null);
+
+  const react = (emote: string, on: boolean) =>
+    app.attempt("Couldn't react", () => backend.react(server, message.id, emote, on));
+
+  const saveFile = (index: number) =>
+    app.attempt("Couldn't save the file", () => backend.saveFile(server, message.id, index));
+
+  function remove() {
+    app.dialog = { kind: "delete-message", server, message };
+  }
+
+  let hadSelection = false;
+
+  function menu(e: MouseEvent) {
+    // A right click on selected text should keep its normal meaning.
+    if (hadSelection) return;
+    // WebKit on a Mac selects the word under the pointer before this event.
+    getSelection()?.removeAllRanges();
+    // Also opens from a picture that is shown large. That has to go before we can reply.
+    const viewer = (e.target as Element).closest("dialog");
+    const leaving = (run: () => void) => () => {
+      viewer?.close();
+      run();
+    };
+    const items: MenuItem[] = [
+      action(
+        "Reply",
+        "reply",
+        leaving(() => onreply(message)),
+      ),
+    ];
+    if (message.text)
+      items.push(action("Copy text", "copy", () => void copy("message", message.text)));
+    message.files.forEach(({ name }, i) =>
+      items.push(action(`Save ${name}`, "download", () => void saveFile(i))),
+    );
+    if (mine) {
+      items.push(
+        action(
+          "Edit",
+          "pencil",
+          leaving(() => onedit(message.id)),
+        ),
+        { type: "line" },
+        action("Delete", "trash", leaving(remove), true),
+      );
+    }
+    openMenu(e, "Message", items);
+  }
+
+  function onkeydown(e: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "r") onreply(message);
+    else if (e.key === "e" && mine) onedit(message.id);
+    else if (e.key === "c" && message.text) void copy("message", message.text);
+    else if ((e.key === "Delete" || e.key === "Backspace") && mine) remove();
+    else return;
+    e.preventDefault();
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+<article
+  id="message-{message.id}"
+  tabindex={active ? 0 : -1}
+  aria-label="{message.name}, {fullDate(message.sentAt)}"
+  class="group relative flex rounded-md outline-offset-2 {compact ? '' : 'mt-4 first:mt-0'} {aboutMe
+    ? 'bg-warn/5'
+    : ''} {flash ? 'animate-flash' : ''}"
+  onpointerenter={() => onactive(message.id)}
+  onfocusin={() => onactive(message.id)}
+  onpointerdown={() => (hadSelection = !!getSelection()?.toString())}
+  oncontextmenu={menu}
+  {onkeydown}
+>
+  {#if compact}
+    <time
+      class="absolute left-1 mt-[0.25rem] text-[0.7rem] text-gray-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
+      datetime={new Date(message.sentAt).toISOString()}
+    >
+      {shortTimeOf(message.sentAt)}
+    </time>
+  {:else}
+    <button
+      type="button"
+      class="h-10 shrink-0 rounded-md"
+      aria-label={message.name}
+      tabindex="-1"
+      onclick={(e) => personMenu(e, message.key)}
+      oncontextmenu={(e) => personMenu(e, message.key)}
+    >
+      <Avatar id={message.key} />
+    </button>
+  {/if}
+
+  <div class="min-w-0 flex-1 pr-2 {compact ? 'pl-12' : 'pl-2'}">
+    {#if !compact}
+      <h3 class="flex items-baseline leading-none">
+        <button
+          type="button"
+          tabindex="-1"
+          class="truncate pb-0.5 font-semibold hover:underline"
+          onclick={(e) => personMenu(e, message.key)}
+        >
+          {message.name}
+        </button>
+        <time
+          class="ml-2 shrink-0 text-[0.7rem] text-gray-400"
+          datetime={new Date(message.sentAt).toISOString()}
+          title={fullDate(message.sentAt)}
+        >
+          {stamp(message.sentAt)}
+        </time>
+      </h3>
+    {/if}
+
+    {#if message.reply}
+      {const reply = $derived(message.reply)}
+      <button
+        type="button"
+        class="my-0.5 flex max-w-full items-center gap-1.5 rounded-md text-left text-[0.8rem] text-gray-400 hover:text-gray-200"
+        onclick={() => onjump(reply.id)}
+      >
+        <Icon name="reply" />
+        <span class="shrink-0">{reply.name}</span>
+        <span class="truncate {reply.text ? '' : 'italic'}">
+          {plain(reply.text) || "Message not available"}
+        </span>
+      </button>
+    {/if}
+
+    {#if editing}
+      <MessageEdit {server} {message} onremove={remove} onclose={() => onedit("")} />
+    {:else}
+      {#if message.text}
+        <div
+          class="selectable text-[0.95rem] [overflow-wrap:anywhere] text-gray-200 {message.pending
+            ? 'opacity-55'
+            : ''}"
+        >
+          <Markdown text={message.text} />
+        </div>
+      {/if}
+      {#if message.files.length}
+        <div class="my-1 flex flex-wrap items-start gap-1.5">
+          {#each message.files as file, index (index)}
+            <MessageFile
+              {server}
+              message={message.id}
+              {index}
+              {file}
+              onsave={() => saveFile(index)}
+            />
+          {/each}
+        </div>
+      {/if}
+      {#if message.pending || message.edited}
+        <span class="flex items-center gap-1 text-[0.7rem] text-gray-400">
+          {#if message.pending}
+            <span {@attach tip("Sends when you're back online")} class="flex items-center gap-1">
+              <Icon name="clock" /> Waiting to send
+            </span>
+          {/if}
+          {#if message.edited}edited{/if}
+        </span>
+      {/if}
+      {#if message.reactions.length}
+        <Reactions reactions={message.reactions} onreact={react} />
+      {/if}
+    {/if}
+  </div>
+
+  {#if (active || picking) && !editing}
+    <div
+      class="absolute -top-3.5 right-2 z-10 flex rounded-md border border-line bg-raised p-0.5 shadow-lg {picking
+        ? ''
+        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}"
+    >
+      <IconButton
+        icon="smile-plus"
+        label="Add reaction"
+        size="sm"
+        aria-haspopup="dialog"
+        onclick={(e) => !justClosed() && (picking = e.currentTarget)}
+      />
+      <IconButton icon="reply" label="Reply" keys="r" size="sm" onclick={() => onreply(message)} />
+      {#if message.text}
+        <IconButton
+          icon="copy"
+          label="Copy text"
+          keys="c"
+          size="sm"
+          onclick={() => copy("message", message.text)}
+        />
+      {/if}
+      {#if mine}
+        <IconButton
+          icon="pencil"
+          label="Edit"
+          keys="e"
+          size="sm"
+          onclick={() => onedit(message.id)}
+        />
+        <IconButton icon="trash" label="Delete" tone="bad" size="sm" onclick={remove} />
+      {/if}
+    </div>
+  {/if}
+</article>
+
+{#if picking}
+  <EmotePicker
+    anchor={picking}
+    onclose={() => (picking = null)}
+    onpick={(pick) => {
+      picking = null;
+      void react(pick.value, true);
+    }}
+  />
+{/if}
