@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/piheta/sept/backend/models"
 )
 
@@ -44,10 +43,9 @@ func (cr *ChatRepo) GetChats() ([]models.Chat, error) {
 	return chats, nil
 }
 
-func (cr *ChatRepo) AddChat(name string, avatar string) error {
-	chat_id := uuid.New()
+func (cr *ChatRepo) AddChat(id string, name string, avatar string) error {
 	query := `INSERT OR IGNORE INTO chats (id, name, avatar) VALUES (?, ?, ?)`
-	_, err := cr.db.Exec(query, chat_id, name, avatar)
+	_, err := cr.db.Exec(query, id, name, avatar)
 	return err
 }
 

@@ -17,27 +17,31 @@ func NewSignalingController(sn_con_handler *services.SnConnection) *SignalingCon
 	}
 }
 
-//
-// SIGNALING
-//
-
+// SearchDht looks up a user by username via the signaling server.
 func (sc *SignalingController) SearchDht(username string) (models.User, error) {
 	userChan, err := sc.sn_con_handler.UserSearchRequest(username)
 	if err != nil {
 		return models.User{}, fmt.Errorf("failed to search DHT: %v", err)
 	}
-
-	user := <-userChan
-	return user, nil
+	return <-userChan, nil
 }
 
-func (sc *SignalingController) SendUserAddRequest(destIp string) {
-	sc.sn_con_handler.SendSDPOffer(destIp)
-}
-func (sc *SignalingController) SendUserAddResponse(destIp string) {
-	sc.sn_con_handler.SendSDPOffer(destIp)
+// RequestFriend sends a friend request to the user with the given username and
+// returns the proposed chat ID. The peer must accept before the WebRTC offer is
+// dispatched.
+func (sc *SignalingController) RequestFriend(username string) (string, error) {
+	return sc.sn_con_handler.SendFriendRequest(username)
 }
 
-func (sc *SignalingController) SendOffer(destIp string) {
-	sc.sn_con_handler.SendSDPOffer(destIp)
+// AcceptFriend writes friend rows locally, pre-creates the answerer peer, and
+// replies to the original requester with an accept message. Returns the new
+// chat so the frontend can refresh its list.
+func (sc *SignalingController) AcceptFriend(requesterID string) (models.Chat, error) {
+	return sc.sn_con_handler.AcceptFriendRequest(requesterID)
+}
+
+// RejectFriend drops a pending inbound friend request without notifying the
+// requester.
+func (sc *SignalingController) RejectFriend(requesterID string) error {
+	return sc.sn_con_handler.RejectFriendRequest(requesterID)
 }

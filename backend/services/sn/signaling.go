@@ -58,6 +58,9 @@ func Signaling(c *websocket.Conn) {
 		case models.UserSearch:
 			fmt.Println("Usearsearch, ", clientMessage.Type)
 			onSearchMsg(clientMessage, c.RemoteAddr().String())
+		case models.UserAdd:
+			fmt.Println("UserAdd, ", clientMessage.Type)
+			onUserAddMsg(clientMessage, c.RemoteAddr().String())
 		case models.Connection:
 			fmt.Println("Connection, ", clientMessage.Type)
 			onConnectionMsg(clientMessage, c.RemoteAddr().String())
@@ -122,6 +125,39 @@ func onAnnounceMsg(msg models.SigMsg, senderAddr string) {
 	userDhtLock.Unlock()
 
 	fmt.Println(userDht)
+}
+
+func onUserAddMsg(msg models.SigMsg, senderAddr string) {
+	dataBytes, err := json.Marshal(msg.Data)
+	if err != nil {
+		log.Printf("Failed to marshal UserAdd Data: %v", err)
+		return
+	}
+
+	var ua models.UserAddRequest
+	if err := json.Unmarshal(dataBytes, &ua); err != nil {
+		log.Printf("Failed to unmarshal UserAddRequest: %v", err)
+		return
+	}
+
+	userDhtLock.RLock()
+	dest, ok := userDht[ua.DestUsername]
+	userDhtLock.RUnlock()
+	if !ok {
+		log.Printf("UserAdd: destination user %s not announced", ua.DestUsername)
+		return
+	}
+
+	// Stamp sender addr so recipient knows where to reply.
+	ua.SrcIP = senderAddr
+
+	out := models.SigMsg{
+		Type: models.UserAdd,
+		Data: ua,
+	}
+	if err := send(dest.IP, out); err != nil {
+		log.Printf("Error forwarding UserAdd to %s: %v", dest.IP, err)
+	}
 }
 
 func onConnectionMsg(msg models.SigMsg, senderAddr string) {

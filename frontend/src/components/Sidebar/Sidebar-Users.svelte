@@ -1,22 +1,26 @@
 <script lang="ts">
   import { GetChats } from "../../../wailsjs/go/controllers/ChatController";
+  import {
+    AcceptFriend,
+    RejectFriend,
+  } from "../../../wailsjs/go/controllers/SignalingController";
   import { EventsOn } from "../../../wailsjs/runtime/runtime";
   import List from "./List.svelte";
   import { selection_store } from "../../stores/selectionStore.js";
+  import { pending_requests_store } from "../../stores/pendingRequestsStore.js";
   import SmallList from "./SmallList.svelte";
   import { onMount } from "svelte";
 
   export let small;
   export let fillSearchBoxAdd;
   let chats = [];
-  let showChats = true; // Updated to show chats instead of users
+  let showChats = true;
 
   function getChats() {
     GetChats()
       .then((result) => {
-        chats = result;
-        // Automatically selects the first chat if there are chats available and no chat has been selected yet
-        if (chats.length > 0 && $selection_store.name) {
+        chats = result ?? [];
+        if (chats.length > 0 && !$selection_store.name) {
           $selection_store = chats[0];
         }
       })
@@ -25,14 +29,40 @@
       });
   }
 
+  function acceptRequest(req) {
+    AcceptFriend(req.requester_id)
+      .then((chat) => {
+        pending_requests_store.remove(req.requester_id);
+        getChats();
+        if (chat && chat.id) {
+          selection_store.set({
+            id: chat.id,
+            name: chat.name,
+            avatar: chat.avatar ?? "",
+          });
+        }
+      })
+      .catch((err) => console.error("AcceptFriend failed:", err));
+  }
+
+  function rejectRequest(req) {
+    RejectFriend(req.requester_id)
+      .then(() => pending_requests_store.remove(req.requester_id))
+      .catch((err) => console.error("RejectFriend failed:", err));
+  }
+
   function toggleShow() {
     showChats = !showChats;
   }
 
   onMount(() => {
     getChats();
-    EventsOn("offer:new", (data) => {
-      console.log("Received event data:", data);
+    EventsOn("friend:request", (payload) => {
+      pending_requests_store.add(payload);
+    });
+    EventsOn("friend:accepted", () => {
+      // The outgoing-request side just got its friend persisted on the backend.
+      getChats();
     });
   });
 </script>
@@ -40,9 +70,35 @@
 {#if small}
   <SmallList items={chats} />
 {:else}
+  {#if $pending_requests_store.length > 0}
+    <p class="text-md inline-block ml-3 mt-1">Pending requests</p>
+    {#each $pending_requests_store as req (req.requester_id)}
+      <div
+        class="mt-1 ml-2 mr-2 flex items-center text-[0.9rem] p-[0.3rem] rounded-md"
+        style="background-color: rgba(17, 24, 39, 0.5);"
+      >
+        <span class="truncate">{req.requester_username}</span>
+        <button
+          class="ml-auto mr-1 px-2 rounded-md hover:bg-[rgba(255,255,255,0.08)]"
+          on:click={() => acceptRequest(req)}
+          title="Accept"
+        >
+          ✓
+        </button>
+        <button
+          class="px-2 rounded-md hover:bg-[rgba(255,255,255,0.08)]"
+          on:click={() => rejectRequest(req)}
+          title="Reject"
+        >
+          ✕
+        </button>
+      </div>
+    {/each}
+  {/if}
+
   <button
     on:click={toggleShow}
-    class="w-full flex items-center align-middle text-center mt-0 pt-0 pb-1 pl-3 cursor-pointer group"
+    class="w-full flex items-center align-middle text-center mt-2 pt-0 pb-1 pl-3 cursor-pointer group"
   >
     <span
       class="inline-block transition-transform duration-150 ease-in-out"

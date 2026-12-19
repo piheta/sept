@@ -62,7 +62,7 @@ func main() {
 	auth_controller := controllers.NewAuthController(auth_service)
 	user_controller := controllers.NewUserController(user_repo)
 	chat_controller := controllers.NewChatController(chat_repo)
-	message_controller := controllers.NewMessageController(message_repo)
+	message_controller := controllers.NewMessageController(message_repo, userchat_repo, sn_con_handler)
 	signaling_controller := controllers.NewSignalingController(sn_con_handler)
 
 	err := wails.Run(&options.App{

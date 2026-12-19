@@ -37,14 +37,12 @@ type DhtUser struct {
 	IP        string `json:"ip"`
 }
 
+// UserAddRequest carries both friend-request and friend-accept payloads,
+// distinguished by Phase ("request" | "accept").
 type UserAddRequest struct {
-	User      DhtUser `json:"user"`
-	IP        string  `json:"ip"`
-	Signature string  `json:"signature"`
-}
-
-type UserAddResponse struct {
-	User      DhtUser `json:"user"`
-	IP        string  `json:"ip"`
-	Signature string  `json:"signature"`
+	Phase        string `json:"phase"`
+	Cert         string `json:"cert"`
+	ChatID       string `json:"chat_id"`
+	DestUsername string `json:"dest_username,omitempty"`
+	SrcIP        string `json:"srcip,omitempty"`
 }

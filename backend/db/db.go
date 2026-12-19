@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/google/uuid"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/piheta/sept/backend/models"
 	"github.com/piheta/sept/backend/repos"
@@ -95,19 +96,12 @@ func populateTables(user models.User) error {
 		return fmt.Errorf("failed to add user: %w", err)
 	}
 
-	// Add a new chat for the user
-	if err := chat_repo.AddChat(user.Username, user.Avatar); err != nil {
+	// Add a self-chat for the user (placeholder home chat)
+	selfChatID := uuid.New().String()
+	if err := chat_repo.AddChat(selfChatID, user.Username, user.Avatar); err != nil {
 		return fmt.Errorf("failed to add chat: %w", err)
 	}
-
-	// Retrieve the created chat by username
-	chat, err := chat_repo.GetChatByName(user.Username)
-	if err != nil {
-		return fmt.Errorf("failed to get chat: %w", err)
-	}
-	fmt.Println("chat:", chat)
-	// Add the user to the chat
-	if err := userchat_repo.AddUserToChat(user.ID, chat.ID); err != nil {
+	if err := userchat_repo.AddUserToChat(user.ID, selfChatID); err != nil {
 		return fmt.Errorf("failed to add user to chat: %w", err)
 	}
 
