@@ -2,6 +2,8 @@ version: '3'
 
 vars:
   APP_NAME: "sept"
+  # Set by releases. Builds without one never update themselves.
+  VERSION: '{{.VERSION | default ""}}'
   BIN_DIR: "bin"
   PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "bun"}}'
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
@@ -40,7 +42,28 @@ tasks:
   node:
     summary: Builds the node, which relays messages and calls
     cmds:
-      - go build -trimpath -ldflags="-w -s" -o "{{.BIN_DIR}}/sept-node{{exeExt}}" ./cmd/node
+      - go build -trimpath -ldflags="-w -s -X main.version={{.VERSION}}" -o "{{.BIN_DIR}}/sept-node{{exeExt}}" ./cmd/node
+
+  publish:
+    summary: Signs the draft that GitHub built from a tag, and publishes it
+    desc: |
+      Usage: wails3 task publish TAG=v1.2.3
+      Needs the GitHub command line tool, and the key that apps trust, which
+      `go run ./cmd/release -new-key` made.
+    requires:
+      vars: [TAG]
+    vars:
+      KEY: '{{.KEY | default "~/.config/sept-release/update-key"}}'
+      DIR:
+        sh: mktemp -d
+    cmds:
+      - defer: rm -rf "{{.DIR}}"
+      - gh release download "{{.TAG}}" --dir "{{.DIR}}"
+      # Only what our own workflow built from this very tag gets a signature.
+      - for f in "{{.DIR}}"/sept-*; do gh attestation verify "$f" --repo piheta/sept --signer-workflow piheta/sept/.github/workflows/release.yml --source-ref "refs/tags/{{.TAG}}" > /dev/null || exit 1; done
+      - SEPT_UPDATE_KEY="$(cat {{.KEY}})" go run ./cmd/release -dir "{{.DIR}}" -version "{{.TAG | default "" | trimPrefix "v"}}"
+      - gh release upload "{{.TAG}}" "{{.DIR}}/update.json" --clobber
+      - gh release edit "{{.TAG}}" --draft=false {{if contains "-" (.TAG | default "")}}--prerelease{{else}}--latest{{end}}
 
   test:
     summary: Checks and tests everything

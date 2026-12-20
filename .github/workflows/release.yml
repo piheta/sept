@@ -1,0 +1,208 @@
+# Builds a release from a tag, as a draft. It has no keys: whoever holds the one
+# that apps trust signs and publishes the draft with `wails3 task publish`.
+name: release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch: # builds everything, but releases nothing
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  test:
+    uses: ./.github/workflows/go.yml
+
+  app:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, for: macos }
+          - { os: ubuntu-24.04, for: linux-amd64 }
+          - { os: ubuntu-24.04-arm, for: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: |
+          echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          build/version.sh "${VERSION#v}"
+          mkdir out
+
+      - name: Build for macOS
+        if: matrix.for == 'macos'
+        run: |
+          wails3 task darwin:package:universal VERSION="$VERSION"
+          mv bin/sept.app bin/Sept.app
+
+      - name: Pack for macOS
+        if: matrix.for == 'macos'
+        run: |
+          codesign --verify --deep --strict bin/Sept.app
+          lipo -archs bin/Sept.app/Contents/MacOS/sept
+          cd bin && zip -qry ../out/sept-macos.zip Sept.app
+
+      # Windows doesn't need C code, so it can be built anywhere.
+      - name: Build for Windows
+        if: matrix.for == 'linux-amd64'
+        run: |
+          for arch in amd64 arm64; do
+            wails3 build GOOS=windows ARCH=$arch VERSION="$VERSION"
+            mv bin/sept.exe out/sept-windows-$arch.exe
+          done
+
+      - name: Build for Linux
+        if: startsWith(matrix.for, 'linux')
+        run: |
+          wails3 build VERSION="$VERSION"
+          tar -czf out/sept-${{ matrix.for }}.tar.gz -C bin sept
+          arch=$(dpkg --print-architecture)
+          GOARCH=$arch GIT_COMMITTER_NAME="the Sept authors" GIT_COMMITTER_EMAIL="noreply@github.com" wails3 task linux:create:deb VERSION="$VERSION"
+          mv bin/*.deb out/sept-${{ matrix.for }}.deb
+
+      - name: Build the node
+        if: matrix.for == 'linux-amd64'
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
+            name=sept-node-${target%/*}-${target#*/}
+            [ "${target%/*}" = windows ] && name=$name.exe
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -ldflags="-w -s -X main.version=$VERSION" -o "out/$name" ./cmd/node
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: for-${{ matrix.for }}
+          path: out/*
+          if-no-files-found: error
+
+  # Opens the finished app, and takes a picture of it.
+  opens:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, artifact: linux-amd64 }
+          - { os: ubuntu-24.04, artifact: linux-amd64 }
+          - { os: macos-15, artifact: macos }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      SEPT_DATA: ${{ github.workspace }}/data
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: for-${{ matrix.artifact }}
+
+      - name: Open on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process ./sept-windows-amd64.exe -PassThru
+          foreach ($i in 1..60) {
+            Start-Sleep 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "the app closed with code $($app.ExitCode)" }
+            if ($app.MainWindowHandle -ne 0 -and (Get-Process msedgewebview2 -ErrorAction Ignore)) { break }
+          }
+          if ($app.MainWindowHandle -eq 0) { throw "no window" }
+          Start-Sleep 8
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $picture.Save("$PWD/screen.png")
+          $app.Refresh(); if ($app.HasExited) { throw "the app closed" }
+          if (-not (Test-Path "$env:SEPT_DATA/db")) { throw "no data" }
+
+      - name: Open on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq xvfb imagemagick ./sept-linux-amd64.deb
+          Xvfb :9 -screen 0 1100x720x24 & export DISPLAY=:9
+          sept & app=$!
+          for _ in $(seq 60); do [ -s "$SEPT_DATA/db" ] && break; kill -0 $app; sleep 1; done
+          sleep 8; import -window root screen.png
+          kill -0 $app && test -s "$SEPT_DATA/db"
+
+      - name: Open on macOS
+        if: runner.os == 'macOS'
+        run: |
+          unzip -q sept-macos.zip
+          Sept.app/Contents/MacOS/sept & app=$!
+          for _ in $(seq 60); do [ -s "$SEPT_DATA/db" ] && break; kill -0 $app; sleep 1; done
+          sleep 8; screencapture -x screen.png || true
+          kill -0 $app && test -s "$SEPT_DATA/db"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-${{ runner.os }}
+          path: screen.png
+          if-no-files-found: ignore
+
+  node-image:
+    needs: [ test, opens ]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: github.ref_type == 'tag'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: names
+        run: |
+          image=ghcr.io/${{ github.repository_owner }}/sept-node
+          { echo "version=${VERSION#v}"; echo "image=$image"; echo "tags<<END"; echo "$image:${VERSION#v}"
+            case $VERSION in *-*) ;; *) echo "$image:latest" ;; esac; echo END; } >> "$GITHUB_OUTPUT"
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.names.outputs.version }}
+          tags: ${{ steps.names.outputs.tags }}
+          push: ${{ github.ref_type == 'tag' }}
+      - if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: node-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: git fetch --force origin "refs/tags/$VERSION:refs/tags/$VERSION" # with its message
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: for-*
+          merge-multiple: true
+          path: out
+      - run: cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" out/* --draft --verify-tag --title "Sept ${VERSION#v}" --notes-from-tag

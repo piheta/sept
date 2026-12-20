@@ -133,6 +133,20 @@ export interface Message {
   files: SharedFile[];
 }
 
+/** What the app knows about newer releases of itself. */
+export interface UpdateStatus {
+  /** This version. Empty in builds that aren't releases, which don't update. */
+  current: string;
+  /** The newer version, or "". */
+  next: string;
+  /** "ready" means that it only has to restart. */
+  stage: "" | "checking" | "downloading" | "ready";
+  /** How much has been downloaded, in percent. */
+  done: number;
+  /** True if the app can't replace itself where it is now. */
+  fixed: boolean;
+}
+
 export interface Events {
   /** Full snapshot, sent whenever anything in it changes. */
   state: State;
@@ -143,6 +157,7 @@ export interface Events {
   typing: { server: string; channel: string; key: string };
   /** How many bytes of a file have been fetched so far. */
   file: { id: string; done: number };
+  update: UpdateStatus;
 }
 
 export interface Backend {
@@ -213,6 +228,12 @@ export interface Backend {
   typing(server: string, channel: string): Promise<void>;
   /** Newest first, across every text channel of the server. */
   search(server: string, query: string): Promise<Message[]>;
+
+  updateStatus(): Promise<UpdateStatus>;
+  checkUpdate(): Promise<void>;
+  downloadUpdate(): Promise<void>;
+  /** Closes the app and opens the new version. */
+  restartUpdate(): Promise<void>;
 
   /** Returns an unsubscribe function. */
   on<K extends keyof Events>(event: K, handler: (data: Events[K]) => void): () => void;

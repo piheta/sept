@@ -1,6 +1,7 @@
 import { app } from "./app.svelte";
 import { kindOf, MAX_FILES, MAX_SIZE, measure } from "./files";
 import { backend } from "./services";
+import { load, save } from "./storage";
 import type { Message } from "./types";
 
 /** A file that is about to be sent. */
@@ -51,6 +52,10 @@ export class Outgoing {
 }
 
 let nextId = 1;
+
+/** Texts from before the app restarted for an update. */
+const kept: Record<string, string> = load("drafts", {});
+if (Object.keys(kept).length) save("drafts", {});
 
 /** What is being written in a channel, kept for as long as the app is open. */
 export class Draft {
@@ -121,6 +126,18 @@ const drafts = new Map<string, Draft>();
 export function draftOf(server: string, channel: string): Draft {
   const key = `${server}/${channel}`;
   let draft = drafts.get(key);
-  if (!draft) drafts.set(key, (draft = new Draft(server, channel)));
+  if (!draft) {
+    drafts.set(key, (draft = new Draft(server, channel)));
+    draft.text = kept[key] ?? "";
+    delete kept[key];
+  }
   return draft;
 }
+
+/** Saves the texts, for a restart. */
+export function keepDrafts() {
+  const texts = Object.fromEntries([...drafts].map(([key, { text }]) => [key, text]));
+  save("drafts", { ...kept, ...texts });
+}
+
+export const sending = () => [...drafts.values()].some((d) => d.outgoing.length > 0);

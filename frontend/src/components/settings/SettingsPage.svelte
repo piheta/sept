@@ -10,6 +10,7 @@
   import AudioSettings from "./AudioSettings.svelte";
   import NodeSettings from "./NodeSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
+  import UpdateSettings from "./UpdateSettings.svelte";
 
   const setDirect = (on: boolean) =>
     on ? backend.setDirect(true) : call.leaveDirect(() => backend.setDirect(false));
@@ -49,6 +50,8 @@
           checked={app.soundsOn}
           onchange={(on) => app.setSounds(on)}
         />
+      {:else if app.section === "updates"}
+        <UpdateSettings />
       {:else if app.section === "shortcuts"}
         {#each [["Anywhere", shortcuts], ["Writing and messages", localShortcuts]] as const as [title, list] (title)}
           <h2 class="mt-4 mb-1 text-[0.85rem] text-gray-400 first-of-type:mt-0">{title}</h2>

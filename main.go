@@ -14,9 +14,14 @@ import (
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 
 	"github.com/piheta/sept/internal/app"
+	"github.com/piheta/sept/internal/update"
 )
+
+// version is set by release builds, see build/Taskfile.yml. Others don't update.
+var version string
 
 //go:embed all:frontend/dist
 var assets embed.FS
@@ -30,9 +35,13 @@ func init() {
 	application.RegisterEvent[app.TypingEvent](app.EventTyping)
 	application.RegisterEvent[app.CallEvent](app.EventCall)
 	application.RegisterEvent[app.FileEvent](app.EventFile)
+	application.RegisterEvent[update.Status](update.Event)
 }
 
 func main() {
+	// An update runs this program once more, to replace it. That has to happen
+	// before anything else, as the data is still in use.
+	updater.HandleHelperMode()
 	dir, err := dataDir()
 	if err != nil {
 		log.Fatal(err)
@@ -43,6 +52,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	updates := update.New(version, func(s update.Status) { application.Get().Event.Emit(update.Event, s) })
 
 	pages := http.NewServeMux()
 	pages.Handle("/", application.AssetFileServerFS(assets))
@@ -66,7 +77,7 @@ func main() {
 	ui := application.New(application.Options{
 		Name:        "Sept",
 		Description: "Chat and calls without a central service",
-		Services:    []application.Service{application.NewService(core)},
+		Services:    []application.Service{application.NewService(core), application.NewService(updates)},
 		Assets:      application.AssetOptions{Handler: pages},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		// Two processes writing to the same log would corrupt it.
@@ -80,6 +91,7 @@ func main() {
 			},
 		},
 		OnShutdown: func() {
+			updates.Close()
 			if err := core.Close(); err != nil {
 				log.Print(err)
 			}
@@ -118,6 +130,9 @@ func main() {
 
 	if err := core.Start(); err != nil {
 		log.Fatal(err)
+	}
+	if err := updates.Start(ui.Updater); err != nil {
+		log.Print(err) // everything else works without
 	}
 	if err := ui.Run(); err != nil {
 		log.Fatal(err)

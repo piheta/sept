@@ -12,6 +12,7 @@
   import ServerList from "./ServerList.svelte";
   import SettingsList from "./SettingsList.svelte";
   import SlimList from "./SlimList.svelte";
+  import UpdateButton from "./UpdateButton.svelte";
 
   let { slim = false }: { slim?: boolean } = $props();
 
@@ -186,4 +187,6 @@
       <SettingsList />
     {/if}
   </nav>
+
+  <UpdateButton {slim} />
 </div>

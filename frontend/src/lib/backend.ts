@@ -1,7 +1,8 @@
 import { Events as Wails } from "@wailsio/runtime";
 import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
+import * as Updates from "../../bindings/github.com/piheta/sept/internal/update/updates";
 import { kindOf } from "./files";
-import type { Backend, Events, Message, State } from "./types";
+import type { Backend, Events, Message, State, UpdateStatus } from "./types";
 
 // The generated types allow null for every list, because Go does. Our Go code
 // always sends empty lists instead, hence the casts.
@@ -112,6 +113,11 @@ export const backend: Backend = {
   markRead: App.MarkRead,
   typing: App.Typing,
   search: (...args) => messages(App.Search(...args)),
+
+  updateStatus: () => Updates.Status() as Promise<UpdateStatus>,
+  checkUpdate: Updates.Check,
+  downloadUpdate: Updates.Download,
+  restartUpdate: Updates.Restart,
 
   on: (event, handler) => Wails.On(event, ({ data }) => handler(data as Events[typeof event])),
 };

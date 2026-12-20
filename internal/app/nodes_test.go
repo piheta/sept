@@ -52,6 +52,7 @@ func (a *testApp) isOn(server string, n *testNode) bool {
 
 func TestChoosingNodes(t *testing.T) {
 	one, two, public := startNode(t, ""), startNode(t, "s3cret"), startNode(t, "")
+	t.Cleanup(func() { publicNodes = nil }) // once the app has stopped
 	alice := startApp(t, "Alice")
 	if s := alice.nodes(); s.CanCreate || s.Nodes == nil || len(s.Nodes) > 0 {
 		t.Errorf("at first: %+v", s)
@@ -59,8 +60,9 @@ func TestChoosingNodes(t *testing.T) {
 	if _, err := alice.App.CreateServer("Den"); err == nil || !strings.Contains(err.Error(), "settings") {
 		t.Errorf("without any node: %v", err)
 	}
+	alice.shutdown()
 	publicNodes = []string{"127.0.0.1:1", public.addr}
-	defer func() { publicNodes = nil }()
+	alice.start()
 	on := func(want *testNode) {
 		t.Helper()
 		id := must(alice.App.CreateServer("Den"))(t)

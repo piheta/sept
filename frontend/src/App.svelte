@@ -3,6 +3,7 @@
   import { hasFiles } from "./lib/files";
   import { onshortcut } from "./lib/shortcuts";
   import { load, save } from "./lib/storage";
+  import { updates } from "./lib/updates.svelte";
   import CallStage from "./components/call/CallStage.svelte";
   import ChatView from "./components/chat/ChatView.svelte";
   import Dialogs from "./components/dialogs/Dialogs.svelte";
@@ -31,6 +32,7 @@
 
   $effect(() => {
     void app.start();
+    void updates.start();
   });
 
   // Search needs the full sidebar, so a narrow one opens over the chat.

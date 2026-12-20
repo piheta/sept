@@ -6,6 +6,28 @@ Chat and calls for small groups, similar to Discord, but without a central
 service. Your history lives on your own devices, and several people can share
 their screens in the same call.
 
+## Install
+
+Get the newest version from the [releases](https://github.com/piheta/sept/releases/latest):
+
+| System | File |
+|--------|------|
+| macOS 13 or later | `sept-macos.zip`: unpack it and move Sept to your applications |
+| Windows 10 or later | `sept-windows-amd64.exe`: put it where you want to keep it, as there is no installer |
+| Linux with GTK 4 | `sept-linux-amd64.deb`, or the `.tar.gz` with only the program |
+
+There are `arm64` files for Windows and Linux too. Apple and Microsoft don't know
+the makers of Sept, so they warn you the first time:
+
+- **macOS** refuses to open it. Go to System Settings → Privacy & Security, and
+  click **Open Anyway** at the bottom.
+- **Windows** says that it protected your PC. Click **More info**, then
+  **Run anyway**.
+
+From then on, a button in the app appears when there is a new version. It downloads
+it, checks that we signed it, and restarts. Only the `.deb` has to be updated by
+hand.
+
 ## How it works
 
 - **Servers** have text and voice channels. You join one with an invite link,
@@ -57,6 +79,8 @@ their screens in the same call.
   make up anything new.
 - If a node is down, so are the servers on it, until it returns or their owner
   moves them. Only people who are connected directly can carry on.
+- Every few hours the app asks GitHub for a new version, so GitHub sees your IP
+  address. Nothing is installed until you click the button.
 - The design has not been audited.
 
 ## Run a node
@@ -105,12 +129,26 @@ Set `SEPT_DATA` to a different folder to run as several people on one machine.
 To work on the interface alone, run `bun run dev` in `frontend` and open
 <http://127.0.0.1:9245/?mock>.
 
+To release a version, push a tag whose message says what's new. GitHub then builds
+a draft. The last command signs and publishes it, on the computer that has the key,
+and apps offer it as an update. With a suffix, such as `v1.2.3-rc.1`, they don't.
+
+```bash
+git tag -a v1.2.3
+git push origin v1.2.3
+wails3 task publish TAG=v1.2.3
+```
+
+Anyone can check that a file was built here, with
+`gh attestation verify <file> --repo piheta/sept`.
+
 | Folder | Contents |
 |--------|----------|
 | `cmd/node`, `internal/node` | the node |
 | `internal/sfu` | call forwarding |
 | `internal/direct` | connections between members without the node |
 | `internal/app` | the app's logic, without any user interface |
+| `internal/update`, `cmd/release` | updating the app, and signing what it updates to |
 | `internal/store` | the history: signed entries, and what follows from them |
 | `internal/invite`, `internal/identity` | keys and encryption |
 | `frontend/src/lib/call.svelte.ts` | capturing, sending and receiving calls |

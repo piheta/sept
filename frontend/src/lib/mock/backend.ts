@@ -1,4 +1,4 @@
-import type { Backend, Channel, Events, Message, Profile, Server } from "../types";
+import type { Backend, Channel, Events, Message, Profile, Server, UpdateStatus } from "../types";
 import { broken, files, me, message, messages, newId, people, pictures, state } from "./data";
 
 type Handlers = { [K in keyof Events]: Set<(data: Events[K]) => void> };
@@ -8,6 +8,7 @@ const handlers: Handlers = {
   notify: new Set(),
   typing: new Set(),
   file: new Set(),
+  update: new Set(),
 };
 
 const uploads = new Map<string, { file: File; width: number; height: number }>();
@@ -48,6 +49,13 @@ function incoming(s: string, channel: string, who: string, text: string) {
 }
 
 let nextId = 1;
+
+const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", done: 0, fixed: false };
+
+function updating(change: Partial<UpdateStatus>) {
+  Object.assign(update, change);
+  emit("update", { ...update });
+}
 
 function nodesChanged() {
   state.onlyOwn &&= state.nodes.length > 0;
@@ -297,6 +305,24 @@ export const backend: Backend = {
       .sort((x, y) => y.sentAt - x.sentAt)
       .slice(0, 100);
   },
+  async updateStatus() {
+    return { ...update };
+  },
+  async checkUpdate() {
+    updating({ stage: "checking" });
+    await wait(400);
+    updating({ stage: "" });
+  },
+  async downloadUpdate() {
+    for (let done = 0; done <= 100; done += 4) {
+      updating({ stage: "downloading", done });
+      await wait();
+    }
+    updating({ stage: "ready" });
+  },
+  async restartUpdate() {
+    location.reload();
+  },
   on(event, handler) {
     handlers[event].add(handler);
     return () => handlers[event].delete(handler);
@@ -304,4 +330,4 @@ export const backend: Backend = {
 };
 
 // Lets tests and the console play other people.
-Object.assign(window, { mock: { incoming, emit, state, changed, people } });
+Object.assign(window, { mock: { incoming, emit, state, changed, people, updating } });

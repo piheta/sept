@@ -6,4 +6,5 @@ export const settingsPages: { id: SettingsSection; label: string }[] = [
   { id: "connection", label: "Connection" },
   { id: "notifications", label: "Notifications" },
   { id: "shortcuts", label: "Shortcuts" },
+  { id: "updates", label: "Updates" },
 ];

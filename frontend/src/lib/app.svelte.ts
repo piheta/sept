@@ -6,7 +6,8 @@ import { play } from "./sounds";
 import { load, save } from "./storage";
 import type { ChannelKind, Member, Message, Profile, Server, State } from "./types";
 
-export type SettingsSection = "profile" | "audio" | "connection" | "notifications" | "shortcuts";
+export type SettingsSection =
+  "profile" | "audio" | "connection" | "notifications" | "shortcuts" | "updates";
 
 /** What the sidebar lists. The settings tab also shows its page in the main panel. */
 export type Tab = "people" | "servers" | "settings";

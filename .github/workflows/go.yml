@@ -2,9 +2,10 @@ name: tests
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "remake" ]
   pull_request:
     branches: [ "main" ]
+  workflow_call:
 
 permissions:
   contents: read
@@ -13,29 +14,28 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
 
-    - name: Install system libraries
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Test
+        run: wails3 task test
 
-    - uses: actions/setup-go@v5
-      with:
-        go-version-file: go.mod
+      - name: Build the app
+        run: wails3 build
 
-    - uses: oven-sh/setup-bun@v2
-      with:
-        bun-version: 1.1.42
+      - name: Build the node
+        run: CGO_ENABLED=0 wails3 task node
 
-    - name: Install Wails
-      run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-
-    - name: Test
-      run: wails3 task test
-
-    - name: Build the app
-      run: wails3 build
-
-    - name: Build the node
-      run: CGO_ENABLED=0 wails3 task node
+  # Files, networks and replacing a running program work differently elsewhere.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-15, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -short ./internal/...
