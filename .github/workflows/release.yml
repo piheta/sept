@@ -51,9 +51,11 @@ jobs:
         if: matrix.for == 'linux-amd64'
         run: |
           for arch in amd64 arm64; do
-            wails3 build GOOS=windows ARCH=$arch VERSION="$VERSION"
+            wails3 build GOOS=windows GOARCH=$arch VERSION="$VERSION"
             mv bin/sept.exe out/sept-windows-$arch.exe
           done
+          file out/sept-windows-amd64.exe | grep -q x86-64
+          file out/sept-windows-arm64.exe | grep -qi aarch64
 
       - name: Build for Linux
         if: startsWith(matrix.for, 'linux')
@@ -125,9 +127,11 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq xvfb imagemagick ./sept-linux-amd64.deb
           Xvfb :9 -screen 0 1100x720x24 & export DISPLAY=:9
-          sept & app=$!
-          for _ in $(seq 60); do [ -s "$SEPT_DATA/sept.db" ] && break; kill -0 $app; sleep 1; done
-          sleep 8; import -window root screen.png
+          dbus-run-session sept & app=$! # GTK waits long for desktop services without a session
+          colours() { import -window root screen.png; identify -format %k screen.png; }
+          for i in $(seq 60); do kill -0 $app; [ "$(colours)" -gt 100 ] && break; sleep 1; done
+          echo "visible after $i seconds"
+          sleep 2; [ "$(colours)" -gt 100 ]
           kill -0 $app && test -s "$SEPT_DATA/sept.db"
 
       - name: Open on macOS

@@ -98,6 +98,12 @@ func main() {
 		},
 	})
 
+	background, colour := application.BackgroundTypeTranslucent, application.NewRGBA(0, 0, 0, 0)
+	if runtime.GOOS == "linux" {
+		// Nothing blurs what is behind the window there, and the grey of GTK is too
+		// light to read on. This looks like the others do on a dark desktop.
+		background, colour = application.BackgroundTypeSolid, application.NewRGB(35, 40, 43)
+	}
 	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Sept",
 		Width:            1000,
@@ -105,8 +111,8 @@ func main() {
 		MinWidth:         400,
 		MinHeight:        250,
 		URL:              "/",
-		BackgroundType:   application.BackgroundTypeTranslucent,
-		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
+		BackgroundType:   background,
+		BackgroundColour: colour,
 		Mac: application.MacWindow{
 			Backdrop:   application.MacBackdropTranslucent,
 			TitleBar:   application.MacTitleBarHiddenInset,
