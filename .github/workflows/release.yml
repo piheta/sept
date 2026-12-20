@@ -127,6 +127,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq xvfb imagemagick ./sept-linux-amd64.deb
           Xvfb :9 -screen 0 1100x720x24 & export DISPLAY=:9
+          until import -window root screen.png 2> /dev/null; do sleep 0.5; done
           dbus-run-session sept & app=$! # GTK waits long for desktop services without a session
           colours() { import -window root screen.png; identify -format %k screen.png; }
           for i in $(seq 60); do kill -0 $app; [ "$(colours)" -gt 100 ] && break; sleep 1; done
