@@ -59,6 +59,11 @@ type App struct {
 	sought chan struct{}
 	moved  chan struct{}    // one of our servers did, see leaveWord
 	seen   []netip.AddrPort // our addresses, as others last saw them
+
+	// Private chats, see chats.go.
+	pairs    map[string]*paired // by key
+	knocks   map[int64]string   // chats by the Ref of their stored knock
+	knockRef int64
 }
 
 // part is what we do in a call.
@@ -93,6 +98,8 @@ type server struct {
 	near     map[string]*near  // who we are connected to directly, by key
 	passed   map[string]bool   // our entries that someone near has
 	calls    []proto.Call
+	fresh    bool            // a chat that we only just heard of
+	told     map[string]bool // where we knocked about this chat since we started
 }
 
 // New opens the app's data in dir. Events are delivered through emit, possibly
@@ -114,7 +121,7 @@ func New(dir string, emit func(event string, data any)) (*App, error) {
 		store: db, files: kept, id: id, emit: emit, changed: make(chan struct{}, 1),
 		links: map[string]*link{}, servers: map[string]*server{},
 		port: DirectPort, peers: map[string]*peer{}, sought: make(chan struct{}, 1),
-		moved: make(chan struct{}, 1),
+		moved: make(chan struct{}, 1), pairs: map[string]*paired{}, knocks: map[int64]string{},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
@@ -174,6 +181,7 @@ func (a *App) attach(s store.Server) error {
 	v := &server{
 		Server: s, keys: keys, link: a.linkTo(s.Node),
 		present: map[string]string{}, willing: map[string]bool{}, near: map[string]*near{}, passed: map[string]bool{},
+		told: map[string]bool{},
 	}
 	a.servers[s.ID] = v
 	a.enter(v)
@@ -277,6 +285,16 @@ func (a *App) GetState() (State, error) {
 	for _, address := range own.List {
 		state.Nodes = append(state.Nodes, hostOf(address))
 	}
+	// The other person of a chat is online if we see them anywhere.
+	anywhere := map[string]bool{}
+	for _, s := range a.servers {
+		for _, key := range s.present {
+			anywhere[key] = true
+		}
+		for key := range s.near {
+			anywhere[key] = true
+		}
+	}
 	for _, v := range stored {
 		s := a.servers[v.ID]
 		if s == nil {
@@ -284,7 +302,12 @@ func (a *App) GetState() (State, error) {
 		}
 		out := Server{
 			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable(), NodeUp: s.caughtUp,
-			Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
+			Peer: v.Peer, Request: v.Peer != "" && s.Request, Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
+		}
+		if v.Peer != "" {
+			if out.Latest, err = a.store.Latest(v.ID); err != nil {
+				return state, err
+			}
 		}
 		channels, err := a.store.Channels(v.ID)
 		if err != nil {
@@ -298,7 +321,7 @@ func (a *App) GetState() (State, error) {
 				}
 			}
 		}
-		online := map[string]bool{a.id.Key(): s.reachable()}
+		online := map[string]bool{a.id.Key(): s.reachable(), v.Peer: v.Peer != "" && anywhere[v.Peer]}
 		for _, key := range s.present {
 			online[key] = true
 		}
@@ -710,11 +733,20 @@ func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *se
 	if err != nil {
 		return err
 	}
+	if s.Request && e.Kind == store.KindText {
+		if err := a.store.Accept(id); err != nil {
+			return err
+		}
+		s.Request = false
+	}
 	a.spread(s, []store.Signed{signed}, "")
 	pass(s)
+	a.reachOut(s)
 	if channel != "" {
 		a.emit(EventMessages, MessagesEvent{Server: id, Channel: channel})
-	} else {
+	}
+	// A private chat moves up the list, and may have stopped being a request.
+	if channel == "" || s.Peer != "" {
 		a.touch()
 	}
 	return nil

@@ -65,6 +65,7 @@ const (
 	TUnpublish = "unpublish"
 	TWatch     = "watch"
 	TStatus    = "status"
+	TForget    = "forget"
 )
 
 // TRTC carries SDP in both directions.
@@ -143,13 +144,23 @@ type Members struct {
 
 // Send relays a sealed payload to a room, or to one session when To is set.
 // With Keep the node also stores it for members who are offline, and answers
-// with an Ack carrying Ref once it is on disk.
+// with an Ack carrying Ref once it is on disk. Once lets someone else in the room
+// delete it after they have it, see Forget.
 type Send struct {
 	Room string `json:"room"`
 	To   string `json:"to,omitempty"`
 	Data []byte `json:"data"`
 	Keep bool   `json:"keep,omitempty"`
+	Once bool   `json:"once,omitempty"`
 	Ref  int64  `json:"ref,omitempty"`
+}
+
+// Forget tells the node that we have what it stored in a room up to Upto. It
+// deletes what others sent there with Once. Nodes from before 0.2 ignore it, and
+// keep such payloads as long as any other.
+type Forget struct {
+	Room string `json:"room"`
+	Upto int64  `json:"upto"`
 }
 
 type Ack struct {

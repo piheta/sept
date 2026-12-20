@@ -645,6 +645,14 @@ func (a *App) greeted(s *server, p *peer, h *hello) {
 		a.announce(s)
 		a.compare(s)
 	}
+	if s.Peer == p.key {
+		a.heard(s)
+	}
+	for _, chat := range a.servers {
+		if s.Peer == "" && chat.Peer == p.key {
+			a.knockLive(chat, s)
+		}
+	}
 	a.touch()
 	a.look() // they may be near someone else
 }

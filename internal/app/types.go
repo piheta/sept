@@ -55,8 +55,14 @@ type Call struct {
 }
 
 type Server struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Peer is the other person of a private chat, and empty for a server. Request
+	// means they started it and we haven't answered, and Latest is when its newest
+	// message was sent.
+	Peer     string    `json:"peer"`
+	Request  bool      `json:"request"`
+	Latest   int64     `json:"latest"`
 	Node     string    `json:"node"`
 	Owner    bool      `json:"owner"`
 	Online   bool      `json:"online"`
@@ -154,6 +160,9 @@ type NotifyEvent struct {
 	Name    string `json:"name"`
 	Text    string `json:"text"`
 	Mention bool   `json:"mention"`
+	// Chat is a private chat, and Request one that we haven't answered yet.
+	Chat    bool `json:"chat"`
+	Request bool `json:"request"`
 }
 
 type TypingEvent struct {

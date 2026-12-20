@@ -120,3 +120,22 @@ func TestKeys(t *testing.T) {
 		t.Error("opened a payload that was tampered with")
 	}
 }
+
+func TestPair(t *testing.T) {
+	agreed := NewSecret()
+	ab, ba := Pair(agreed, "alice", "bob"), Pair(agreed, "bob", "alice")
+	if !bytes.Equal(ab, ba) || len(ab) != secretSize {
+		t.Fatal("the order of the two changes the secret")
+	}
+	if bytes.Equal(ab, Pair(agreed, "alice", "carol")) || bytes.Equal(ab, Pair(NewSecret(), "alice", "bob")) {
+		t.Error("different people or agreements give the same secret")
+	}
+	keys, err := Derive(ab, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := Derive(Pair(agreed, "alice", "carol"), "")
+	if keys.Knock() == other.Knock() || keys.Knock() == keys.Room() {
+		t.Error("knocks don't tell chats apart")
+	}
+}

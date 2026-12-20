@@ -36,7 +36,7 @@
   });
 
   const people = $derived(
-    membersOf(app.server).filter((m) => words.every((w) => m.name.toLowerCase().includes(w))),
+    membersOf(app.peopleServer).filter((m) => words.every((w) => m.name.toLowerCase().includes(w))),
   );
 
   let messages = $state.raw<Message[]>([]);

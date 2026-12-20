@@ -340,7 +340,9 @@ messages.set("off-general", [
 ]);
 messages.set("fresh-general", []);
 
-const servers: Server[] = [
+type Plain = Omit<Server, "peer" | "request" | "latest">;
+
+const servers: Server[] = (<Plain[]>[
   {
     id: "lab",
     name: "The Lab",
@@ -426,13 +428,55 @@ const servers: Server[] = [
     members: [member("piheta", true, true)],
     calls: [],
   },
+]).map((s) => ({ ...s, peer: "", request: false, latest: 0 }));
+
+/** A private chat with someone, with messages in a channel of the same id. */
+export function chat(id: string, who: string, request = false, unread = 0): Server {
+  return {
+    id,
+    name: "",
+    peer: people[who].key,
+    request,
+    latest: messages.get(id)?.at(-1)?.sentAt ?? 0,
+    node: "node.thelab.example:7378",
+    owner: false,
+    online: true,
+    nodeUp: true,
+    channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
+    members: [member("piheta"), member(who, who !== "sindre")],
+    calls: [],
+  };
+}
+
+messages.set("chat-zydar", [
+  message("chat-zydar", "zydar", now - 41 * MINUTE, "did you try the new build on the mac?"),
+  message("chat-zydar", "piheta", now - 39 * MINUTE, "yes, dragging works again"),
+  message("chat-zydar", "zydar", now - 3 * MINUTE, "nice, then I'll send it to the others"),
+  message("chat-zydar", "zydar", now - 2 * MINUTE, "or do you want to look at the notes first?"),
+]);
+messages.set("chat-liv", [
+  message(
+    "chat-liv",
+    "Liv",
+    now - 6 * MINUTE,
+    "hi! are you the one who runs the node for Night Owls?",
+  ),
+]);
+messages.set("chat-sindre", [
+  message("chat-sindre", "sindre", now - 30 * 60 * MINUTE, "thanks for the invite"),
+  message("chat-sindre", "piheta", now - 29 * 60 * MINUTE, "any time"),
+]);
+const chats = [
+  chat("chat-zydar", "zydar", false, 2),
+  chat("chat-liv", "Liv", true, 1),
+  chat("chat-sindre", "sindre"),
 ];
 
 const mode = new URLSearchParams(location.search).get("mock");
 
 export const state: State = {
   me: mode === "welcome" ? null : me,
-  servers: mode === "welcome" || mode === "empty" ? [] : servers,
+  servers: mode === "welcome" || mode === "empty" ? [] : [...servers, ...chats],
   direct: mode === "direct",
   nodes:
     mode === "welcome" || mode === "empty" ? [] : ["localhost:7378", "node.thelab.example:7378"],

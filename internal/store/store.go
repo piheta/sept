@@ -59,14 +59,23 @@ func (s *Store) prepare() error {
 				return err
 			}
 		}
-		var old bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('servers'))
-			AND NOT EXISTS (SELECT 1 FROM pragma_table_info('servers') WHERE name = 'node_ord')`).Scan(&old); err != nil {
-			return err
-		}
-		if old {
-			if _, err := tx.Exec(`ALTER TABLE servers ADD COLUMN node_ord TEXT NOT NULL DEFAULT ''`); err != nil {
+		for _, column := range []string{
+			"node_ord TEXT NOT NULL DEFAULT ''",
+			"peer TEXT NOT NULL DEFAULT ''",
+			"request INTEGER NOT NULL DEFAULT 0",
+			"knock TEXT NOT NULL DEFAULT ''",
+			"knocked INTEGER NOT NULL DEFAULT 0",
+		} {
+			var missing bool
+			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('servers'))
+				AND NOT EXISTS (SELECT 1 FROM pragma_table_info('servers') WHERE name = ?)`,
+				strings.Fields(column)[0]).Scan(&missing); err != nil {
 				return err
+			}
+			if missing {
+				if _, err := tx.Exec(`ALTER TABLE servers ADD COLUMN ` + column); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := tx.Exec(schema); err != nil || version >= current {
@@ -152,10 +161,17 @@ type Server struct {
 	// which of its databases.
 	Storage string
 	Cursor  int64
+	// Peer is the other person in a private chat, which is otherwise empty. See
+	// chats.go for the rest.
+	Peer    string
+	Request bool
+	Knock   string
+	Knocked bool
 }
 
 func (s *Store) Servers() ([]Server, error) {
-	rows, err := s.db.Query(`SELECT id, name, node, owner, secret, storage, cursor FROM servers ORDER BY joined_at, id`)
+	rows, err := s.db.Query(`SELECT id, name, node, owner, secret, storage, cursor, peer, request, knock, knocked
+		FROM servers ORDER BY joined_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +179,8 @@ func (s *Store) Servers() ([]Server, error) {
 	var out []Server
 	for rows.Next() {
 		var v Server
-		if err := rows.Scan(&v.ID, &v.Name, &v.Node, &v.Owner, &v.Secret, &v.Storage, &v.Cursor); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.Node, &v.Owner, &v.Secret, &v.Storage, &v.Cursor,
+			&v.Peer, &v.Request, &v.Knock, &v.Knocked); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

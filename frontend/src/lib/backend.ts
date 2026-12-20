@@ -98,6 +98,10 @@ export const backend: Backend = {
   renameServer: App.RenameServer,
   invite: App.Invite,
 
+  openChat: App.OpenChat,
+  acceptChat: App.AcceptChat,
+  declineChat: App.DeclineChat,
+
   saveChannel: App.SaveChannel,
   deleteChannel: App.DeleteChannel,
 

@@ -140,6 +140,17 @@ func Pin(cert *x509.Certificate) string {
 	return base64.RawURLEncoding.EncodeToString(hash[:])
 }
 
+// Pair computes the secret behind the private chat of two people, from what
+// identity.Agree gives either of them. Its keys come from Derive with no owner.
+func Pair(agreed []byte, a, b string) []byte {
+	a, b = min(a, b), max(a, b)
+	secret, err := hkdf.Key(sha256.New, agreed, []byte(a+" "+b), "sept-v1 pair", secretSize)
+	if err != nil {
+		panic(err) // only fails for absurd sizes
+	}
+	return secret
+}
+
 type Keys struct {
 	secret []byte
 	owner  string
@@ -173,6 +184,10 @@ func (k *Keys) derive(purpose string, size int) []byte {
 
 // Room is the id a node knows this server by.
 func (k *Keys) Room() string { return k.room }
+
+// Knock is what the private chat that these are the keys of is recognised by, in
+// the servers that the two have in common. Nobody else can tell whom it is for.
+func (k *Keys) Knock() string { return base64.RawURLEncoding.EncodeToString(k.derive("knock", 16)) }
 
 // Call is the id a node knows a voice channel by.
 func (k *Keys) Call(channel string) string {

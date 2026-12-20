@@ -4,7 +4,7 @@ import { plain } from "./markdown";
 import { backend, call } from "./services";
 import { play } from "./sounds";
 import { load, save } from "./storage";
-import type { ChannelKind, Member, Message, Profile, Server, State } from "./types";
+import type { ChannelKind, Events, Member, Message, Profile, Server, State } from "./types";
 
 export type SettingsSection =
   "profile" | "audio" | "connection" | "notifications" | "shortcuts" | "updates";
@@ -61,13 +61,25 @@ class App {
   /** Puts a mention in the message box, while there is one on screen. */
   mention: ((member: Member) => void) | null = null;
 
-  servers = $derived(this.snapshot?.servers ?? []);
+  /** Servers and private chats. */
+  #all = $derived(this.snapshot?.servers ?? []);
+  servers = $derived(this.#all.filter((s) => !s.peer));
+  /** Private chats, the latest first. */
+  chats = $derived(this.#all.filter((s) => s.peer).sort((a, b) => b.latest - a.latest));
   me = $derived(this.snapshot?.me ?? null);
-  server = $derived(this.servers.find((s) => s.id === this.serverId) ?? null);
+  /** What is open: a server, or a private chat. */
+  server = $derived(this.#all.find((s) => s.id === this.serverId) ?? null);
+  /** The server whose people the sidebar lists: the open one, or the last one before a chat. */
+  #lastServer = $state(load("last-server", ""));
+  peopleServer = $derived(
+    this.server && !this.server.peer
+      ? this.server
+      : (this.servers.find((s) => s.id === this.#lastServer) ?? this.servers[0] ?? null),
+  );
   /** By public key. People look the same in every server. */
   profiles = $derived.by(() => {
     const all: Record<string, Profile> = {};
-    for (const s of this.servers) for (const m of s.members) all[m.key] = m.profile;
+    for (const s of this.#all) for (const m of s.members) all[m.key] = m.profile;
     if (this.me) all[this.me.key] = this.me.profile;
     return all;
   });
@@ -118,7 +130,7 @@ class App {
 
     if (!this.server && this.servers.length) this.#enter(this.servers[0].id);
     else if (this.server && !this.channel) this.#enter(this.server.id);
-    else if (!this.servers.length) this.#show("", "");
+    else if (!this.server) this.#show("", "");
 
     if (inCall && call.status === "connected" && peopleBefore && this.soundsOn) {
       if (this.callPeople.length > peopleBefore) play("join");
@@ -133,8 +145,34 @@ class App {
   }
 
   open(server: string, channel: string) {
-    this.#showChannels();
+    this.#showChannels(this.#all.find((s) => s.id === server)?.peer ? "people" : "");
     this.#show(server, channel);
+  }
+
+  /** Opens the private chat with someone, and starts one if there is none yet. */
+  async openChat(key: string) {
+    await this.attempt("Couldn't open the chat", async () => {
+      const id = await backend.openChat(key);
+      if (!this.#all.some((s) => s.id === id)) this.#setState(await backend.getState());
+      this.openChatById(id);
+    });
+  }
+
+  openChatById(id: string) {
+    const chat = this.#all.find((s) => s.id === id);
+    if (chat?.channels[0]) this.open(id, chat.channels[0].id);
+  }
+
+  async acceptChat(id: string) {
+    await this.attempt("Couldn't accept", () => backend.acceptChat(id));
+  }
+
+  async declineChat(id: string) {
+    if (!(await this.attempt("Couldn't decline", () => backend.declineChat(id)))) return;
+    if (this.serverId === id) {
+      if (this.peopleServer) this.#enter(this.peopleServer.id);
+      else this.#show("", "");
+    }
   }
 
   showTab(tab: Tab) {
@@ -153,9 +191,11 @@ class App {
     this.wantsSearch = true;
   }
 
-  #showChannels() {
+  /** Leaves the settings for the list where `tab` is, if given. */
+  #showChannels(tab: Tab | "" = "") {
     this.drawer = false;
-    if (this.tab === "settings") this.showTab("servers");
+    if (tab && this.tab !== tab) this.showTab(tab);
+    else if (this.tab === "settings") this.showTab("servers");
   }
 
   /** Goes to the channel we last had open in the server. */
@@ -172,6 +212,10 @@ class App {
     this.serverId = server;
     this.channelId = channel;
     save("server", server);
+    if (server && this.servers.some((s) => s.id === server)) {
+      this.#lastServer = server;
+      save("last-server", server);
+    }
     if (channel) save("places", (this.#places = { ...this.#places, [server]: channel }));
 
     const shown = this.channel;
@@ -225,10 +269,15 @@ class App {
     return server?.members.find((m) => m.key === key)?.name ?? "Someone";
   }
 
-  #notify(n: { server: string; channel: string; name: string; text: string; mention: boolean }) {
+  #notify(n: Events["notify"]) {
     const here = n.server === this.serverId && n.channel === this.channelId;
     if (here && this.tab !== "settings" && document.hasFocus()) return;
-    if (this.soundsOn) play(n.mention ? "mention" : "message");
+    if (this.soundsOn) play(n.mention || n.chat ? "mention" : "message");
+    if (n.chat) {
+      const title = n.request ? `Message request from ${n.name}` : n.name;
+      this.toast("info", title, plain(n.text), () => this.open(n.server, n.channel));
+      return;
+    }
     if (!n.mention) return;
     const server = this.servers.find((s) => s.id === n.server);
     const channel = server?.channels.find((c) => c.id === n.channel);

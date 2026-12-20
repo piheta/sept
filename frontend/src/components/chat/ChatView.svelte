@@ -9,12 +9,15 @@
   import Icon from "../ui/Icon.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
+  import RequestBar from "./RequestBar.svelte";
 
   let { chat, server, channel }: { chat: Chat; server: Server; channel: Channel } = $props();
 
   // The parent remounts this per channel, so reading `chat` once is intended.
   // svelte-ignore state_referenced_locally
   const draft = draftOf(chat.server, chat.channel);
+  /** A private chat is called after the other person. */
+  const title = $derived(server.peer ? app.nameOf(server.peer, server) : channel.name);
   let editing = $state("");
 
   let dropping = $state(false);
@@ -48,10 +51,15 @@
 <svelte:window {ondragover} {ondrop} />
 
 <div class="relative flex min-h-0 flex-1 flex-col rounded-md bg-panel">
-  <Header title={channel.name} {server} {channel} />
+  <Header
+    {title}
+    {server}
+    channel={server.peer ? undefined : channel}
+    person={server.peer || undefined}
+  />
   <MessageList
     {chat}
-    name={channel.name}
+    name={title}
     {editing}
     onreply={(m) => {
       editing = "";
@@ -65,9 +73,10 @@
       class="pointer-events-none absolute inset-0 z-20 flex animate-appear flex-col items-center justify-center gap-2 rounded-md border border-dashed border-white/30 bg-raised/90"
     >
       <Icon name="paperclip" size="1.6rem" />
-      <p>Drop to add to {channel.name}</p>
+      <p>Drop to add to {title}</p>
     </div>
   {/if}
 </div>
 <div class="h-2 shrink-0"></div>
-<Composer {chat} {draft} name={channel.name} oneditlast={editLast} />
+{#if server.request}<RequestBar chat={server} name={title} />{/if}
+<Composer {chat} {draft} name={title} oneditlast={editLast} />

@@ -402,6 +402,16 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 		})
 	case proto.TRTC:
 		return with(f, func(d proto.RTC) error { return n.rtc(s, d) })
+	case proto.TForget:
+		return with(f, func(d proto.Forget) error {
+			n.mu.Lock()
+			in := s.rooms[d.Room]
+			n.mu.Unlock()
+			if !in {
+				return errors.New("not in that room")
+			}
+			return n.backlog.forget(d.Room, d.Upto, s.key)
+		})
 	}
 	return fmt.Errorf("unknown frame type")
 }
@@ -526,7 +536,11 @@ func (n *Node) relay(s *session, d proto.Send) error {
 		// Storing while holding the lock keeps delivery in storage order, which
 		// is what lets apps remember their position as a single number.
 		var err error
-		if msg.N, err = n.backlog.add(d.Room, d.Data); err != nil {
+		once := ""
+		if d.Once {
+			once = s.key
+		}
+		if msg.N, err = n.backlog.add(d.Room, d.Data, once); err != nil {
 			// Without a confirmation the app tries again later.
 			slog.Error("store payload", "error", err)
 			return err

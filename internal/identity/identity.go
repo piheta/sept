@@ -2,13 +2,16 @@
 package identity
 
 import (
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"os"
 	"path/filepath"
 )
@@ -64,6 +67,54 @@ func fromSeed(seed []byte) *Identity {
 
 // Key is the public key in the text form used everywhere in the app.
 func (i *Identity) Key() string { return i.key }
+
+// Agree returns a secret that only we and the owner of the other key can compute,
+// from the same keys that sign. Both sides get the same, so two people can talk
+// privately without exchanging anything first.
+func (i *Identity) Agree(other string) ([]byte, error) {
+	public, ok := decode(other)
+	if !ok {
+		return nil, errors.New("not a key")
+	}
+	theirs, err := ecdh.X25519().NewPublicKey(montgomery(public))
+	if err != nil {
+		return nil, err
+	}
+	// An Ed25519 key is a scalar that X25519 takes as it is: the first half of the
+	// hash of the seed, which both clamp the same way.
+	hash := sha512.Sum512(i.private.Seed())
+	ours, err := ecdh.X25519().NewPrivateKey(hash[:32])
+	if err != nil {
+		return nil, err
+	}
+	return ours.ECDH(theirs) // fails for keys that would make it zero
+}
+
+// field is the prime of Curve25519.
+var field = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(19))
+
+// montgomery converts an Ed25519 public key to X25519: u = (1+y)/(1-y). It works on
+// public values only, so it doesn't have to take constant time.
+func montgomery(public ed25519.PublicKey) []byte {
+	le := func(b []byte) []byte {
+		out := make([]byte, len(b))
+		for i, v := range b {
+			out[len(b)-1-i] = v
+		}
+		return out
+	}
+	encoded := le(public)
+	encoded[0] &= 0x7f // the sign of x
+	y := new(big.Int).SetBytes(encoded)
+	below := new(big.Int).Sub(big.NewInt(1), y)
+	below.Mod(below, field)
+	if below.ModInverse(below, field) == nil {
+		return make([]byte, 32) // y = 1, which X25519 refuses as zero
+	}
+	u := new(big.Int).Add(big.NewInt(1), y)
+	u.Mul(u, below).Mod(u, field)
+	return le(u.FillBytes(make([]byte, 32)))
+}
 
 func (i *Identity) SignRaw(message []byte) []byte {
 	return ed25519.Sign(i.private, message)

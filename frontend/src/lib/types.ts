@@ -60,9 +60,17 @@ export interface Call {
   participants: Participant[];
 }
 
+/** A server, or a private chat with one person, which has no name and one text channel. */
 export interface Server {
   id: string;
+  /** Empty for a private chat. */
   name: string;
+  /** For a private chat the key of the other person, otherwise "". */
+  peer: string;
+  /** A private chat that the other person started, and we haven't answered. */
+  request: boolean;
+  /** When the newest message of a private chat was sent, or 0. */
+  latest: number;
   /** Address of the node this server is on, without its access token. Only owners care. */
   node: string;
   /** True when we created it, and so may rename it, move it and manage channels. */
@@ -153,7 +161,16 @@ export interface Events {
   /** Messages in a channel were added, edited, removed or synced: refetch. */
   messages: { server: string; channel: string };
   /** Someone else wrote a new message. Not sent for history being synced. */
-  notify: { server: string; channel: string; name: string; text: string; mention: boolean };
+  notify: {
+    server: string;
+    channel: string;
+    name: string;
+    text: string;
+    mention: boolean;
+    /** In a private chat, and one we haven't answered. */
+    chat: boolean;
+    request: boolean;
+  };
   typing: { server: string; channel: string; key: string };
   /** How many bytes of a file have been fetched so far. */
   file: { id: string; done: number };
@@ -189,6 +206,15 @@ export interface Backend {
   leaveServer(server: string): Promise<void>;
   renameServer(server: string, name: string): Promise<void>;
   invite(server: string): Promise<string>;
+
+  /**
+   * Returns the id of the private chat with someone, starting one if needed. Only
+   * for people we share a server with. They hear of it once we write something.
+   */
+  openChat(key: string): Promise<string>;
+  acceptChat(chat: string): Promise<void>;
+  /** Forgets the request, and ignores its sender until we write to them. */
+  declineChat(chat: string): Promise<void>;
 
   /** Pass an empty id to create. Returns the channel id. Owner only. */
   saveChannel(server: string, id: string, name: string, kind: ChannelKind): Promise<string>;

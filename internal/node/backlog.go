@@ -2,6 +2,7 @@ package node
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -28,7 +29,8 @@ const backlogSchema = `
 		n    INTEGER PRIMARY KEY AUTOINCREMENT,
 		room TEXT NOT NULL,
 		at   INTEGER NOT NULL,
-		data BLOB NOT NULL
+		data BLOB NOT NULL,
+		once TEXT NOT NULL DEFAULT '' -- the key of who sent it, if others may delete it
 	);
 	CREATE INDEX IF NOT EXISTS payloads_by_room ON payloads (room, n);
 	CREATE INDEX IF NOT EXISTS payloads_by_age ON payloads (at);
@@ -70,7 +72,21 @@ type backlog struct {
 }
 
 func openBacklog(dir string) (*backlog, error) {
-	db, err := openDB(dir, "node.db", backlogSchema+counted("payload"))
+	// Databases from before 0.2 lack a column.
+	db, err := openDB(dir, "node.db", `SELECT 1`)
+	if err != nil {
+		return nil, err
+	}
+	var old bool
+	err = db.QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('payloads') WHERE name = 'once')
+		AND EXISTS (SELECT 1 FROM pragma_table_info('payloads') WHERE name = 'data')`).Scan(&old)
+	if err == nil && old {
+		_, err = db.Exec(`ALTER TABLE payloads ADD COLUMN once TEXT NOT NULL DEFAULT ''`)
+	}
+	if err := errors.Join(err, db.Close()); err != nil {
+		return nil, err
+	}
+	db, err = openDB(dir, "node.db", backlogSchema+counted("payload"))
 	if err != nil {
 		return nil, err
 	}
@@ -82,13 +98,15 @@ func openBacklog(dir string) (*backlog, error) {
 	return b, nil
 }
 
-func (b *backlog) add(room string, data []byte) (int64, error) {
+// add stores a payload. once is the key of its sender, if others in the room may
+// delete it once they have it, or "".
+func (b *backlog) add(room string, data []byte, once string) (int64, error) {
 	tx, err := b.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO payloads (room, at, data) VALUES (?, ?, ?)`, room, time.Now().UnixMilli(), data)
+	res, err := tx.Exec(`INSERT INTO payloads (room, at, data, once) VALUES (?, ?, ?, ?)`, room, time.Now().UnixMilli(), data, once)
 	if err != nil {
 		return 0, err
 	}
@@ -143,6 +161,12 @@ func (b *backlog) after(room string, n int64) ([]proto.Stored, error) {
 		batch = append(batch, item)
 	}
 	return batch, rows.Err()
+}
+
+// forget deletes what others sent to a room with Once, up to n, now that key has it.
+func (b *backlog) forget(room string, n int64, key string) error {
+	_, err := b.db.Exec(`DELETE FROM payloads WHERE room = ? AND n <= ? AND once <> '' AND once <> ?`, room, n, key)
+	return err
 }
 
 func (b *backlog) prune(now time.Time) error { return prune(b.db, "payloads", now) }

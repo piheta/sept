@@ -99,8 +99,11 @@ export function personMenu(event: MouseEvent, key: string, server = app.server) 
   } else if (!mine && app.callPeople.some((p) => p.key === key)) {
     items.push({ type: "volume", key });
   }
+  if (!mine && (server?.peer !== key || server?.id !== app.serverId)) {
+    items.push(action("Message", "message", () => void app.openChat(key)));
+  }
   const member = app.server?.members.find((m) => m.key === key);
-  if (!mine && member && app.mention && server === app.server) {
+  if (!mine && member && app.mention && server === app.server && !server?.peer) {
     items.push(
       action("Mention", "at", () => {
         app.drawer = false;

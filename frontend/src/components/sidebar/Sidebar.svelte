@@ -2,6 +2,7 @@
   import { app, mentionsOf, type Tab } from "../../lib/app.svelte";
   import type { IconName } from "../../lib/icons";
   import { tip } from "../../lib/overlay.svelte";
+  import { unreadOf } from "../../lib/lists";
   import { isMac } from "../../lib/platform";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
@@ -79,6 +80,7 @@
         : tabs.find((t) => t.id === app.tab)?.label,
   );
   const mentioned = $derived(app.servers.some((s) => mentionsOf(s)));
+  const written = $derived(app.chats.some((c) => c.request || unreadOf(c)));
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -104,7 +106,7 @@
           onclick={() => app.showTab(id)}
         >
           <Icon name={icon} size="1.5em" />
-          {#if id === "servers" && mentioned && !on}
+          {#if ((id === "servers" && mentioned) || (id === "people" && written)) && !on}
             <span class="absolute top-2.5 left-[calc(50%+0.6rem)] size-1.5 rounded-full bg-bad"
             ></span>
           {/if}

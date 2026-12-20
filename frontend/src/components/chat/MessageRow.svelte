@@ -206,7 +206,14 @@
       {#if message.pending || message.edited}
         <span class="flex items-center gap-1 text-[0.7rem] text-gray-400">
           {#if message.pending}
-            <span {@attach tip("Sends when you're back online")} class="flex items-center gap-1">
+            <span
+              {@attach tip(
+                app.server?.peer
+                  ? `Sends when ${app.nameOf(app.server.peer)} can be reached`
+                  : "Sends when you're back online",
+              )}
+              class="flex items-center gap-1"
+            >
               <Icon name="clock" /> Waiting to send
             </span>
           {/if}

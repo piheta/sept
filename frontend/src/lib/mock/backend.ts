@@ -1,5 +1,5 @@
 import type { Backend, Channel, Events, Message, Profile, Server, UpdateStatus } from "../types";
-import { broken, files, me, message, messages, newId, people, pictures, state } from "./data";
+import { broken, chat, files, me, message, messages, newId, people, pictures, state } from "./data";
 
 type Handlers = { [K in keyof Events]: Set<(data: Events[K]) => void> };
 const handlers: Handlers = {
@@ -45,7 +45,17 @@ function incoming(s: string, channel: string, who: string, text: string) {
   if (mention) target.mentions++;
   changed();
   touched(s, channel);
-  emit("notify", { server: s, channel, name: people[who].name, text, mention });
+  const { peer, request } = server(s);
+  if (peer) server(s).latest = Date.now();
+  emit("notify", {
+    server: s,
+    channel,
+    name: people[who].name,
+    text,
+    mention,
+    chat: !!peer,
+    request,
+  });
 }
 
 let nextId = 1;
@@ -157,6 +167,9 @@ export const backend: Backend = {
     state.servers.push({
       id,
       name,
+      peer: "",
+      request: false,
+      latest: 0,
       node: state.nodes[0] ?? "localhost:7378",
       owner: true,
       online: true,
@@ -186,6 +199,29 @@ export const backend: Backend = {
   async invite(id) {
     await wait();
     return `sept:${btoa(JSON.stringify({ v: 1, n: server(id).name, u: server(id).node, k: "mZ3w9sV1xQ7rT5bN8kJ2hL6pD4fG0cYa" })).replace(/=+$/, "")}`;
+  },
+  async openChat(key) {
+    await wait();
+    const found = state.servers.find((s) => s.peer === key);
+    if (found) return found.id;
+    const who = Object.keys(people).find((n) => people[n].key === key);
+    if (!who || key === me.key)
+      throw new Error("you can only write to people you share a server with");
+    const id = `chat-${nextId++}`;
+    messages.set(id, []);
+    state.servers.push(chat(id, who));
+    changed();
+    return id;
+  },
+  async acceptChat(id) {
+    await wait();
+    server(id).request = false;
+    changed();
+  },
+  async declineChat(id) {
+    await wait();
+    state.servers.splice(state.servers.indexOf(server(id)), 1);
+    changed();
   },
   async saveChannel(s, id, name, kind) {
     await wait();
@@ -261,6 +297,10 @@ export const backend: Backend = {
       }),
     });
     touched(s, channel);
+    if (server(s).peer) {
+      Object.assign(server(s), { request: false, latest: Date.now() });
+      changed();
+    }
     if (s === "lab" && text.includes("?")) {
       setTimeout(() => emit("typing", { server: s, channel, key: people.zydar.key }), 500);
       setTimeout(() => incoming(s, channel, "zydar", "good question, let me check"), 2500);

@@ -65,6 +65,9 @@ type packet struct {
 	Bye    bool           `json:"bye,omitempty"` // we left the server
 	Got    []string       `json:"got,omitempty"` // which of your entries arrived
 	Tell   *tell          `json:"tell,omitempty"`
+
+	// Knock tells someone about a private chat, see chats.go.
+	Knock *chatKnock `json:"knock,omitempty"`
 }
 
 // tell is for the web view of someone in the same call.
@@ -132,7 +135,7 @@ func (a *App) flush(s *server) {
 		return
 	}
 	s.sending, s.sent = time.Now(), rows
-	a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: entries}), Keep: true, Ref: rows[len(rows)-1]})
+	a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: entries}), Keep: true, Once: s.Peer != "", Ref: rows[len(rows)-1]})
 }
 
 func (a *App) online(l *link, ready proto.Ready) {
@@ -236,17 +239,24 @@ func on[T any](a *App, l *link, f proto.Frame, room func(T) string, handle func(
 
 func (a *App) backlog(s *server, d proto.Backlog) {
 	for _, item := range d.Items {
-		a.receive(s, "", item.Data, false)
+		// A chat we only just heard of has news in its history.
+		a.receive(s, "", item.Data, s.fresh)
 		s.Cursor = item.N
 	}
 	if len(d.Items) > 0 {
 		a.saveCursor(s)
 	}
 	if d.Done && !s.caughtUp {
-		s.caughtUp = true
+		s.caughtUp, s.fresh = true, false
 		a.introduce(s) // only now do we know what is already there
 		a.catchUp(s)
 		a.compare(s)
+		a.forgetDelivered(s)
+		for _, chat := range a.servers {
+			if chat.Knock == s.ID {
+				a.reachOut(chat)
+			}
+		}
 		a.touch()
 	}
 }
@@ -293,6 +303,14 @@ func (a *App) members(s *server, d proto.Members) {
 		a.greet(s, person) // if we are connected because of another server
 	}
 	a.look()
+	if s.Peer != "" && s.onNode(s.Peer) {
+		a.heard(s)
+	}
+	for _, chat := range a.servers {
+		if s.Peer == "" && chat.Knock != "" {
+			a.knockLive(chat, s)
+		}
+	}
 	if _, ok := s.who(fetching(s)); !ok && s.fetch != nil {
 		s.fetch = nil
 		a.compare(s)
@@ -459,10 +477,15 @@ func (a *App) message(s *server, d proto.Message) {
 	if d.N > 0 && s.caughtUp {
 		s.Cursor = d.N
 		a.saveCursor(s)
+		a.forgetDelivered(s)
 	}
 }
 
 func (a *App) acked(s *server, d proto.Ack) {
+	if d.Ref < 0 {
+		a.knockStored(d.Ref)
+		return
+	}
 	if len(s.sent) == 0 || s.sent[len(s.sent)-1] != d.Ref {
 		return // we sent it twice, since the first confirmation took too long
 	}
@@ -517,6 +540,9 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 			a.received(s, from, key, valid, fresh)
 		}
 	}
+	if p.Knock != nil && s.Peer == "" {
+		a.knockedAt(s, *p.Knock) // stored ones come from nobody in particular
+	}
 	if !ok {
 		return // history, or from someone who can't prove to be a member
 	}
@@ -561,7 +587,7 @@ func (a *App) notify(s *server, e store.Entry) {
 	}
 	a.emit(EventNotify, NotifyEvent{
 		Server: s.ID, Channel: e.Channel, Name: name, Text: text,
-		Mention: strings.Contains(e.Text, store.MentionOf(a.id.Key())),
+		Mention: strings.Contains(e.Text, store.MentionOf(a.id.Key())), Chat: s.Peer != "", Request: s.Request,
 	})
 }
 
@@ -581,6 +607,9 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []stor
 			continue
 		}
 		valid = append(valid, e)
+		if e.Author == s.Peer {
+			a.heard(s) // they wrote, so they have it
+		}
 		if !fresh {
 			continue
 		}

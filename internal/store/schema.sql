@@ -23,8 +23,15 @@ CREATE TABLE IF NOT EXISTS servers (
     secret    BLOB NOT NULL,
     storage   TEXT NOT NULL DEFAULT '',   -- the node's database that cursor belongs to
     cursor    INTEGER NOT NULL DEFAULT 0, -- last stored payload fetched from the node
-    joined_at INTEGER NOT NULL
+    joined_at INTEGER NOT NULL,
+    -- For a private chat, the other person. Its owner is empty, so nobody can change
+    -- it, and its only channel is ChatChannel.
+    peer      TEXT NOT NULL DEFAULT '',
+    request   INTEGER NOT NULL DEFAULT 0, -- they wrote first, and we haven't answered
+    knock     TEXT NOT NULL DEFAULT '',   -- the server to tell them about it in, until they know
+    knocked   INTEGER NOT NULL DEFAULT 0  -- the knock is on its node
 );
+CREATE UNIQUE INDEX IF NOT EXISTS chats_by_peer ON servers (peer) WHERE peer <> '';
 
 CREATE TABLE IF NOT EXISTS members (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
@@ -137,4 +144,10 @@ CREATE TABLE IF NOT EXISTS addresses (
 CREATE TABLE IF NOT EXISTS settings (
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- People whose private chats we turned down. Knocks from them are ignored, until we
+-- write to them ourselves.
+CREATE TABLE IF NOT EXISTS declined (
+    key TEXT PRIMARY KEY
 ) WITHOUT ROWID;

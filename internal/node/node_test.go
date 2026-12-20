@@ -207,7 +207,7 @@ func TestSlowReader(t *testing.T) {
 	n, addr := start(t, Config{})
 	const count = 100
 	for range count {
-		if _, err := n.backlog.add("room", make([]byte, 400<<10)); err != nil {
+		if _, err := n.backlog.add("room", make([]byte, 400<<10), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -267,7 +267,7 @@ func TestStorage(t *testing.T) {
 		t.Error("the id should belong to the database")
 	}
 	for i := range 40 {
-		if _, err := b.add([]string{"a", "b"}[i%2], make([]byte, 1000)); err != nil {
+		if _, err := b.add([]string{"a", "b"}[i%2], make([]byte, 1000), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -306,5 +306,73 @@ func TestOnlyOnePath(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
 		t.Errorf("got HTTP %d", res.StatusCode)
+	}
+}
+
+// What was sent with Once goes once someone else has it, and nothing else does.
+func TestForget(t *testing.T) {
+	b, err := openBacklog(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.db.Close()
+	for _, once := range []string{"alice", "", "bob", "alice"} {
+		if _, err := b.add("room", []byte(once+" says hi"), once); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.add("other", []byte("elsewhere"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	left := func(room string) (out []string) {
+		items, err := b.after(room, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			out = append(out, string(item.Data))
+		}
+		return out
+	}
+	if err := b.forget("room", 3, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(left("room"), ", "); got != " says hi, bob says hi, alice says hi" {
+		t.Errorf("after Bob has the first three: %s", got)
+	}
+	if err := b.forget("room", 10, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(left("room"), ", "); got != " says hi, alice says hi" {
+		t.Errorf("after Alice has everything: %s", got)
+	}
+	if len(left("other")) != 1 {
+		t.Error("another room lost something")
+	}
+	var bytes int64
+	if err := b.db.QueryRow(`SELECT bytes FROM sizes WHERE room = 'room'`).Scan(&bytes); err != nil || bytes != int64(len(" says hi")+len("alice says hi")) {
+		t.Errorf("room counted as %d bytes (%v)", bytes, err)
+	}
+}
+
+// Nodes from before 0.2 have no column for Once.
+func TestOldBacklog(t *testing.T) {
+	dir := t.TempDir()
+	old, err := openDB(dir, "node.db", `CREATE TABLE payloads (n INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL,
+		at INTEGER NOT NULL, data BLOB NOT NULL); INSERT INTO payloads (room, at, data) VALUES ('room', 1, 'kept')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	b, err := openBacklog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.db.Close()
+	if _, err := b.add("room", []byte("new"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := b.after("room", 0); err != nil || len(items) != 2 || string(items[0].Data) != "kept" {
+		t.Errorf("got %v (%v)", items, err)
 	}
 }

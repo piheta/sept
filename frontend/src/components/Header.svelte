@@ -5,6 +5,7 @@
   import { call } from "../lib/services";
   import type { Channel, Server } from "../lib/types";
   import CallControls from "./call/CallControls.svelte";
+  import Avatar from "./ui/Avatar.svelte";
   import ChannelTile from "./ui/ChannelTile.svelte";
   import Icon from "./ui/Icon.svelte";
   import IconButton from "./ui/IconButton.svelte";
@@ -14,12 +15,14 @@
     title: string;
     server?: Server;
     channel?: Channel;
+    /** The key of the other person, in a private chat. */
+    person?: string;
     /** Screens shared in this channel. */
     live?: number;
     /** More buttons, after the call's. */
     children?: Snippet;
   };
-  let { title, server, channel, live = 0, children }: Props = $props();
+  let { title, server, channel, person, live = 0, children }: Props = $props();
 
   const joined = $derived(
     call.status !== "idle" && call.server === server?.id && call.channel === channel?.id,
@@ -29,6 +32,7 @@
 <header class="@container drag shrink-0">
   <div class="flex h-14 items-center short:h-11">
     {#if channel}<span class="ml-2"><ChannelTile {channel} {joined} /></span>{/if}
+    {#if person}<span class="ml-2"><Avatar id={person} /></span>{/if}
     <h1 class="ml-2 truncate px-1 text-[1.25rem] font-medium @max-sm:px-0 @max-sm:text-[1.05rem]">
       {title}
     </h1>
@@ -50,7 +54,8 @@
       </button>
     {/if}
     <div class="mr-2 ml-auto flex shrink-0 items-center gap-1">
-      <CallControls {server} {channel} />
+      <!-- Calls are for servers: in a private chat only a running call shows. -->
+      <CallControls server={person ? undefined : server} {channel} />
       {@render children?.()}
     </div>
   </div>
