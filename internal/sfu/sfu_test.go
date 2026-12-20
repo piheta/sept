@@ -297,6 +297,102 @@ func TestPublicAddress(t *testing.T) {
 	eventually(t, "Bob hears Alice on the local network", func() bool { return bob.flows("voice") })
 }
 
+// reaches tells whether a call connects if the only way to it is one address.
+func reaches(t *testing.T, s *SFU, protocol, address string, port int) bool {
+	t.Helper()
+	var settings webrtc.SettingEngine
+	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeTCP4})
+	settings.SetIncludeLoopbackCandidate(true)
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	connected := make(chan struct{})
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		if state == webrtc.ICEConnectionStateConnected {
+			close(connected)
+		}
+	})
+	peer, err := s.NewCall().Join(func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := pc.CreateOffer(nil)
+	if err == nil {
+		err = pc.SetLocalDescription(offer)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdp, err := peer.Offer(offer.SDP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for line := range strings.Lines(sdp) {
+		if !strings.HasPrefix(line, "a=candidate:") ||
+			strings.Contains(line, fmt.Sprintf(" %s ", protocol)) && strings.Contains(line, fmt.Sprintf(" %s %d typ ", address, port)) {
+			kept = append(kept, line)
+		}
+	}
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: strings.Join(kept, "")}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-connected:
+		return true
+	case <-time.After(5 * time.Second):
+		return false
+	}
+}
+
+// Whatever is said to be public, the addresses that we really have must work. They
+// can be among the public ones, as on most rented servers.
+func TestEveryAddress(t *testing.T) {
+	var own []string
+	ifaces, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range ifaces {
+		if ip := a.(*net.IPNet).IP; ip.To4() != nil && !ip.IsLinkLocalUnicast() {
+			own = append(own, ip.String())
+		}
+	}
+	const public = "192.0.2.1"
+	for name, ips := range map[string][]string{
+		"none": nil, "another": {public}, "our own": own, "both": append([]string{public}, own...),
+		"twice": append([]string{public, public}, append(own, own...)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			listener, err := net.Listen("tcp", ":0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, tcp := freePort(t), listener.Addr().(*net.TCPAddr).Port
+			s, err := New(Config{Port: port, PublicIPs: ips, Listener: listener})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			for _, ip := range own {
+				if !reaches(t, s, "udp", ip, port) {
+					t.Errorf("%s can't be reached over UDP", ip)
+				}
+				if !reaches(t, s, "tcp", ip, tcp) {
+					t.Errorf("%s can't be reached over TCP", ip)
+				}
+			}
+		})
+	}
+}
+
 // Microphones reach everyone, so nothing else may pass for one.
 func TestMicrophoneIsOnlySound(t *testing.T) {
 	call := newSFU(t).NewCall()

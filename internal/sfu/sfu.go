@@ -80,11 +80,13 @@ func New(cfg Config) (*SFU, error) {
 		networks = append(networks, webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6)
 	}
 	settings.SetNetworkTypes(networks)
-	if len(cfg.PublicIPs) > 0 {
+	if others, own := s.elsewhere(); len(others) > 0 {
 		// In addition to our own addresses, not instead of them: people on the
-		// same network often can't reach us by the public one.
+		// same network often can't reach us by the public one. They all go with one
+		// of ours, as the library stops listening where an address comes up twice.
 		if err := settings.SetICEAddressRewriteRules(webrtc.ICEAddressRewriteRule{
-			External:        cfg.PublicIPs,
+			External:        others,
+			Local:           own,
 			AsCandidateType: webrtc.ICECandidateTypeHost,
 			Mode:            webrtc.ICEAddressRewriteAppend,
 		}); err != nil {
@@ -98,6 +100,30 @@ func New(cfg Config) (*SFU, error) {
 		webrtc.WithInterceptorRegistry(interceptors),
 		webrtc.WithSettingEngine(settings))
 	return s, nil
+}
+
+// elsewhere returns the public addresses that this machine doesn't have itself, and
+// one that it has.
+func (s *SFU) elsewhere() (public []string, own string) {
+	seen := map[string]bool{}
+	for _, a := range s.mux.GetListenAddresses() {
+		if udp, ok := a.(*net.UDPAddr); ok {
+			seen[udp.IP.String()] = true
+			if own == "" {
+				own = udp.IP.String()
+			}
+		}
+	}
+	for _, text := range s.public {
+		if ip := net.ParseIP(text); ip != nil { // the library complains about others
+			text = ip.String()
+		}
+		if !seen[text] {
+			seen[text] = true
+			public = append(public, text)
+		}
+	}
+	return public, own
 }
 
 func (s *SFU) Close() error {

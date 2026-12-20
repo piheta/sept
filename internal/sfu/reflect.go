@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 
 	"github.com/pion/transport/v5"
@@ -54,12 +55,17 @@ func (r reflector) WriteToAddrPort(b []byte, to netip.AddrPort) (int, error) {
 // Addrs lists where apps can ask for their address, the public ones first.
 func (s *SFU) Addrs() []string {
 	var out []string
+	add := func(ip string) {
+		if at := net.JoinHostPort(ip, strconv.Itoa(s.port)); !slices.Contains(out, at) {
+			out = append(out, at)
+		}
+	}
 	for _, ip := range s.public {
-		out = append(out, net.JoinHostPort(ip, strconv.Itoa(s.port)))
+		add(ip)
 	}
 	for _, a := range s.mux.GetListenAddresses() {
 		if udp, ok := a.(*net.UDPAddr); ok && !udp.IP.IsLinkLocalUnicast() {
-			out = append(out, udp.String())
+			add(udp.IP.String())
 		}
 	}
 	return out
