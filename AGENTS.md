@@ -1,0 +1,271 @@
+# Working on Sept
+
+Notes for coding agents, and for people, who change Sept. The README is for
+users and node hosts. This file covers how the app is developed, tested and
+released, and what to keep in mind while doing it.
+
+## Ground rules
+
+- **Branch.** Work happens on `remake`, and releases are tagged there. `main` still
+  holds the earlier peer-to-peer version, and `legacy` and `legacy-2` are archives.
+- **Commit and push only when the maintainer asks.** Commit titles are one plain
+  sentence in the imperative, such as "Add private messages" or "Move the window
+  ourselves on macOS 27". The body says why, and what changes for the people who
+  use it.
+- **The repository is public.** Before every push, search the staged diff for:
+  - node access tokens (the part of a node address before `~`)
+  - the update signing key
+  - home or public IP addresses
+  - tunnel URLs
+  - personal email addresses
+  Placeholders such as `203.0.113.7` and `sept.example.com` are fine.
+- **Old and new versions meet.** Friends update at different times, so a new app
+  talks to old apps and old nodes, and the reverse.
+  - Keep old databases readable. `store.prepare` adds missing columns before
+    `schema.sql` runs, and the node's `openBacklog` does the same.
+  - Make new protocol fields and frame types optional. Nodes from 0.1.3 on log
+    frames they don't know at debug level and carry on, and `encoding/json`
+    skips unknown fields.
+  - Release notes say which side needs the new version.
+- **Look and feel.** Keep the original minimal, translucent design:
+  - one sidebar with three icon tabs (people, servers, settings)
+  - a search field and folding lists
+  - then the chat and the composer
+
+  The design is inspired by Discord, and a little by Slack, but keeps this
+  layout: no server rail on the left and no member list on the right. New
+  features find a place inside it. Private messages, for example, made each
+  person in the People tab the chat with them, with no separate list of chats.
+- **Writing.** Comments, UI text, docs and release notes use short sentences and
+  plain words. Error messages say what happened in words a person can act on,
+  in lower case without a full stop, such as "you can't write to yourself".
+
+## Layout
+
+| Path | What it is |
+|------|------------|
+| `main.go`, `windowdrag_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below |
+| `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
+| `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
+| `internal/proto` | Frames between apps and nodes |
+| `internal/client` | Keeps an app connected to a node |
+| `internal/node`, `cmd/node` | The node: relays sealed frames, keeps a backlog for people who are offline, forwards calls |
+| `internal/sfu` | Call forwarding on the node |
+| `internal/direct` | Connections between members without the node |
+| `internal/identity` | A person's Ed25519 key pair, and X25519 agreement from it |
+| `internal/invite` | Invites, and every key derived from a server's secret |
+| `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
+| `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
+| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them |
+| `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
+
+## How it works, briefly
+
+- **Identity.** There are no accounts: each install creates an Ed25519 key pair,
+  and the public key is who you are. Names can repeat; keys can't.
+- **Servers.** A server is a secret. `invite.Derive(secret, owner)` gives:
+  - the room id the node knows it by
+  - the keys that seal entries (ChaCha20-Poly1305)
+  - the keys for calls
+
+  Everything in a server is an entry: messages, edits, reactions, profiles,
+  channels. Each entry is signed by its author, never changed, and stored by
+  every member. Entries that change the server itself (channels, name, node)
+  count only when the owner wrote them.
+- **Nodes** pass sealed entries on and keep them up to 30 days for members who
+  are offline. They can't read them. When the node is missing something,
+  members fill the gap from each other by comparing digests. A node uses one
+  port, 7378, for TCP and UDP.
+- **Calls** go through the node's SFU. The page encrypts sound and video again,
+  with keys from `App.MediaKey`, so the node only forwards them.
+- **Direct connections** are a setting, off by default, because they show your
+  IP address to the other members. The node introduces members who both allow
+  them, and relays otherwise. There are no outside STUN servers.
+- **Private chats** (`internal/app/chats.go`):
+  - A chat is a server with two members and the single channel `chat`. Its
+    secret comes from both people's keys, so it needs no invite.
+  - The first message "knocks" on the other person through a server they share.
+    It arrives there as a request.
+  - Chat entries go to the node with `Once` set. The receiver sends `TForget`
+    once it has them, and the node deletes them.
+- **Updates.** Releases carry an `update.json` signed with an Ed25519 key that
+  only the maintainer has. Apps check that signature before replacing
+  themselves.
+
+## Everyday commands
+
+You need Go (see `go.mod`), [Bun](https://bun.sh), and
+`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`.
+
+```bash
+wails3 dev                       # the app with live reload
+wails3 task test                 # what CI runs: vet, go test -short -race, svelte-check, bun test
+go test -race ./...              # every Go test, including the slow ones
+gofmt -l . && go vet ./...
+cd frontend && bun run check     # svelte-check, which fails on warnings too
+cd frontend && bun test
+cd frontend && bunx prettier --check src   # --write to fix
+```
+
+There is no ESLint configuration: Prettier and svelte-check are the checks.
+
+**After you change an exported method of `App`**, regenerate the bindings with
+`wails3 task common:generate:bindings`. Then add the method to:
+- `frontend/src/lib/backend.ts`
+- the `Backend` interface in `types.ts`
+- the mock backend in `lib/mock/backend.ts`
+
+`frontend/bindings` is ignored by git and rebuilt by every build.
+
+**Several copies at once:** `SEPT_DATA=<dir>` gives a copy its own database and
+files. It also keeps tests away from the maintainer's real data, which on
+macOS is in `~/Library/Application Support/Sept`.
+
+**A local node:** `go run ./cmd/node -data <dir> -port <port>`. On a local
+network apps don't require TLS, so `127.0.0.1:<port>` is a valid node address.
+
+## Testing
+
+Test what you changed at the level where it can break. The Go tests cover the
+protocol and the logic. The demo page covers the UI. End-to-end runs with real
+apps cover the two together, which neither of the others sees.
+
+### Go
+
+`internal/app` tests run real apps against real in-process nodes, using helpers
+in `app_test.go`:
+- `startNode(t, token)` and `startApp(t, name)`
+- `joinBy(t, host, guest, server)`
+- `eventually(t, what, ok)` for anything that crosses the network
+- `a.shutdown()` and `a.start()` to take someone offline and back. After
+  `shutdown` the embedded `*App` is nil, so read keys before it.
+
+`chats_test.go` is a compact example. Behaviour between apps belongs there,
+not in mocks. Always run with `-race`.
+
+`internal/sfu`'s `TestTenPeopleThreeScreens` measures throughput. It can fail
+when it runs alongside all the other packages; run it alone before concluding
+anything.
+
+### The page on invented data
+
+Use this for anything visual, without Go:
+1. Run `cd frontend && bunx vite --port 9331`.
+2. Open `http://localhost:9331/?mock`.
+
+Other states: `?mock=welcome`, `empty`, `direct` and `broken`. In the console,
+`mock.incoming(server, channel, who, text)` plays someone else writing, and
+`mock.updating({...})` plays an update.
+
+Take screenshots with Playwright's headless Chromium:
+- Use sizes 1000×640, 700×512, 400×300 and 1600×1000.
+- The window is translucent, so add a coloured background behind the page
+  (`page.addStyleTag`), or it looks black.
+- Look at every screenshot before saying the UI works.
+
+### End to end, with real apps and a real node
+
+With the `server` build tag, Wails serves the page over HTTP and opens no
+window. A headless browser can then use the real app.
+
+1. Build the page, the app without a window, and the node:
+
+   ```bash
+   wails3 task common:build:frontend
+   go build -tags server,production -o /tmp/sept-ui .
+   go build -o /tmp/sept-node ./cmd/node
+   ```
+2. Start the node with `-port <p> -data <dir>`.
+3. Start each person with their own `SEPT_DATA=<dir>` and `WAILS_SERVER_PORT=<port>`.
+4. Drive each page with Playwright, the way a person would, through roles and
+   labels. Setting up looks like this:
+   - Alice: enter a name and click **Continue**.
+   - Alice: **Create a server**, then **Add a node** and enter
+     `127.0.0.1:<p>`, then create the server.
+   - Copy the `sept://join/…` invite from the dialog.
+   - Bob: **I have an invite**, then paste it.
+5. To test offline delivery, stop one app, act in the other, then start the
+   first again with the same `SEPT_DATA`.
+6. Keep everything in a temporary directory, and stop every process you started.
+
+For calls:
+- Start Chromium with `--use-fake-ui-for-media-stream` and
+  `--use-fake-device-for-media-stream`.
+- Run a second person in WebKit to catch differences between engines.
+- To see that video arrives, count frames with `getVideoPlaybackQuality()`.
+
+### On the maintainer's Mac
+
+The maintainer uses the Mac while tests run, so tests must not get in their way:
+- **No sound.** Start Chromium with `--mute-audio`. Play test audio at a volume
+  nobody can hear.
+- **No windows** unless nothing else can check the same thing. A window takes
+  the keyboard while someone is typing, and that also makes the results uneven.
+- **No system prompts.** WebKit asks for the keychain each time a newly built,
+  unsigned binary copies a `CryptoKey`, for example with `postMessage`. Pass raw
+  key bytes to workers instead.
+
+The maintainer's Mac runs macOS 27, and GitHub's Mac runners are older.
+
+On macOS 27:
+- `performWindowDragWithEvent:` does nothing, so `windowdrag_darwin.go` moves
+  the window itself (only on 27 and later).
+- Presses within a few pixels of the top edge resize the window.
+
+Synthetic pointer tests are unreliable there. For window or input behaviour,
+ask the maintainer to try it by hand instead of moving their pointer:
+1. Build a separately named copy with its own bundle id and `SEPT_DATA`, so it
+   can't touch the installed app or its data.
+2. Make the thing to test visible in that copy, for example with coloured
+   strips.
+3. Ask the maintainer to try it.
+
+## Releases
+
+A version only exists in a release. Builds without `VERSION` never offer
+updates. A tag with a suffix, such as `v1.2.3-rc.1`, becomes a prerelease that
+apps don't offer.
+
+1. **Check that everything passes** on `remake`: CI, the full Go tests and the
+   page's checks. Then push.
+2. **Tag and push:**
+
+   ```bash
+   git tag -a vX.Y.Z -m "Sept X.Y.Z: <what's new>"
+   git push origin vX.Y.Z
+   ```
+3. **Wait for `release.yml`** (`gh run watch <id> --exit-status`). It builds:
+   - macOS (universal)
+   - Windows and Linux, amd64 and arm64 (`.exe`, `.deb`, `.tar.gz`)
+   - the node binaries and the image `ghcr.io/piheta/sept-node:X.Y.Z` (and
+     `latest`)
+
+   It attests where every file came from, and opens the app on Windows, Linux
+   and macOS to take a screenshot of it. The result is a draft release, made
+   without any keys.
+4. **Look at the screenshots** before publishing:
+   `gh run download <id> -p 'screen-*' -D <dir>`.
+5. **Write the notes** and set them with `gh release edit vX.Y.Z --notes-file <file>`.
+   - Use two parts, "The app:" and "Nodes:".
+   - Write plain sentences about what people will notice.
+   - Say who needs to update for what.
+   - End with the install link,
+     `https://github.com/piheta/sept/tree/vX.Y.Z#install`.
+6. **Publish:** `wails3 task publish TAG=vX.Y.Z`. This:
+   - checks the attestations
+   - signs `update.json` with the key in `~/.config/sept-release/update-key`
+   - uploads it, and marks the release as latest
+
+   Never print, copy or commit that key. If it's lost, installed apps can no
+   longer update with the button.
+7. **Check that an older app finds the update:** start `internal/update` posing
+   as the previous version, and let it download and verify the release. For a
+   few minutes after publishing, GitHub's `releases/latest` link can still
+   serve the previous release. If the check finds nothing, wait and try again.
+8. **Update the nodes.** Install the new `sept-node` from the release, or pull
+   the new image, and restart it. The address and token stay the same. Then
+   check that a call goes through it, over UDP and over TCP.
+
+There is no Apple Developer ID and no Windows certificate. macOS and Windows warn
+the first time someone opens Sept (the README explains what to do), and macOS
+may ask again for the microphone and the screen after an update.

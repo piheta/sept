@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { app } from "../lib/app.svelte";
+  import { personMenu } from "../lib/menus";
   import { tip } from "../lib/overlay.svelte";
   import { call } from "../lib/services";
   import type { Channel, Server } from "../lib/types";
@@ -32,7 +33,17 @@
 <header class="@container drag shrink-0">
   <div class="flex h-14 items-center short:h-11">
     {#if channel}<span class="ml-2"><ChannelTile {channel} {joined} /></span>{/if}
-    {#if person}<span class="ml-2"><Avatar id={person} /></span>{/if}
+    {#if person}
+      <button
+        type="button"
+        class="no-drag ml-2 rounded-md"
+        aria-label="Profile of {title}"
+        aria-haspopup="menu"
+        onclick={(e) => personMenu(e, person)}
+      >
+        <Avatar id={person} />
+      </button>
+    {/if}
     <h1 class="ml-2 truncate px-1 text-[1.25rem] font-medium @max-sm:px-0 @max-sm:text-[1.05rem]">
       {title}
     </h1>

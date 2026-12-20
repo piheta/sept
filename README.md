@@ -42,12 +42,13 @@ hand.
 - **Profiles** have a picture, a background and a few words about you. They are
   sent like messages, so everyone in your servers sees them and the node doesn't.
   GIFs can be up to 10 MB and travel like files.
-- **Private messages** go to anyone you share a server with: pick **Message** on
-  them. A chat works like a server with two members, whose key both of you
-  compute from your own keys, so no invite is needed. Its messages go directly
-  when you can, and otherwise through the node of a server you share, which
-  deletes its copy once the other person has it. The first message arrives as a
-  request, which they can accept, answer or decline.
+- **Private messages** go to anyone you share a server with: the People tab
+  lists them all, and clicking someone opens your chat with them. A chat works
+  like a server with two members, whose key both of you compute from your own
+  keys, so no invite is needed. Its messages go directly when you can, and
+  otherwise through the node of a server you share, which deletes its copy once
+  the other person has it. The first message arrives as a request, which they
+  can accept, answer or decline.
 - **A node** connects the members of a server. It is one small program that anyone
   can host. You add yours once, under Settings → Connection, and from then on
   create servers by name. Invites carry the rest, so nobody else has to know about

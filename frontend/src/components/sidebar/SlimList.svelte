@@ -2,7 +2,7 @@
   import { app } from "../../lib/app.svelte";
   import { channelMenu, personMenu } from "../../lib/menus";
   import { tip } from "../../lib/overlay.svelte";
-  import { channelsOf, membersOf, unreadOf } from "../../lib/lists";
+  import { channelsOf, unreadOf } from "../../lib/lists";
   import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import ChannelTile from "../ui/ChannelTile.svelte";
@@ -16,50 +16,26 @@
 {#snippet line()}<div class="mb-2 ml-2 h-px bg-line"></div>{/snippet}
 
 {#if people}
-  {const chats = $derived(
-    app.chats.filter((c) => c.request || unreadOf(c) || c.id === app.serverId),
-  )}
-  {#if chats.length}
-    {@render line()}
-    <ul class="mr-1.5 mb-2 ml-3.5" aria-label="Messages">
-      {#each chats as chat (chat.id)}
-        {const name = $derived(app.nameOf(chat.peer, chat))}
-        {const selected = $derived(app.serverId === chat.id)}
-        <li>
-          <button
-            type="button"
-            data-row
-            aria-label="Chat with {name}"
-            aria-current={selected ? "page" : undefined}
-            class="{item} {selected ? 'bg-panel' : ''}"
-            {@attach tip(chat.request ? `Message request from ${name}` : name)}
-            onclick={() => app.openChatById(chat.id)}
-            oncontextmenu={(e) => personMenu(e, chat.peer, chat)}
-          >
-            <Avatar id={chat.peer} />
-            {#if unreadOf(chat) || chat.request}
-              <span class="absolute top-0.5 right-0.5 size-2 rounded-full bg-bad"></span>
-            {/if}
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
   {@render line()}
   <ul class="mr-1.5 ml-3.5 pb-3">
-    {#each membersOf(app.peopleServer) as member (member.key)}
+    {#each app.people as person (person.key)}
+      {const chat = $derived(person.chat)}
+      {const selected = $derived(!!chat && app.serverId === chat.id)}
       <li>
         <button
           type="button"
           data-row
-          aria-label={member.name}
-          aria-haspopup="menu"
-          class="{item} {member.online ? '' : 'opacity-50'}"
-          {@attach tip(member.name)}
-          onclick={(e) => personMenu(e, member.key, app.peopleServer)}
-          oncontextmenu={(e) => personMenu(e, member.key, app.peopleServer)}
+          aria-label={chat?.request ? `${person.name}, message request` : person.name}
+          aria-current={selected ? "page" : undefined}
+          class="{item} {selected ? 'bg-panel' : ''}"
+          {@attach tip(chat?.request ? `Message request from ${person.name}` : person.name)}
+          onclick={() => app.openChat(person.key)}
+          oncontextmenu={(e) => personMenu(e, person.key)}
         >
-          <Avatar id={member.key} />
+          <span class={person.online ? "" : "opacity-50"}><Avatar id={person.key} /></span>
+          {#if chat && (unreadOf(chat) || chat.request)}
+            <span class="absolute top-0.5 right-0.5 size-2 rounded-full bg-bad"></span>
+          {/if}
         </button>
       </li>
     {/each}

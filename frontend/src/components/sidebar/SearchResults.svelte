@@ -2,7 +2,6 @@
   import { app } from "../../lib/app.svelte";
   import { plain } from "../../lib/markdown";
   import { personMenu } from "../../lib/menus";
-  import { membersOf } from "../../lib/lists";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
   import { stamp } from "../../lib/time";
@@ -36,7 +35,7 @@
   });
 
   const people = $derived(
-    membersOf(app.peopleServer).filter((m) => words.every((w) => m.name.toLowerCase().includes(w))),
+    app.people.filter((p) => words.every((w) => p.name.toLowerCase().includes(w))),
   );
 
   let messages = $state.raw<Message[]>([]);
@@ -114,16 +113,18 @@
     {#snippet children(open)}
       {#if open}
         <ul class="ml-2">
-          {#each people as member (member.key)}
+          {#each people as person (person.key)}
             <li>
               <Row
-                class={member.online ? "" : "opacity-50"}
-                aria-haspopup="menu"
-                onclick={(e) => personMenu(e, member.key)}
-                oncontextmenu={(e) => personMenu(e, member.key)}
+                class={person.online ? "" : "opacity-50"}
+                onclick={() => {
+                  void app.openChat(person.key);
+                  app.query = "";
+                }}
+                oncontextmenu={(e) => personMenu(e, person.key)}
               >
-                <Avatar id={member.key} size="1.5rem" class="mr-2" />
-                <span class="truncate">{member.name}</span>
+                <Avatar id={person.key} size="1.5rem" class="mr-2" />
+                <span class="truncate">{person.name}</span>
               </Row>
             </li>
           {/each}

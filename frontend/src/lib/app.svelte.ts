@@ -10,6 +10,15 @@ export type SettingsSection =
   "profile" | "audio" | "connection" | "notifications" | "shortcuts" | "updates";
 
 /** What the sidebar lists. The settings tab also shows its page in the main panel. */
+/** Someone we can write to, with our chat with them if there is one. */
+export interface Person {
+  key: string;
+  name: string;
+  /** Connected anywhere we can see. */
+  online: boolean;
+  chat: Server | null;
+}
+
 export type Tab = "people" | "servers" | "settings";
 
 export type Dialog =
@@ -69,13 +78,34 @@ class App {
   me = $derived(this.snapshot?.me ?? null);
   /** What is open: a server, or a private chat. */
   server = $derived(this.#all.find((s) => s.id === this.serverId) ?? null);
-  /** The server whose people the sidebar lists: the open one, or the last one before a chat. */
-  #lastServer = $state(load("last-server", ""));
-  peopleServer = $derived(
-    this.server && !this.server.peer
-      ? this.server
-      : (this.servers.find((s) => s.id === this.#lastServer) ?? this.servers[0] ?? null),
-  );
+  /**
+   * Everyone we share a server or a chat with, but ourselves: the people we can
+   * write to. Online first, then whoever we talked to last, then by name.
+   */
+  people = $derived.by(() => {
+    const found = new Map<string, Person>();
+    for (const s of this.#all)
+      for (const m of s.members) {
+        if (m.key === this.me?.key) continue;
+        const known = found.get(m.key);
+        found.set(m.key, {
+          key: m.key,
+          name: known?.name ?? m.name,
+          online: !!known?.online || m.online,
+          chat: null,
+        });
+      }
+    for (const chat of this.chats) {
+      const person = found.get(chat.peer);
+      if (person) person.chat = chat;
+    }
+    return [...found.values()].sort(
+      (a, b) =>
+        Number(b.online) - Number(a.online) ||
+        (b.chat?.latest ?? 0) - (a.chat?.latest ?? 0) ||
+        a.name.localeCompare(b.name),
+    );
+  });
   /** By public key. People look the same in every server. */
   profiles = $derived.by(() => {
     const all: Record<string, Profile> = {};
@@ -151,6 +181,8 @@ class App {
 
   /** Opens the private chat with someone, and starts one if there is none yet. */
   async openChat(key: string) {
+    const known = this.chats.find((c) => c.peer === key);
+    if (known) return this.openChatById(known.id);
     await this.attempt("Couldn't open the chat", async () => {
       const id = await backend.openChat(key);
       if (!this.#all.some((s) => s.id === id)) this.#setState(await backend.getState());
@@ -170,7 +202,7 @@ class App {
   async declineChat(id: string) {
     if (!(await this.attempt("Couldn't decline", () => backend.declineChat(id)))) return;
     if (this.serverId === id) {
-      if (this.peopleServer) this.#enter(this.peopleServer.id);
+      if (this.servers.length) this.#enter(this.servers[0].id);
       else this.#show("", "");
     }
   }
@@ -212,10 +244,6 @@ class App {
     this.serverId = server;
     this.channelId = channel;
     save("server", server);
-    if (server && this.servers.some((s) => s.id === server)) {
-      this.#lastServer = server;
-      save("last-server", server);
-    }
     if (channel) save("places", (this.#places = { ...this.#places, [server]: channel }));
 
     const shown = this.channel;
@@ -266,7 +294,11 @@ class App {
   }
 
   nameOf(key: string, server = this.server): string {
-    return server?.members.find((m) => m.key === key)?.name ?? "Someone";
+    return (
+      server?.members.find((m) => m.key === key)?.name ??
+      this.people.find((p) => p.key === key)?.name ??
+      "Someone"
+    );
   }
 
   #notify(n: Events["notify"]) {
