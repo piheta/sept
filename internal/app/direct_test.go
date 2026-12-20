@@ -64,17 +64,19 @@ func (a *testApp) sendFile(server string, data []byte) {
 	}
 }
 
-// fetched returns the file in the last message.
+// fetched returns the file in the last message that has one.
 func (a *testApp) fetched(server string) []byte {
 	a.t.Helper()
-	messages, err := a.Messages(server, a.general(server), "", 1)
-	if err != nil || len(messages) != 1 || len(messages[0].Files) != 1 {
+	messages, err := a.Messages(server, a.general(server), "", 100)
+	messages = slices.DeleteFunc(messages, func(m Message) bool { return len(m.Files) == 0 })
+	if err != nil || len(messages) == 0 {
 		a.t.Fatal("no message with a file", err)
 	}
-	if err := a.FetchFile(server, messages[0].ID, 0); err != nil {
+	last := messages[len(messages)-1]
+	if err := a.FetchFile(server, last.ID, 0); err != nil {
 		a.t.Fatal(err)
 	}
-	data, err := os.ReadFile(a.files.path(server, messages[0].Files[0].ID))
+	data, err := os.ReadFile(a.files.path(server, last.Files[0].ID))
 	if err != nil {
 		a.t.Fatal(err)
 	}

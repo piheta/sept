@@ -15,6 +15,7 @@ export type Dialog =
   | { kind: "add-server"; tab: "create" | "join" }
   | { kind: "invite"; server: string }
   | { kind: "rename-server"; server: string }
+  | { kind: "move-server"; server: string }
   | { kind: "leave-server"; server: string }
   | { kind: "channel"; server: string; id: string; name: string; channelKind: ChannelKind }
   | { kind: "delete-channel"; server: string; id: string; name: string }

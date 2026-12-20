@@ -85,8 +85,14 @@ export const backend: Backend = {
   // As a blob, all places that show it share one copy.
   fetchGif: async (id) => blobUrl(await App.FetchGIF(id), "image/gif"),
 
+  addNode: App.AddNode,
+  removeNode: App.RemoveNode,
+  preferNode: App.PreferNode,
+  onlyOwnNodes: App.OnlyOwnNodes,
+
   createServer: App.CreateServer,
   joinServer: App.JoinServer,
+  moveServer: App.MoveServer,
   leaveServer: App.LeaveServer,
   renameServer: App.RenameServer,
   invite: App.Invite,

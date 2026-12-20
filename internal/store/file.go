@@ -110,10 +110,10 @@ func (s *Store) Files(server, message string) (files []File, author string, err 
 	return filesOf(body), author, nil
 }
 
-// UnsentFiles returns the files in messages that the node hasn't confirmed yet.
+// UnsentFiles returns the files in our messages that no node has confirmed yet.
 func (s *Store) UnsentFiles(server string) ([]File, error) {
 	rows, err := s.db.Query(`SELECT e.body FROM entries e JOIN messages m ON m.server = e.server AND m.id = e.id
-		WHERE e.server = ? AND e.unsent ORDER BY e.at`, server)
+		WHERE e.server = ? AND e.unsent AND e.unsent = ? ORDER BY e.at`, server, waiting)
 	if err != nil {
 		return nil, err
 	}

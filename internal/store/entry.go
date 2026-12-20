@@ -12,7 +12,8 @@ import (
 	"github.com/piheta/sept/internal/identity"
 )
 
-// Entry kinds. Channel and Server entries only count when the owner wrote them.
+// Entry kinds. Channel, Server and Node entries only count when the owner wrote
+// them.
 const (
 	KindText    = "text"
 	KindEdit    = "edit"
@@ -20,6 +21,7 @@ const (
 	KindReact   = "react"
 	KindChannel = "channel"
 	KindServer  = "server"
+	KindNode    = "node"
 	KindProfile = "profile"
 )
 
@@ -27,6 +29,7 @@ const (
 	MaxText  = 8000
 	MaxName  = 48
 	MaxFiles = 10
+	maxNodes = 8
 	maxBody  = 128 << 10 // fits the longest text and the most files, or a picture
 )
 
@@ -50,6 +53,9 @@ type Entry struct {
 	Type    string `json:"type,omitempty"`    // channel: "text" or "voice", profile: which part
 	Files   []File `json:"files,omitempty"`   // text; profile: the moving version of a picture
 	Data    []byte `json:"data,omitempty"`    // profile: a picture
+	// Nodes is where the server is from now on, as [token@]host:port. So far it is
+	// only ever on the first of them.
+	Nodes []string `json:"nodes,omitempty"`
 }
 
 // Signed is an entry as it travels: the exact bytes that were signed, so any
@@ -134,6 +140,16 @@ func (e Entry) validate() error {
 		return validName(e.Name)
 	case KindServer:
 		return validName(e.Name)
+	case KindNode:
+		// Later versions may know addresses that we don't, see Entry.node.
+		if len(e.Nodes) == 0 || len(e.Nodes) > maxNodes {
+			return errors.New("bad number of nodes")
+		}
+		for _, node := range e.Nodes {
+			if len(node) > maxAddress {
+				return errors.New("node address too long")
+			}
+		}
 	case KindProfile:
 		if e.Type == PartAbout {
 			return validAbout(e.Text)

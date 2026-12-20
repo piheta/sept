@@ -38,6 +38,9 @@ type Invite struct {
 	Node   string `json:"a"`
 	Owner  string `json:"o"`
 	Secret []byte `json:"s"`
+	// Move is the owner's entry that put the server on Node, if it was on another
+	// one before. Members who lost it there find it again with this.
+	Move json.RawMessage `json:"m,omitempty"`
 }
 
 func NewSecret() []byte {

@@ -1,0 +1,234 @@
+package store
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/piheta/sept/internal/identity"
+)
+
+func nodeOf(t *testing.T, s *Store) string {
+	t.Helper()
+	node, _, err := s.NodeOf(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return node
+}
+
+func movedTo(nodes ...string) Entry { return Entry{Kind: KindNode, Nodes: nodes} }
+
+func TestMoving(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	first := add(t, alice, movedTo("one.example:443"))
+	second := add(t, alice, movedTo("future+sept://x", "token@two.example:443", "three.example:443"))
+	if node := nodeOf(t, alice); node != "token@two.example:443" {
+		t.Errorf("Alice's server is on %q", node)
+	}
+	receive(t, bob, second, first) // the older one comes later
+	if node := nodeOf(t, bob); node != "token@two.example:443" {
+		t.Errorf("Bob looks for it on %q", node)
+	}
+	receive(t, alice, add(t, bob, movedTo("evil.example:443")))
+	if a, b := nodeOf(t, alice), nodeOf(t, bob); strings.Contains(a+b, "evil") {
+		t.Error("someone who isn't the owner moved the server")
+	}
+	add(t, alice, movedTo("future+sept://y"))
+	if node := nodeOf(t, alice); node != "token@two.example:443" {
+		t.Errorf("moved to an address we don't understand: %q", node)
+	}
+
+	entry, id, err := bob.Moved(server)
+	if err != nil || entry == nil || id != second.ID(server) || string(entry.Body) != string(second.Body) {
+		t.Errorf("the entry that counts: %v %q %v", entry, id, err)
+	}
+	if entry, _, err := newStore(t, "Carol", "").Moved(server); entry != nil || err != nil {
+		t.Errorf("never moved, but got %v %v", entry, err)
+	}
+
+	for name, bad := range map[string]Entry{
+		"no nodes": movedTo(), "too many": movedTo(make([]string, maxNodes+1)...), "a long one": movedTo(strings.Repeat("x", maxAddress+1)),
+	} {
+		if _, err := alice.Append(server, bad); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestOldNodes(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	left := func(s *Store) (out []string) {
+		t.Helper()
+		list, err := s.Uninformed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range list {
+			out = append(out, l.Node)
+		}
+		return out
+	}
+	is := func(s *Store, want ...string) {
+		t.Helper()
+		if got := left(s); !slices.Equal(got, want) {
+			t.Errorf("still to inform: %q, want %q", got, want)
+		}
+	}
+	inform := func(node string) {
+		t.Helper()
+		_, id, err := alice.Moved(server)
+		if err := errors.Join(err, alice.Informed(Left{server, node}, id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is(alice)
+	receive(t, bob, add(t, alice, movedTo("b.example:443")))
+	is(alice, "localhost:7378")
+	is(bob) // only the owner does this
+	inform("localhost:7378")
+	is(alice)
+	add(t, alice, movedTo("c.example:443"))
+	is(alice, "b.example:443", "localhost:7378") // what the first heard is out of date
+	add(t, alice, movedTo("token@c.example:443"))
+	is(alice, "b.example:443", "localhost:7378") // still the same place
+	add(t, alice, movedTo("b.example:443"))
+	is(alice, "localhost:7378", "token@c.example:443")
+	if _, err := alice.db.Exec(`UPDATE left_nodes SET at = ? WHERE node = 'localhost:7378'`, time.Now().Add(-KeepFor-time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	is(alice, "token@c.example:443")
+}
+
+// A new node gets what the old one had, and nothing twice.
+func TestHandingOver(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	kinds := func(s *Store) (out []string) {
+		t.Helper()
+		unsent, rows, err := s.Unsent(server, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range unsent {
+			e, err := open(server, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, e.Kind+" "+e.Text+e.Name)
+		}
+		if err := s.MarkSent(rows); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	old := func(s *Store, e Entry) Signed {
+		t.Helper()
+		e.Author, e.SentAt = s.id.Key(), time.Now().Add(-KeepFor-time.Hour).UnixMilli()
+		signed, err := sign(s.id, server, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	both := func(signed ...Signed) { receive(t, alice, signed...); receive(t, bob, signed...) }
+	both(
+		old(alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
+		old(alice, Entry{Kind: KindText, Channel: "general", Text: "old"}),
+		old(bob, Entry{Kind: KindProfile, Type: PartAbout, Text: "about Bob"}),
+	)
+	both(add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "from Alice"}))
+	both(add(t, bob, Entry{Kind: KindText, Channel: "general", Text: "from Bob"}))
+	withFile := Entry{Kind: KindText, Channel: "general", Text: "picture", Files: []File{{Name: "a.png", Size: 3, Key: make([]byte, 32), Hashes: make([]byte, 32)}}}
+	both(add(t, bob, withFile))
+	kinds(alice)
+	kinds(bob)
+
+	add(t, bob, Entry{Kind: KindText, Channel: "general", Text: "new"})
+	receive(t, bob, add(t, alice, movedTo("new.example:443")))
+
+	if got, want := kinds(alice), []string{"node ", "channel general", "profile about Bob", "text from Alice", "text from Bob", "text picture"}; !slices.Equal(got, want) {
+		t.Errorf("Alice gives the new node %q, want %q", got, want)
+	}
+	if got, want := kinds(bob), []string{"text new", "profile about Bob", "text from Bob"}; !slices.Equal(got, want) {
+		t.Errorf("Bob gives the new node %q, want %q", got, want)
+	}
+	for _, m := range page(t, bob) {
+		if m.Pending {
+			t.Errorf("%q is shown as not sent", m.Text)
+		}
+	}
+	row, files, err := bob.Parked(server)
+	if err != nil || row == 0 || len(files) != 1 || files[0].Name != "a.png" {
+		t.Fatalf("waiting for its files: %d %v %v", row, files, err)
+	}
+	if err := bob.Unpark(row); err != nil {
+		t.Fatal(err)
+	}
+	if got := kinds(bob); !slices.Equal(got, []string{"text picture"}) {
+		t.Errorf("after its files, Bob sends %q", got)
+	}
+	if row, _, err := bob.Parked(server); row != 0 || err != nil {
+		t.Errorf("something is left: %d %v", row, err)
+	}
+	receive(t, bob, add(t, alice, movedTo("token@new.example:443")))
+	if got := kinds(bob); len(got) != 0 {
+		t.Errorf("a new token made Bob send %q again", got)
+	}
+}
+
+func TestOwnNodes(t *testing.T) {
+	s := newStore(t, "Alice", "")
+	if n, err := s.Nodes(); err != nil || len(n.List) > 0 || n.Only {
+		t.Errorf("at first: %+v %v", n, err)
+	}
+	for _, want := range []Nodes{{List: []string{"a:1", "x@b:2"}, Only: true}, {List: []string{}}} {
+		if err := s.SetNodes(want); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Nodes(); err != nil || !slices.Equal(got.List, want.List) || got.Only != want.Only {
+			t.Errorf("got %+v (%v), want %+v", got, err, want)
+		}
+	}
+}
+
+// Someone whose app didn't know about moving gets there after updating.
+func TestMovedBeforeUpdating(t *testing.T) {
+	dir := t.TempDir()
+	id, err := identity.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := newStore(t, "Alice", "")
+	if err := errors.Join(s.SetName("Bob"),
+		s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: alice.id.Key(), Secret: []byte("x")})); err != nil {
+		t.Fatal(err)
+	}
+	move := add(t, alice, movedTo("new.example:443"))
+	if _, err := s.db.Exec(`INSERT INTO entries (server, id, author, at, body, sig) VALUES (?, ?, ?, 1, ?, ?)`,
+		server, move.ID(server), alice.id.Key(), move.Body, move.Sig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE servers DROP COLUMN node_ord; DROP TABLE left_nodes; DROP INDEX entries_waiting;
+		CREATE INDEX entries_unsent ON entries (server, at) WHERE unsent; PRAGMA user_version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for range 2 {
+		if s, err = Open(dir, id); err != nil {
+			t.Fatal(err)
+		}
+		if node := nodeOf(t, s); node != "new.example:443" {
+			t.Errorf("after updating, the server is on %q", node)
+		}
+		s.Close()
+	}
+}

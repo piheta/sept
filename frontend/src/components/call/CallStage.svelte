@@ -202,7 +202,7 @@
           {people.length ? "Join" : "Start a call"}
         </Button>
         {#if !server.online}<p class="text-[0.84rem] text-gray-400">
-            Calls need a connection to {server.node}.
+            Calls need a connection to the server.
           </p>{/if}
       {/if}
     </div>

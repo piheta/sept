@@ -116,7 +116,7 @@ func (a *App) flush(s *server) {
 	if time.Since(s.sending) < giveUp || !s.caughtUp || s.handing != nil {
 		return
 	}
-	entries, positions, err := a.store.Unsent(s.ID, 50)
+	entries, rows, err := a.store.Unsent(s.ID, 50)
 	if err != nil {
 		slog.Error("read unsent", "error", err)
 		return
@@ -124,15 +124,15 @@ func (a *App) flush(s *server) {
 	size := 0
 	for i, e := range entries {
 		if size += len(e.Body) + len(e.Sig); size > batchBytes && i > 0 {
-			entries, positions = entries[:i], positions[:i]
+			entries, rows = entries[:i], rows[:i]
 			break
 		}
 	}
 	if len(entries) == 0 {
 		return
 	}
-	s.sending = time.Now()
-	a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: entries}), Keep: true, Ref: positions[len(positions)-1]})
+	s.sending, s.sent = time.Now(), rows
+	a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: entries}), Keep: true, Ref: rows[len(rows)-1]})
 }
 
 func (a *App) online(l *link, ready proto.Ready) {
@@ -151,21 +151,25 @@ func (a *App) offline(l *link) {
 	defer a.mu.Unlock()
 	l.addrs = nil
 	for _, s := range a.servers {
-		if s.link != l {
-			continue
-		}
-		s.caughtUp, s.sending, s.handing, s.calls = false, time.Time{}, nil, nil
-		if !strings.HasPrefix(fetching(s), nearby) {
-			s.fetch = nil
-		}
-		clear(s.present)
-		clear(s.willing)
-		if a.call == s.ID {
-			a.call = ""
-			a.emit(EventCall, CallEvent{Type: "lost"})
+		if s.link == l {
+			a.away(s)
 		}
 	}
 	a.touch()
+}
+
+// away forgets what we know from the node of a server. Expects a.mu.
+func (a *App) away(s *server) {
+	s.caughtUp, s.sending, s.sent, s.handing, s.calls = false, time.Time{}, nil, nil, nil
+	if !strings.HasPrefix(fetching(s), nearby) {
+		s.fetch = nil
+	}
+	clear(s.present)
+	clear(s.willing)
+	if a.call == s.ID {
+		a.call = ""
+		a.emit(EventCall, CallEvent{Type: "lost"})
+	}
 }
 
 func (a *App) frame(l *link, f proto.Frame) {
@@ -459,11 +463,14 @@ func (a *App) message(s *server, d proto.Message) {
 }
 
 func (a *App) acked(s *server, d proto.Ack) {
-	s.sending = time.Time{}
-	if err := a.store.MarkSent(s.ID, d.Ref); err != nil {
+	if len(s.sent) == 0 || s.sent[len(s.sent)-1] != d.Ref {
+		return // we sent it twice, since the first confirmation took too long
+	}
+	if err := a.store.MarkSent(s.sent); err != nil {
 		slog.Error("mark sent", "error", err)
 		return
 	}
+	s.sending, s.sent = time.Time{}, nil
 	if s.caughtUp {
 		s.Cursor = max(s.Cursor, d.N)
 		a.saveCursor(s)
@@ -593,6 +600,8 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []stor
 			}
 		case store.KindProfile:
 			a.tidy() // it may have replaced a GIF
+		case store.KindNode:
+			a.running.Go(func() { a.follow(s.ID) })
 		}
 	}
 	for _, c := range channels {

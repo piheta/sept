@@ -95,9 +95,10 @@ func (a *App) introduce(s *server) {
 	if !s.caughtUp {
 		return
 	}
+	conn := s.link.conn
 	a.running.Go(func() {
 		for _, f := range ours {
-			if err := a.handOver(s, a.files.path(moving, f.ID()), f); err != nil {
+			if err := a.giveFile(conn, s.ID, a.files.path(moving, f.ID()), f); err != nil {
 				slog.Info("send GIF", "server", s.Name, "error", err) // people see the still picture
 			}
 		}

@@ -1,0 +1,347 @@
+package app
+
+import (
+	"bytes"
+	"database/sql"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/piheta/sept/internal/invite"
+	"github.com/piheta/sept/internal/proto"
+	"github.com/piheta/sept/internal/store"
+)
+
+func (a *testApp) nodes() State {
+	a.t.Helper()
+	return must(a.GetState())(a.t)
+}
+
+func (a *testApp) sent(server string) bool {
+	a.t.Helper()
+	unsent, _, err := a.store.Unsent(server, 1)
+	row, _, err2 := a.store.Parked(server)
+	if err != nil || err2 != nil {
+		a.t.Fatal(err, err2)
+	}
+	return len(unsent) == 0 && row == 0
+}
+
+// move adds a node of our own and moves a server there.
+func (a *testApp) move(server string, n *testNode) {
+	a.t.Helper()
+	address := n.addr
+	if n.token != "" {
+		address = n.token + "@" + address
+	}
+	if err := a.AddNode(address); err != nil {
+		a.t.Fatal(err)
+	}
+	if err := a.MoveServer(server, n.addr); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func (a *testApp) isOn(server string, n *testNode) bool {
+	s := a.state(server)
+	return s.Node == n.addr && s.NodeUp
+}
+
+func TestChoosingNodes(t *testing.T) {
+	one, two, public := startNode(t, ""), startNode(t, "s3cret"), startNode(t, "")
+	alice := startApp(t, "Alice")
+	if s := alice.nodes(); s.CanCreate || s.Nodes == nil || len(s.Nodes) > 0 {
+		t.Errorf("at first: %+v", s)
+	}
+	if _, err := alice.App.CreateServer("Den"); err == nil || !strings.Contains(err.Error(), "settings") {
+		t.Errorf("without any node: %v", err)
+	}
+	publicNodes = []string{"127.0.0.1:1", public.addr}
+	defer func() { publicNodes = nil }()
+	on := func(want *testNode) {
+		t.Helper()
+		id := must(alice.App.CreateServer("Den"))(t)
+		if got := alice.state(id).Node; got != want.addr {
+			t.Errorf("created on %s, want %s", got, want.addr)
+		}
+	}
+	on(public)
+
+	if err := alice.AddNode(two.addr); err == nil || !strings.Contains(err.Error(), "token") {
+		t.Errorf("added a node that doesn't let us in: %v", err)
+	}
+	for _, address := range []string{one.addr, "s3cret@" + two.addr, one.addr} {
+		if err := alice.AddNode(address); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := alice.nodes(); !s.CanCreate || !slices.Equal(s.Nodes, []string{one.addr, two.addr}) {
+		t.Errorf("shown without tokens and in order: %+v", s)
+	}
+	on(one)
+	if err := alice.PreferNode(two.addr); err != nil {
+		t.Fatal(err)
+	}
+	on(two)
+	two.stop()
+	on(one)
+	one.stop()
+	on(public)
+	if err := alice.OnlyOwnNodes(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.App.CreateServer("Den"); err == nil {
+		t.Error("used someone else's node")
+	}
+	alice.shutdown()
+	alice.start()
+	if s := alice.nodes(); !s.OnlyOwn || !slices.Equal(s.Nodes, []string{two.addr, one.addr}) {
+		t.Errorf("after a restart: %+v", s)
+	}
+	for _, host := range []string{one.addr, two.addr} {
+		if err := alice.RemoveNode(host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := alice.nodes(); s.OnlyOwn || len(s.Nodes) > 0 {
+		t.Errorf("after removing them: %+v", s)
+	}
+	on(public)
+}
+
+// The server moves while one member is online, one is offline, and then the old
+// node goes away.
+func TestMovingServer(t *testing.T) {
+	old, next := startNode(t, ""), startNode(t, "s3cret")
+	alice, bob, carol := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol")
+	server := must(alice.CreateServer("Den", old.addr))(t)
+	inv := must(alice.Invite(server))(t)
+	joinBy(t, alice, bob, server)
+	joinBy(t, alice, carol, server)
+	if err := bob.MoveServer(server, old.addr); err == nil {
+		t.Error("Bob may move Alice's server")
+	}
+	alice.say(server, "from Alice")
+	bob.say(server, "from Bob")
+	picture := randomBytes(store.PieceSize + 100)
+	bob.sendFile(server, picture)
+	eventually(t, "everyone has everything", func() bool { return len(alice.texts(server)) == 3 && len(carol.texts(server)) == 3 })
+	eventually(t, "the old node as well", func() bool { return alice.sent(server) && bob.sent(server) })
+	carol.shutdown()
+
+	alice.move(server, next)
+	eventually(t, "Alice and Bob are on the new node", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
+	eventually(t, "nobody uses the old one", func() bool {
+		gone := true
+		for _, a := range []*testApp{alice, bob} {
+			a.locked(func() { gone = gone && a.links[old.addr] == nil && len(a.links) == 1 })
+		}
+		return gone
+	})
+	if err := alice.MoveServer(server, next.addr); err == nil {
+		t.Error("moved to where it is")
+	}
+	if slices.ContainsFunc(must(alice.Messages(server, alice.general(server), "", 10))(t), func(m Message) bool { return m.Pending }) {
+		t.Error("old messages are shown as not sent")
+	}
+
+	carol.start()
+	eventually(t, "Carol hears about it on the old node", func() bool { return carol.isOn(server, next) })
+	old.stop()
+	carol.say(server, "found you")
+	eventually(t, "they still talk", func() bool { return len(alice.texts(server)) == 4 && len(bob.texts(server)) == 4 })
+	eventually(t, "the new node has it all", func() bool { return alice.sent(server) && bob.sent(server) && carol.sent(server) })
+
+	// Dave joins when nobody else is there, so everything has to come from the node.
+	fresh := must(alice.Invite(server))(t)
+	alice.shutdown()
+	bob.shutdown()
+	carol.shutdown()
+	dave := startApp(t, "Dave")
+	if _, err := dave.JoinServer(inv); err == nil || strings.Contains(err.Error(), old.addr) {
+		t.Errorf("joined with the invite from before: %v", err)
+	}
+	must(dave.JoinServer(fresh))(t)
+	eventually(t, "Dave has the history", func() bool { return len(dave.texts(server)) == 4 })
+	if dave.state(server).Name != "Den" {
+		t.Errorf("Dave sees %+v", dave.state(server))
+	}
+	if got := dave.fetched(server); !bytes.Equal(got, picture) {
+		t.Errorf("Dave got %d bytes of the file, want %d", len(got), len(picture))
+	}
+}
+
+// With the old node gone, only a new invite tells where the server is.
+func TestMovingFromDeadNode(t *testing.T) {
+	old, next, evil := startNode(t, ""), startNode(t, ""), startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", old.addr))(t)
+	before := must(alice.Invite(server))(t)
+	joinBy(t, alice, bob, server)
+	alice.say(server, "before")
+	eventually(t, "Bob has it", func() bool { return len(bob.texts(server)) == 1 })
+	old.stop()
+	eventually(t, "both notice", func() bool { return !alice.state(server).Online && !bob.state(server).Online })
+	bob.say(server, "while it was gone")
+
+	alice.move(server, next)
+	eventually(t, "Alice is on the new node", func() bool { return alice.isOn(server, next) })
+	fresh := must(alice.Invite(server))(t)
+
+	// Mallory is a member too, and would like everyone to come to a node of theirs.
+	forged := must(invite.Parse(fresh))(t)
+	forged.Node = evil.addr
+	if _, err := bob.JoinServer(forged.String()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Bob goes where Alice says", func() bool { return bob.isOn(server, next) })
+	eventually(t, "nothing is lost", func() bool { return len(alice.texts(server)) == 2 && len(bob.texts(server)) == 2 })
+
+	for name, text := range map[string]string{"old": before, "same": fresh, "stripped": func() string {
+		forged.Move = nil
+		return forged.String()
+	}()} {
+		if _, err := bob.JoinServer(text); err == nil {
+			t.Errorf("the %s invite did something", name)
+		}
+	}
+	for name, move := range map[string]string{"nonsense": `{"b":1}`, "a bad signature": strings.Replace(string(must(invite.Parse(fresh))(t).Move), `"s":"`, `"s":"AAAA`, 1)} {
+		forged.Move = []byte(move)
+		carol := startApp(t, "Carol")
+		id, err := carol.JoinServer(forged.String())
+		if err == nil && carol.state(id).Node != evil.addr {
+			t.Errorf("%s was believed", name)
+		}
+	}
+	if !bob.isOn(server, next) {
+		t.Error("Bob went somewhere else")
+	}
+
+	// Once the old node is back it hears where everyone went, and so do those who
+	// still look there.
+	old.start()
+	alice.shutdown()
+	alice.start()
+	dave := startApp(t, "Dave")
+	must(dave.JoinServer(before))(t)
+	eventually(t, "Dave follows", func() bool { return dave.isOn(server, next) && len(dave.texts(server)) == 2 })
+}
+
+func TestMovingDuringCall(t *testing.T) {
+	old, next := startNode(t, ""), startNode(t, "")
+	alice := startApp(t, "Alice")
+	server, other := must(alice.CreateServer("Den", old.addr))(t), must(alice.CreateServer("Other", old.addr))(t)
+	eventually(t, "connected", func() bool { return alice.isOn(server, old) && alice.isOn(other, old) })
+	alice.locked(func() { alice.call, alice.part.server = server, server })
+	alice.move(server, next)
+	if !alice.saw(func(e any) bool { v, ok := e.(CallEvent); return ok && v.Type == "lost" }) {
+		t.Error("the call didn't notice")
+	}
+	eventually(t, "only one of them moved", func() bool { return alice.isOn(server, next) && alice.isOn(other, old) })
+	alice.locked(func() {
+		if alice.part.server != server {
+			t.Error("the part in the call is lost, so it can't go on")
+		}
+	})
+	// The old node has no say any more.
+	var l *link
+	alice.locked(func() { l = alice.links[old.addr]; alice.call = server })
+	alice.frame(l, proto.Frame{Type: proto.TFailed, Data: []byte(`{"reason":"x"}`)})
+	if alice.saw(func(e any) bool { v, ok := e.(CallEvent); return ok && v.Type == "failed" }) {
+		t.Error("the old node interfered")
+	}
+}
+
+// Files that were on their way to the old node reach the new one before the
+// message does.
+func TestMovingDuringUpload(t *testing.T) {
+	old, next := startNode(t, ""), startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", old.addr))(t)
+	joinBy(t, alice, bob, server)
+	eventually(t, "connected", func() bool { return alice.isOn(server, old) })
+	data := randomBytes(1000)
+	id := alice.upload(server, "a.bin", "", data)
+	alice.move(server, next)
+	eventually(t, "both moved", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
+	old.stop()
+	if err := alice.Send(server, alice.general(server), "", "", []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Bob has the message", func() bool { return len(bob.texts(server)) == 1 })
+	if got := bob.fetched(server); !bytes.Equal(got, data) {
+		t.Errorf("Bob got %d bytes, want %d", len(got), len(data))
+	}
+}
+
+// A file that its author removed doesn't hold up the rest.
+func TestMovingWithoutFile(t *testing.T) {
+	old, next := startNode(t, ""), startNode(t, "")
+	alice := startApp(t, "Alice")
+	server := must(alice.CreateServer("Den", old.addr))(t)
+	eventually(t, "connected", func() bool { return alice.isOn(server, old) })
+	alice.sendFile(server, randomBytes(1000))
+	eventually(t, "sent", func() bool { return alice.sent(server) })
+	for _, path := range alice.kept() {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alice.move(server, next)
+	eventually(t, "moved, with everything there is", func() bool { return alice.isOn(server, next) && alice.sent(server) })
+}
+
+func TestNewToken(t *testing.T) {
+	n := startNode(t, "one")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", "one@"+n.addr))(t)
+	joinBy(t, alice, bob, server)
+	n.stop()
+	n.token = "two"
+	n.start()
+	alice.move(server, n)
+	eventually(t, "Alice is back", func() bool { return alice.isOn(server, n) })
+	must(bob.JoinServer(must(alice.Invite(server))(t)))(t)
+	eventually(t, "Bob is back", func() bool { return bob.isOn(server, n) })
+	if left := must(alice.store.Uninformed())(t); len(left) > 0 {
+		t.Errorf("looks for members in %v", left)
+	}
+}
+
+// A node that only got a new address has everything already.
+func TestNewAddress(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+	alice.say(server, "from Alice")
+	bob.say(server, "from Bob")
+	bob.sendFile(server, randomBytes(1000))
+	eventually(t, "everyone has everything", func() bool {
+		return len(alice.texts(server)) == 3 && len(bob.texts(server)) == 3 && alice.sent(server) && bob.sent(server)
+	})
+	payloads := func() (count int) {
+		db := must(sql.Open("sqlite3", "file:"+filepath.Join(n.dir, "node.db")))(t)
+		defer db.Close()
+		if err := db.QueryRow(`SELECT count(*) FROM payloads`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := payloads()
+	_, port, _ := net.SplitHostPort(n.addr)
+	other := *n
+	other.addr = "localhost:" + port
+	alice.move(server, &other)
+	eventually(t, "both use the new address", func() bool { return alice.isOn(server, &other) && bob.isOn(server, &other) })
+	alice.say(server, "still here")
+	eventually(t, "they talk", func() bool { return len(bob.texts(server)) == 4 && alice.sent(server) && bob.sent(server) })
+	// What is new: moving, also for those who look at the old address, and a message.
+	eventually(t, "the old address knows", func() bool { return len(must(alice.store.Uninformed())(t)) == 0 })
+	if added := payloads() - before; added > 4 {
+		t.Errorf("the node got %d things again", added)
+	}
+}

@@ -49,6 +49,12 @@ function incoming(s: string, channel: string, who: string, text: string) {
 
 let nextId = 1;
 
+function nodesChanged() {
+  state.onlyOwn &&= state.nodes.length > 0;
+  state.canCreate = state.nodes.length > 0;
+  changed();
+}
+
 function show(change: Partial<Profile>) {
   const { key, profile } = state.me!;
   Object.assign(profile, change);
@@ -93,9 +99,37 @@ export const backend: Backend = {
     await wait(300);
     return pictures.get(id)!;
   },
-  async createServer(name, node) {
+  async addNode(address) {
     await wait(300);
-    if (node.startsWith("down")) throw new Error(`couldn't reach ${node}`);
+    const node = address.split("@").at(-1)!;
+    if (node.startsWith("down"))
+      throw new Error(`can't reach a node at ${node}: nothing is running there`);
+    if (!state.nodes.includes(node)) state.nodes.push(node);
+    nodesChanged();
+  },
+  async removeNode(node) {
+    await wait();
+    state.nodes = state.nodes.filter((n) => n !== node);
+    nodesChanged();
+  },
+  async preferNode(node) {
+    await wait();
+    state.nodes = [node, ...state.nodes.filter((n) => n !== node)];
+    nodesChanged();
+  },
+  async onlyOwnNodes(on) {
+    await wait();
+    state.onlyOwn = on;
+    nodesChanged();
+  },
+  async moveServer(id, node) {
+    await wait(300);
+    server(id).node = node;
+    server(id).online = server(id).nodeUp = true;
+    changed();
+  },
+  async createServer(name) {
+    await wait(300);
     const id = `new${nextId++}`;
     const general: Channel = {
       id: `${id}-general`,
@@ -115,7 +149,7 @@ export const backend: Backend = {
     state.servers.push({
       id,
       name,
-      node: node.split("@").at(-1)!,
+      node: state.nodes[0] ?? "localhost:7378",
       owner: true,
       online: true,
       nodeUp: true,
@@ -129,7 +163,7 @@ export const backend: Backend = {
   async joinServer(invite) {
     await wait(300);
     if (!invite.startsWith("sept:")) throw new Error("that isn't a Sept invite");
-    return this.createServer("Joined server", "localhost:7378");
+    return this.createServer("Joined server");
   },
   async leaveServer(id) {
     await wait();

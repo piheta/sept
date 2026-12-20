@@ -434,6 +434,10 @@ export const state: State = {
   me: mode === "welcome" ? null : me,
   servers: mode === "welcome" || mode === "empty" ? [] : servers,
   direct: mode === "direct",
+  nodes:
+    mode === "welcome" || mode === "empty" ? [] : ["localhost:7378", "node.thelab.example:7378"],
+  onlyOwn: false,
+  canCreate: mode !== "welcome" && mode !== "empty",
 };
 if (mode === "direct") servers[1].nodeUp = false;
 export const broken = mode === "broken";

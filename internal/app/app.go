@@ -57,6 +57,7 @@ type App struct {
 	unplug func()         // closes it
 	peers  map[string]*peer
 	sought chan struct{}
+	moved  chan struct{}    // one of our servers did, see leaveWord
 	seen   []netip.AddrPort // our addresses, as others last saw them
 }
 
@@ -83,7 +84,9 @@ type server struct {
 	link     *link
 	caughtUp bool              // connected, and the node has sent everything it stored
 	sending  time.Time         // when we sent entries the node hasn't confirmed yet
-	handing  *struct{}         // set while the node gets files that come before them
+	sent     []int64           // which ones, see Store.Unsent
+	moving   bool              // while handOver runs
+	handing  *int              // set while the node gets files that come before them
 	fetch    *fetch            // what we are getting from another member, if anything
 	present  map[string]string // keys of who is on the node, by session
 	willing  map[string]bool   // those sessions that can be connected to directly
@@ -111,6 +114,7 @@ func New(dir string, emit func(event string, data any)) (*App, error) {
 		store: db, files: kept, id: id, emit: emit, changed: make(chan struct{}, 1),
 		links: map[string]*link{}, servers: map[string]*server{},
 		port: DirectPort, peers: map[string]*peer{}, sought: make(chan struct{}, 1),
+		moved: make(chan struct{}, 1),
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
@@ -126,6 +130,7 @@ func (a *App) Start() error {
 	}
 	a.running.Go(a.publishState)
 	a.running.Go(a.resync)
+	a.running.Go(a.leaveWord)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	name, err := a.store.Name()
@@ -165,22 +170,8 @@ func (a *App) attach(s store.Server) error {
 	if err != nil {
 		return err
 	}
-	l := a.links[s.Node]
-	if l == nil {
-		l = &link{}
-		l.conn = &client.Conn{
-			Address: s.Node, ID: a.id,
-			OnOnline:  func(ready proto.Ready) { a.online(l, ready) },
-			OnOffline: func() { a.offline(l) },
-			OnFrame:   func(f proto.Frame) { a.frame(l, f) },
-		}
-		a.links[s.Node] = l
-		var ctx context.Context
-		ctx, l.cancel = context.WithCancel(a.ctx)
-		defer a.running.Go(func() { l.conn.Run(ctx) })
-	}
 	v := &server{
-		Server: s, keys: keys, link: l,
+		Server: s, keys: keys, link: a.linkTo(s.Node),
 		present: map[string]string{}, willing: map[string]bool{}, near: map[string]*near{}, passed: map[string]bool{},
 	}
 	a.servers[s.ID] = v
@@ -196,8 +187,13 @@ func (a *App) enter(s *server) {
 		slog.Error("read name", "error", err)
 		return
 	}
-	if s.link.storage != "" && s.Storage != s.link.storage {
-		s.Storage, s.Cursor = s.link.storage, 0
+	if found := s.link.storage; found != "" && s.Storage != found {
+		if s.Storage != store.Before+found {
+			s.Cursor = 0
+		} else if err := a.store.LacksNothing(s.ID); err != nil {
+			slog.Error("enter after moving", "error", err)
+		}
+		s.Storage = found
 		a.saveCursor(s)
 	}
 	profile, _ := json.Marshal(a.profile(s, name))
@@ -255,16 +251,20 @@ func (a *App) publishState() {
 }
 
 func (a *App) GetState() (State, error) {
-	state := State{Servers: []Server{}}
+	state := State{Servers: []Server{}, Nodes: []string{}}
 	name, err := a.store.Name()
 	if err != nil || name == "" {
 		return state, err
 	}
-	own, err := a.store.Profile()
+	shown, err := a.store.Profile()
 	if err != nil {
 		return state, err
 	}
-	state.Me = &Me{Key: a.id.Key(), Name: name, Profile: Profile(own)}
+	state.Me = &Me{Key: a.id.Key(), Name: name, Profile: Profile(shown)}
+	own, err := a.store.Nodes()
+	if err != nil {
+		return state, err
+	}
 	stored, err := a.store.Servers()
 	if err != nil {
 		return state, err
@@ -272,14 +272,17 @@ func (a *App) GetState() (State, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	state.Direct = a.socket != nil
+	state.OnlyOwn, state.CanCreate = own.Only, len(own.List) > 0 || (len(publicNodes) > 0 && !own.Only)
+	for _, address := range own.List {
+		state.Nodes = append(state.Nodes, hostOf(address))
+	}
 	for _, v := range stored {
 		s := a.servers[v.ID]
 		if s == nil {
 			continue
 		}
-		_, node := invite.SplitToken(v.Node)
 		out := Server{
-			ID: v.ID, Name: v.Name, Node: node, Owner: v.Owner == a.id.Key(), Online: s.reachable(), NodeUp: s.caughtUp,
+			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable(), NodeUp: s.caughtUp,
 			Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
 		}
 		channels, err := a.store.Channels(v.ID)
@@ -376,8 +379,12 @@ func (a *App) SetName(name string) error {
 	return nil
 }
 
-func (a *App) CreateServer(name, node string) (string, error) {
+func (a *App) CreateServer(name string) (string, error) {
 	name, err := store.CleanName(name)
+	if err != nil {
+		return "", err
+	}
+	node, err := a.pick()
 	if err != nil {
 		return "", err
 	}
@@ -405,31 +412,52 @@ func (a *App) JoinServer(text string) (string, error) {
 	if inv.Name, err = store.CleanName(inv.Name); err != nil {
 		return "", invite.ErrInvalid
 	}
-	return a.add(inv)
+	keys, err := invite.Derive(inv.Secret, inv.Owner)
+	if err != nil {
+		return "", err
+	}
+	move, err := moveOf(inv)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	s := a.servers[keys.Room()]
+	if s != nil {
+		defer a.mu.Unlock()
+		_, news := a.accept(s, move, false)
+		if len(news) == 0 {
+			return "", store.ErrAlreadyJoined
+		}
+		a.spread(s, news, "")
+		return s.ID, nil
+	}
+	a.mu.Unlock()
+	if err := client.Check(a.ctx, inv.Node, a.id); err != nil {
+		slog.Info("join server", "node", hostOf(inv.Node), "error", err)
+		return "", errors.New("this server can't be reached. Check your connection, or ask for a new invite")
+	}
+	id, err := a.add(inv)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.servers[id]; s != nil {
+		a.accept(s, move, false)
+	}
+	return id, nil
 }
 
+// add puts us in a server whose node was found to work.
 func (a *App) add(inv invite.Invite) (string, error) {
 	if name, err := a.store.Name(); err != nil || name == "" {
 		return "", errors.Join(err, errors.New("pick a name first"))
-	}
-	node, err := invite.NormalizeNode(inv.Node)
-	if err != nil {
-		return "", err
 	}
 	keys, err := invite.Derive(inv.Secret, inv.Owner)
 	if err != nil {
 		return "", err
 	}
-	a.mu.Lock()
-	known := a.servers[keys.Room()] != nil
-	a.mu.Unlock()
-	if known {
-		return "", store.ErrAlreadyJoined
-	}
-	if err := client.Check(a.ctx, node, a.id); err != nil {
-		return "", err
-	}
-	s := store.Server{ID: keys.Room(), Name: inv.Name, Node: node, Owner: inv.Owner, Secret: inv.Secret}
+	s := store.Server{ID: keys.Room(), Name: inv.Name, Node: inv.Node, Owner: inv.Owner, Secret: inv.Secret}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.store.AddServer(s); err != nil {
@@ -466,13 +494,7 @@ func (a *App) LeaveServer(id string) error {
 	a.tidy()
 	delete(a.servers, id)
 	a.touch()
-	for _, other := range a.servers {
-		if other.link == s.link {
-			return nil
-		}
-	}
-	s.link.cancel()
-	delete(a.links, s.Node)
+	a.release(s.link)
 	return nil
 }
 
@@ -503,9 +525,15 @@ func (a *App) Invite(id string) (string, error) {
 		return "", err
 	}
 	for _, s := range servers {
-		if s.ID == id {
-			return invite.Invite{Name: s.Name, Node: s.Node, Owner: s.Owner, Secret: s.Secret}.String(), nil
+		if s.ID != id {
+			continue
 		}
+		inv := invite.Invite{Name: s.Name, Node: s.Node, Owner: s.Owner, Secret: s.Secret}
+		move, _, err := a.store.Moved(id)
+		if err == nil && move != nil {
+			inv.Move, err = json.Marshal(move)
+		}
+		return inv.String(), err
 	}
 	return "", errors.New("that server is gone")
 }
@@ -580,13 +608,25 @@ func (a *App) Send(server, channel, text, replyTo string, files []string) error 
 	if err != nil {
 		return err
 	}
-	if err := a.write(server, store.Entry{
+	if err := a.writeAnd(server, store.Entry{
 		Kind: store.KindText, Channel: channel, Name: name, Text: text, Target: replyTo, Files: list,
-	}, channel); err != nil {
+	}, channel, a.flushWith(files)); err != nil {
 		return err
 	}
 	a.files.done(files)
 	return nil
+}
+
+// flushWith is flush for a message with these uploads. The node may lack some of
+// them if it only just came back, or the server moved to it.
+func (a *App) flushWith(files []string) func(s *server) {
+	return func(s *server) {
+		if s.caughtUp && !a.files.allOn(s.link.conn, files) {
+			a.catchUp(s)
+		} else {
+			a.flush(s)
+		}
+	}
 }
 
 func (a *App) Edit(server, id, text string) error {
@@ -654,6 +694,11 @@ func (a *App) Typing(server, channel string) error {
 // write appends to our own log and passes it on as soon as there is a
 // connection. channel is the one to refresh in the UI, if any.
 func (a *App) write(id string, e store.Entry, channel string) error {
+	return a.writeAnd(id, e, channel, a.flush)
+}
+
+// writeAnd lets pass give the entry to the node.
+func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *server)) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, err := a.server(id)
@@ -665,7 +710,7 @@ func (a *App) write(id string, e store.Entry, channel string) error {
 		return err
 	}
 	a.spread(s, []store.Signed{signed}, "")
-	a.flush(s)
+	pass(s)
 	if channel != "" {
 		a.emit(EventMessages, MessagesEvent{Server: id, Channel: channel})
 	} else {

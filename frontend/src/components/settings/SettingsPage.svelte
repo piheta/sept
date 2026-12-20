@@ -8,6 +8,7 @@
   import IconButton from "../ui/IconButton.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import AudioSettings from "./AudioSettings.svelte";
+  import NodeSettings from "./NodeSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
 
   const setDirect = (on: boolean) =>
@@ -40,6 +41,7 @@
           checked={app.snapshot?.direct ?? false}
           onchange={(on) => app.attempt("Couldn't change the setting", () => setDirect(on))}
         />
+        <NodeSettings />
       {:else if app.section === "notifications"}
         <Toggle
           label="Sounds"

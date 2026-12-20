@@ -70,6 +70,11 @@ type State struct {
 	Me      *Me      `json:"me"`
 	Servers []Server `json:"servers"`
 	Direct  bool     `json:"direct"`
+	// Nodes are our own, without access tokens and the preferred one first.
+	// OnlyOwn keeps new servers off other people's.
+	Nodes     []string `json:"nodes"`
+	OnlyOwn   bool     `json:"onlyOwn"`
+	CanCreate bool     `json:"canCreate"` // there is a node to put a server on
 }
 
 type Reaction struct {

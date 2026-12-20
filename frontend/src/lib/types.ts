@@ -63,9 +63,9 @@ export interface Call {
 export interface Server {
   id: string;
   name: string;
-  /** Address of the supernode this server runs on, without its access token. */
+  /** Address of the node this server is on, without its access token. Only owners care. */
   node: string;
-  /** True when we created it, and so may rename it and manage channels. */
+  /** True when we created it, and so may rename it, move it and manage channels. */
   owner: boolean;
   /** True while connected to the node, or directly to at least one member. */
   online: boolean;
@@ -82,6 +82,12 @@ export interface State {
   servers: Server[];
   /** Whether we connect directly to members who allow that too. */
   direct: boolean;
+  /** Addresses of our own nodes, without access tokens. New servers go on the first that works. */
+  nodes: string[];
+  /** Whether new servers may only go on our own nodes. */
+  onlyOwn: boolean;
+  /** False while there is no node at all to put a new server on. */
+  canCreate: boolean;
 }
 
 export interface Reaction {
@@ -152,9 +158,19 @@ export interface Backend {
   /** Gets a GIF, which can take a while, and returns an address that stays valid. */
   fetchGif(id: string): Promise<string>;
 
-  /** Both return the new server's id. `node` is host[:port] or token@host[:port]. */
-  createServer(name: string, node: string): Promise<string>;
+  /** `address` is host[:port] or token@host[:port]. Fails if the node can't be used. */
+  addNode(address: string): Promise<void>;
+  removeNode(node: string): Promise<void>;
+  /** Makes it the first one. */
+  preferNode(node: string): Promise<void>;
+  onlyOwnNodes(on: boolean): Promise<void>;
+
+  /** Both return the server's id. */
+  createServer(name: string): Promise<string>;
+  /** Also takes members to a server that moved without them. */
   joinServer(invite: string): Promise<string>;
+  /** Puts it on another one of our nodes. Owner only. */
+  moveServer(server: string, node: string): Promise<void>;
   leaveServer(server: string): Promise<void>;
   renameServer(server: string, name: string): Promise<void>;
   invite(server: string): Promise<string>;

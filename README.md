@@ -19,11 +19,15 @@ their screens in the same call.
 - **Profiles** have a picture, a background and a few words about you. They are
   sent like messages, so everyone in your servers sees them and the node doesn't.
   GIFs can be up to 10 MB and travel like files.
-- **A node** connects the members. It is one small program that anyone can host.
-  It keeps encrypted messages and files for up to 30 days for people who are
-  offline, and forwards calls. It can't read any of them, but it does see IP
-  addresses, public keys and when people are online. If it loses its data,
-  members restore the history from each other, though not the files.
+- **A node** connects the members of a server. It is one small program that anyone
+  can host. You add yours once, under Settings → Connection, and from then on
+  create servers by name. Invites carry the rest, so nobody else has to know about
+  it. You can move a server to another of your nodes later. Members follow by
+  themselves, or with a new invite if the old node is gone.
+- **What a node does** is keep encrypted messages and files for up to 30 days for
+  people who are offline, and forward calls. It can't read any of them, but it
+  does see IP addresses, public keys and when people are online. If it loses its
+  data, members restore the history from each other, though not the files.
 - **Calls** go through the node, so you upload each screen once no matter how
   many people watch. You only receive the screens you choose to watch. Sound and
   video are encrypted a second time inside the app, so the node only forwards
@@ -51,6 +55,8 @@ their screens in the same call.
 - A malicious node could cut off messages or calls, and replay sound or video
   from earlier in the same voice channel to someone who just joined. It can't
   make up anything new.
+- If a node is down, so are the servers on it, until it returns or their owner
+  moves them. Only people who are connected directly can carry on.
 - The design has not been audited.
 
 ## Run a node
@@ -60,7 +66,7 @@ go build -o sept-node ./cmd/node
 ./sept-node -data ./node-data -host sept.example.com -public-ip 203.0.113.7
 ```
 
-`-host` is the name people enter in the app. The node turns down logins meant for
+`-host` is the name you enter in the app. The node turns down logins meant for
 another name, which stops other nodes from passing on logins they received. The
 names in its TLS certificate count as well. `-public-ip` is only needed behind
 NAT.
@@ -74,7 +80,8 @@ NAT.
 Over the internet the app insists on TLS, so give the node a certificate with
 `-tls-cert` and `-tls-key`, or put it behind a reverse proxy that passes
 WebSockets on. Use `-token` to
-decide who may use the node; people then enter `token@host` as the address.
+decide who may use the node; its address is then `token@host`, and whoever you
+invite to a server gets it along with the invite.
 Forwarding a screen takes about 5 Mbit/s of upload per viewer. Messages take up
 at most 4 GB of disk space and files 8 GB, of which a single server can use 64 MB
 and 1 GB. The oldest make room for new ones.
@@ -111,7 +118,7 @@ To work on the interface alone, run `bun run dev` in `frontend` and open
 
 ## Earlier versions
 
-- [`legacy-2`](https://github.com/piheta/sept/tree/legacy-2): peer-to-peer, with a login server
+- [before the remake](https://github.com/piheta/sept/tree/c545503): peer-to-peer, with a login server
 - [`legacy`](https://github.com/piheta/sept/tree/legacy): the C++ proof of concept
 
 ## License

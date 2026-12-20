@@ -60,7 +60,8 @@ type upload struct {
 	path   string
 	ctx    context.Context
 	cancel context.CancelFunc
-	sent   []atomic.Bool // pieces the node has
+	sent   []atomic.Bool // pieces we are done with
+	missed atomic.Bool   // the node doesn't have all of them
 }
 
 type download struct {
@@ -121,7 +122,14 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 	}
 	a.mu.Lock()
 	s, err := a.server(server)
-	online, onNode := err == nil && s.reachable(), err == nil && s.caughtUp
+	var online bool
+	var conn *client.Conn // nil if the node is gone, see catchUp
+	if err == nil {
+		online = s.reachable()
+		if s.caughtUp {
+			conn = s.link.conn
+		}
+	}
 	a.mu.Unlock()
 	if err != nil {
 		return "", err
@@ -129,19 +137,29 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 	if !online {
 		return "", errors.New("files can only be sent while you're connected")
 	}
-	if !onNode {
-		return a.newUpload(server, nil, name, kind, size, width, height) // see catchUp
-	}
-	return a.newUpload(server, s.link.conn, name, kind, size, width, height)
+	return a.newUpload(server, conn, name, kind, size, width, height)
 }
 
-// canWait tells whether files don't have to be on the node, since it is gone and
-// there is someone near who can get them from us.
-func (a *App) canWait(server string) bool {
+// canWait tells whether files don't have to be on the node behind conn. Either it
+// is gone and there is someone near who can get them from us, or the server isn't
+// on it any more.
+func (a *App) canWait(server string, conn *client.Conn) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.servers[server]
-	return s != nil && !s.caughtUp && len(s.near) > 0
+	return s != nil && (s.link.conn != conn || (!s.caughtUp && len(s.near) > 0))
+}
+
+// allOn tells whether the node behind conn has all of these uploads.
+func (f *files) allOn(conn *client.Conn, ids []string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		if u := f.uploads[id]; u != nil && (u.conn != conn || u.missed.Load()) {
+			return false
+		}
+	}
+	return true
 }
 
 // newUpload keeps the file under files/{place}, and sends it if there is a
@@ -201,8 +219,11 @@ func (a *App) AddPiece(id string, n int, data string) error {
 	}
 	sealed := seal(plain)
 	if u.conn != nil {
-		if err := u.conn.Put(u.ctx, u.server, sealed); err != nil && !a.canWait(u.server) {
-			return err
+		if err := u.conn.Put(u.ctx, u.server, sealed); err != nil {
+			if !a.canWait(u.server, u.conn) {
+				return err
+			}
+			u.missed.Store(true)
 		}
 	}
 	hash, _ := base64.RawURLEncoding.DecodeString(proto.PieceID(sealed))
@@ -315,17 +336,21 @@ func (a *App) fetch(server string, f store.File, path string) error {
 }
 
 func (a *App) fetchFile(server string, f store.File, path string) (err error) {
-	a.mu.Lock()
-	s, err := a.server(server)
-	a.mu.Unlock()
-	if err != nil {
-		return err
-	}
 	select {
 	case a.files.slots <- struct{}{}:
 		defer func() { <-a.files.slots }()
 	case <-a.ctx.Done():
 		return a.ctx.Err()
+	}
+	a.mu.Lock()
+	s, err := a.server(server)
+	var conn *client.Conn
+	if err == nil {
+		conn = s.link.conn
+	}
+	a.mu.Unlock()
+	if err != nil {
+		return err
 	}
 	place, sources := filepath.Base(filepath.Dir(path)), a.nearSources(s)
 	out, err := a.files.create(place)
@@ -353,7 +378,7 @@ func (a *App) fetchFile(server string, f store.File, path string) (err error) {
 				sealed := askNear(ctx, sources, server, place, f, n)
 				if sealed == nil {
 					var err error
-					if sealed, err = s.link.conn.Get(ctx, server, f.PieceID(n)); err != nil {
+					if sealed, err = conn.Get(ctx, server, f.PieceID(n)); err != nil {
 						cancel(err)
 						return
 					}
@@ -411,10 +436,10 @@ func pieceOf(path string, f store.File, n int) ([]byte, error) {
 	return seal(plain), nil
 }
 
-// handOver gives the node of a server those pieces of a file that it lacks.
-func (a *App) handOver(s *server, path string, f store.File) error {
+// giveFile gives a node those pieces of a file that it lacks.
+func (a *App) giveFile(conn *client.Conn, server, path string, f store.File) error {
 	for n := range store.Pieces(f.Size) {
-		if err := s.link.conn.Has(a.ctx, s.ID, f.PieceID(n)); err == nil {
+		if err := conn.Has(a.ctx, server, f.PieceID(n)); err == nil {
 			continue
 		} else if !errors.Is(err, client.ErrGone) {
 			return err
@@ -423,7 +448,7 @@ func (a *App) handOver(s *server, path string, f store.File) error {
 		if err != nil {
 			return err
 		}
-		if err := s.link.conn.Put(a.ctx, s.ID, piece); err != nil {
+		if err := conn.Put(a.ctx, server, piece); err != nil {
 			return err
 		}
 	}
@@ -496,6 +521,7 @@ func (a *App) forget(s *server, message, author string) {
 	if err != nil || sender != author {
 		return // a message we don't have, or that isn't theirs
 	}
+	conn := s.link.conn
 	for _, f := range list {
 		if err := os.Remove(a.files.path(s.ID, f.ID())); err != nil && !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("remove file", "error", err)
@@ -505,7 +531,7 @@ func (a *App) forget(s *server, message, author string) {
 		}
 		a.running.Go(func() {
 			for n := range store.Pieces(f.Size) {
-				if err := s.link.conn.Delete(a.ctx, s.ID, f.PieceID(n)); err != nil {
+				if err := conn.Delete(a.ctx, s.ID, f.PieceID(n)); err != nil {
 					slog.Info("delete file from node", "error", err) // it expires anyway
 					return
 				}

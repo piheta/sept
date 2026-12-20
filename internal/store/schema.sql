@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS servers (
     id        TEXT PRIMARY KEY, -- room id derived from the secret
     name      TEXT NOT NULL,
     name_ord  TEXT NOT NULL DEFAULT '',
-    node      TEXT NOT NULL,
+    node      TEXT NOT NULL,            -- where it is now
+    node_ord  TEXT NOT NULL DEFAULT '', -- of the entry that moved it there, if it ever moved
     owner     TEXT NOT NULL,
     secret    BLOB NOT NULL,
     storage   TEXT NOT NULL DEFAULT '',   -- the node's database that cursor belongs to
@@ -34,7 +35,8 @@ CREATE TABLE IF NOT EXISTS members (
 
 -- The source of truth: everything members ever wrote, signed. The tables below
 -- are derived from it and only exist to make reading fast. Where entries replace
--- each other, "ord" decides which one counts (see Entry.order).
+-- each other, "ord" decides which one counts (see Entry.order). "unsent" says what
+-- the node still has to get, see node.go.
 CREATE TABLE IF NOT EXISTS entries (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     id     TEXT NOT NULL,
@@ -46,7 +48,8 @@ CREATE TABLE IF NOT EXISTS entries (
     UNIQUE (server, id)
 );
 CREATE INDEX IF NOT EXISTS entries_by_time ON entries (server, author, at);
-CREATE INDEX IF NOT EXISTS entries_unsent ON entries (server, at) WHERE unsent;
+CREATE INDEX IF NOT EXISTS entries_waiting ON entries (server, unsent, at) WHERE unsent;
+DROP INDEX IF EXISTS entries_unsent;
 
 CREATE TABLE IF NOT EXISTS channels (
     server   TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
@@ -113,9 +116,19 @@ CREATE TABLE IF NOT EXISTS reads (
     PRIMARY KEY (server, channel)
 ) WITHOUT ROWID;
 
+-- Nodes that servers moved away from. Members who were offline look for the server
+-- there first, so its owner leaves word. "told" is the id of the entry they left.
+CREATE TABLE IF NOT EXISTS left_nodes (
+    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    node   TEXT NOT NULL,
+    at     INTEGER NOT NULL,
+    told   TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (server, node)
+) WITHOUT ROWID;
+
 -- Where we last reached people directly, so that we find each other again when no
 -- node can help. "list" has addresses with ports, separated by spaces. Empty
--- unless direct connections are turned on, as is "settings".
+-- unless direct connections are turned on.
 CREATE TABLE IF NOT EXISTS addresses (
     key  TEXT PRIMARY KEY,
     list TEXT NOT NULL

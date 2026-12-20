@@ -26,6 +26,11 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
         "pencil",
         () => (app.dialog = { kind: "rename-server", server: server.id }),
       ),
+      action(
+        "Move to another node",
+        "server",
+        () => (app.dialog = { kind: "move-server", server: server.id }),
+      ),
     );
   }
   items.push(

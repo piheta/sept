@@ -304,14 +304,16 @@ func TestUnreadAndUnsent(t *testing.T) {
 	if err != nil || len(unsent) != 1 {
 		t.Fatalf("unsent = %v, %v", unsent, err)
 	}
-	last := func() Message { m := page(t, bob); return m[len(m)-1] }
-	if !last().Pending {
+	pending := func() bool {
+		return slices.ContainsFunc(page(t, bob), func(m Message) bool { return m.Text == "mine" && m.Pending })
+	}
+	if !pending() {
 		t.Error("an unsent message should be pending")
 	}
-	if err := bob.MarkSent(server, seqs[0]); err != nil {
+	if err := bob.MarkSent(seqs); err != nil {
 		t.Fatal(err)
 	}
-	if last().Pending {
+	if pending() {
 		t.Error("a sent message should not be pending")
 	}
 }

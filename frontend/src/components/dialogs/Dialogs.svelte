@@ -5,6 +5,7 @@
   import AddServer from "./AddServer.svelte";
   import Confirm from "./Confirm.svelte";
   import Invite from "./Invite.svelte";
+  import MoveServer from "./MoveServer.svelte";
   import NameDialog from "./NameDialog.svelte";
 
   const dialog = $derived(app.dialog);
@@ -29,6 +30,8 @@
         onsave={(name) => backend.renameServer(dialog.server, name)}
         {onclose}
       />
+    {:else if dialog.kind === "move-server" && server}
+      <MoveServer {server} {onclose} />
     {:else if dialog.kind === "channel"}
       <NameDialog
         title={dialog.id ? "Rename channel" : "New channel"}

@@ -754,9 +754,11 @@ func (a *App) fromNear(s *server, key string, p packet) {
 	}
 }
 
-// catchUp gives the node everything we wrote while it was gone. Files come before
-// the messages they are in, or people would find them missing.
+// catchUp gives the node everything we wrote while it was gone, and what it lacks
+// if the server moved to it. Files come before the messages they are in, or people
+// would find them missing.
 func (a *App) catchUp(s *server) {
+	a.handOver(s)
 	files, err := a.store.UnsentFiles(s.ID)
 	if err != nil {
 		slog.Error("read unsent files", "error", err)
@@ -765,11 +767,11 @@ func (a *App) catchUp(s *server) {
 		a.flush(s)
 		return
 	}
-	mine := new(struct{})
+	mine, conn := new(int), s.link.conn // a pointer to a struct{} isn't unique
 	s.handing = mine
 	a.running.Go(func() {
 		for _, f := range files {
-			if err := a.handOver(s, a.files.path(s.ID, f.ID()), f); err != nil {
+			if err := a.giveFile(conn, s.ID, a.files.path(s.ID, f.ID()), f); err != nil {
 				slog.Info("send file", "server", s.Name, "error", err)
 			}
 		}

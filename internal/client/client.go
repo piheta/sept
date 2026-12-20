@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	mathrand "math/rand/v2"
 	"net"
 	"net/http"
@@ -62,6 +63,34 @@ func Check(ctx context.Context, address string, id *identity.Identity) error {
 		return err
 	}
 	return ws.Close(websocket.StatusNormalClosure, "")
+}
+
+// Leave stores a payload in a room on a node that we don't stay connected to.
+func Leave(ctx context.Context, address string, id *identity.Identity, room string, profile, data []byte) error {
+	ws, _, err := dial(ctx, address, id, rand.Text())
+	if err != nil {
+		return err
+	}
+	defer ws.CloseNow()
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	// What is stored there already doesn't matter.
+	join := proto.Join{Room: room, Profile: profile, Since: math.MaxInt64}
+	if err := writeFrame(ctx, ws, proto.TJoin, join); err != nil {
+		return err
+	}
+	if err := writeFrame(ctx, ws, proto.TSend, proto.Send{Room: room, Data: data, Keep: true}); err != nil {
+		return err
+	}
+	for {
+		f, err := readFrame(ctx, ws)
+		if err != nil {
+			return err
+		}
+		if f.Type == proto.TAck {
+			return ws.Close(websocket.StatusNormalClosure, "")
+		}
+	}
 }
 
 // Run blocks until ctx ends.

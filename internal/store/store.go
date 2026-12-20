@@ -48,7 +48,7 @@ func Open(dir string, id *identity.Identity) (*Store, error) {
 // of the app. That one kept entries it didn't understand, so they are applied
 // now.
 func (s *Store) prepare() error {
-	const current = 2 // 1 added profiles, 2 GIFs in them
+	const current = 3 // 1 added profiles, 2 GIFs in them, 3 moving to another node
 	return s.tx(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
@@ -59,10 +59,21 @@ func (s *Store) prepare() error {
 				return err
 			}
 		}
+		var old bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('servers'))
+			AND NOT EXISTS (SELECT 1 FROM pragma_table_info('servers') WHERE name = 'node_ord')`).Scan(&old); err != nil {
+			return err
+		}
+		if old {
+			if _, err := tx.Exec(`ALTER TABLE servers ADD COLUMN node_ord TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(schema); err != nil || version >= current {
 			return err
 		}
-		rows, err := tx.Query(`SELECT server, id, body FROM entries WHERE instr(body, CAST('"profile"' AS BLOB))`)
+		rows, err := tx.Query(`SELECT server, id, body FROM entries
+			WHERE instr(body, CAST('"profile"' AS BLOB)) OR instr(body, CAST('"node"' AS BLOB))`)
 		if err != nil {
 			return err
 		}
@@ -75,7 +86,7 @@ func (s *Store) prepare() error {
 				return err
 			}
 			var e Entry
-			if json.Unmarshal(body, &e) == nil && e.Kind == KindProfile && e.validate() == nil {
+			if json.Unmarshal(body, &e) == nil && (e.Kind == KindProfile || e.Kind == KindNode) && e.validate() == nil {
 				e.ID = id
 				missed[server] = append(missed[server], e)
 			}
@@ -86,7 +97,7 @@ func (s *Store) prepare() error {
 		rows.Close()
 		for server, entries := range missed {
 			for _, e := range entries {
-				if err := apply(tx, server, e); err != nil {
+				if err := s.apply(tx, server, e); err != nil {
 					return err
 				}
 			}
@@ -187,8 +198,10 @@ func (s *Store) RemoveServer(id string) error {
 	return err
 }
 
+// SetCursor doesn't undo the mark that the server moved, see Before.
 func (s *Store) SetCursor(server, storage string, n int64) error {
-	_, err := s.db.Exec(`UPDATE servers SET storage = ?, cursor = ? WHERE id = ?`, storage, n, server)
+	_, err := s.db.Exec(`UPDATE servers SET storage = CASE storage WHEN ?1 || ?2 THEN storage ELSE ?2 END, cursor = ?3 WHERE id = ?4`,
+		Before, storage, n, server)
 	return err
 }
 
@@ -306,11 +319,11 @@ func (s *Store) Append(server string, e Entry) (Signed, error) {
 			return err
 		}
 		e.ID = signed.ID(server)
-		if _, err := tx.Exec(`INSERT INTO entries (server, id, author, at, body, sig, unsent) VALUES (?, ?, ?, ?, ?, ?, 1)`,
-			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig); err != nil {
+		if _, err := tx.Exec(`INSERT INTO entries (server, id, author, at, body, sig, unsent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig, waiting); err != nil {
 			return err
 		}
-		return apply(tx, server, e)
+		return s.apply(tx, server, e)
 	})
 	return signed, err
 }
@@ -334,14 +347,14 @@ func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err 
 			return err
 		}
 		fresh = true
-		return apply(tx, server, e)
+		return s.apply(tx, server, e)
 	})
 	return e, fresh, err
 }
 
 // apply updates the derived tables. Entries can arrive in any order, so every
 // statement has to give the same result no matter when it runs.
-func apply(tx *sql.Tx, server string, e Entry) error {
+func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 	var err error
 	switch e.Kind {
 	case KindText:
@@ -372,6 +385,8 @@ func apply(tx *sql.Tx, server string, e Entry) error {
 	case KindServer:
 		_, err = tx.Exec(`UPDATE servers SET name = ?3, name_ord = ?4 WHERE id = ?1 AND owner = ?2 AND name_ord < ?4`,
 			server, e.Author, e.Name, e.order())
+	case KindNode:
+		err = s.move(tx, server, e)
 	case KindProfile:
 		value := e.Text
 		var file []byte
@@ -403,33 +418,6 @@ func meet(tx *sql.Tx, server string, e Entry) error {
 		return nil
 	}
 	_, err = tx.Exec(`INSERT OR IGNORE INTO members (server, key, name) VALUES (?, ?, ?)`, server, e.Author, name)
-	return err
-}
-
-// Unsent returns our own entries the node has not confirmed yet, oldest first,
-// and the position of each for MarkSent.
-func (s *Store) Unsent(server string, limit int) ([]Signed, []int64, error) {
-	rows, err := s.db.Query(`SELECT at, body, sig FROM entries WHERE server = ? AND unsent ORDER BY at LIMIT ?`, server, limit)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-	var out []Signed
-	var positions []int64
-	for rows.Next() {
-		var at int64
-		var v Signed
-		if err := rows.Scan(&at, &v.Body, &v.Sig); err != nil {
-			return nil, nil, err
-		}
-		out, positions = append(out, v), append(positions, at)
-	}
-	return out, positions, rows.Err()
-}
-
-// MarkSent records that the node has stored our entries up to a position.
-func (s *Store) MarkSent(server string, position int64) error {
-	_, err := s.db.Exec(`UPDATE entries SET unsent = 0 WHERE server = ? AND at <= ? AND unsent`, server, position)
 	return err
 }
 
@@ -571,7 +559,7 @@ type Message struct {
 // Files are read from the entry itself.
 const selectMessages = `
 	SELECT m.id, m.channel, m.author, coalesce(p.name, ''), coalesce(r.text, m.text), m.sent_at, r.ord IS NOT NULL,
-		coalesce(me.unsent, 0),
+		coalesce(me.unsent, 0) = 1,
 		m.reply, coalesce(q.author, ''), coalesce(qp.name, ''),
 		CASE WHEN qr.ord IS NOT NULL THEN coalesce(qr.text, '') ELSE coalesce(q.text, '') END,
 		CASE WHEN qr.ord IS NULL OR qr.text IS NOT NULL THEN qe.body END,

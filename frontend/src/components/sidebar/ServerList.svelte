@@ -60,7 +60,7 @@
           {#if server.online}
             The node is down, you're connected directly
           {:else}
-            Reconnecting to {server.node}
+            Reconnecting
           {/if}
         </p>
       {/if}

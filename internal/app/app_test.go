@@ -82,6 +82,17 @@ func startApp(t *testing.T, name string) *testApp {
 	return a
 }
 
+// CreateServer puts the server on a node of our own.
+func (a *testApp) CreateServer(name, node string) (string, error) {
+	if err := a.store.SetNodes(store.Nodes{}); err != nil {
+		return "", err
+	}
+	if err := a.AddNode(node); err != nil {
+		return "", err
+	}
+	return a.App.CreateServer(name)
+}
+
 func (a *testApp) start() {
 	a.t.Helper()
 	var err error
@@ -454,7 +465,8 @@ func TestLongHistories(t *testing.T) {
 			must(a.store.Append(server, store.Entry{Kind: store.KindText, Channel: channel, Text: strings.Repeat("x", 300)}))(t)
 		}
 		// As if the node had confirmed them and lost them afterwards.
-		if err := a.store.MarkSent(server, time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		_, rows, err := a.store.Unsent(server, 10000)
+		if err := errors.Join(err, a.store.MarkSent(rows)); err != nil {
 			t.Fatal(err)
 		}
 	}
