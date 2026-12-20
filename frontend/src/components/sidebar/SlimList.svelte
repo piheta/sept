@@ -25,10 +25,20 @@
         <button
           type="button"
           data-row
-          aria-label={chat?.request ? `${person.name}, message request` : person.name}
+          aria-label={person.me
+            ? `${person.name}, you`
+            : chat?.request
+              ? `${person.name}, message request`
+              : person.name}
           aria-current={selected ? "page" : undefined}
           class="{item} {selected ? 'bg-panel' : ''}"
-          {@attach tip(chat?.request ? `Message request from ${person.name}` : person.name)}
+          {@attach tip(
+            person.me
+              ? `${person.name} (you)`
+              : chat?.request
+                ? `Message request from ${person.name}`
+                : person.name,
+          )}
           onclick={() => app.openChat(person.key)}
           oncontextmenu={(e) => personMenu(e, person.key)}
         >

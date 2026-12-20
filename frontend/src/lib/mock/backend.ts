@@ -205,8 +205,7 @@ export const backend: Backend = {
     const found = state.servers.find((s) => s.peer === key);
     if (found) return found.id;
     const who = Object.keys(people).find((n) => people[n].key === key);
-    if (!who || key === me.key)
-      throw new Error("you can only write to people you share a server with");
+    if (!who) throw new Error("you can only write to people you share a server with");
     const id = `chat-${nextId++}`;
     messages.set(id, []);
     state.servers.push(chat(id, who));

@@ -48,7 +48,8 @@
       {title}
     </h1>
     {#if live}<span class="pl-1.5 @max-sm:hidden"><LiveBadge count={live} /></span>{/if}
-    {#if call.status !== "idle" && !joined}
+    <!-- A call belongs to a server, so private chats leave it out. -->
+    {#if call.status !== "idle" && !joined && !person}
       {const place = $derived(app.callChannel?.name ?? "the call")}
       <button
         type="button"
@@ -65,8 +66,10 @@
       </button>
     {/if}
     <div class="mr-2 ml-auto flex shrink-0 items-center gap-1">
-      <!-- Calls are for servers: in a private chat only a running call shows. -->
-      <CallControls server={person ? undefined : server} {channel} />
+      <!-- Calls start in voice channels. Elsewhere only a running call shows. -->
+      {#if !person}
+        <CallControls server={channel?.kind === "voice" ? server : undefined} {channel} />
+      {/if}
       {@render children?.()}
     </div>
   </div>

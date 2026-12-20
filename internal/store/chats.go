@@ -10,6 +10,9 @@ import (
 // (invite.Pair). Nobody owns it, so it has no name and only the one channel that
 // AddChat puts in, and it stays on the node where it started. The other person
 // learns about it from a knock in a server the two share.
+//
+// A chat with ourselves holds notes. It has no node, and what we write there
+// never leaves this device: Append doesn't mark it as unsent.
 
 // ChatChannel is the channel of every private chat.
 const ChatChannel = "chat"
@@ -34,7 +37,7 @@ func (s *Store) AddChat(v Server, name string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrAlreadyJoined
 		}
-		if _, err := tx.Exec(`INSERT INTO members (server, key, name) VALUES (?1, ?2, ?3), (?1, ?4, ?5)`,
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO members (server, key, name) VALUES (?1, ?2, ?3), (?1, ?4, ?5)`,
 			v.ID, s.id.Key(), me, v.Peer, name); err != nil {
 			return err
 		}

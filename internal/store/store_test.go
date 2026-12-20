@@ -478,3 +478,13 @@ func TestClocks(t *testing.T) {
 		t.Errorf("got %+v", m)
 	}
 }
+
+// Someone with nothing to offer sends no ids, which is no reason to fail.
+func TestLackingNothing(t *testing.T) {
+	s := newStore(t, "Alice", "")
+	for _, ids := range [][]string{nil, {}} {
+		if lacking, err := s.Lacking(server, ids); err != nil || len(lacking) != 0 {
+			t.Errorf("Lacking(%v) = %v, %v", ids, lacking, err)
+		}
+	}
+}

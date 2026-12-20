@@ -11,11 +11,20 @@
   type Props = {
     chat: Chat;
     name: string;
+    /** What an empty chat says. */
+    empty?: string;
     editing: string;
     onreply: (message: Message) => void;
     onedit: (id: string) => void;
   };
-  let { chat, name, editing, onreply, onedit }: Props = $props();
+  let {
+    chat,
+    name,
+    empty = "Nothing here yet. Say something.",
+    editing,
+    onreply,
+    onedit,
+  }: Props = $props();
 
   const GROUP_MS = 60_000;
 
@@ -142,7 +151,7 @@
         {#if chat.hasOlder}
           <p class="py-4 text-center text-[0.82rem] text-gray-400">Loading older messages</p>
         {:else if !chat.messages.length}
-          <p class="text-[0.95rem] text-gray-400">Nothing here yet. Say something.</p>
+          <p class="text-[0.95rem] text-gray-400">{empty}</p>
         {/if}
 
         {#each chat.messages as message, i (message.id)}

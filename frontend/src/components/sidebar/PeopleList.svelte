@@ -2,21 +2,18 @@
   import { app } from "../../lib/app.svelte";
   import { unreadOf } from "../../lib/lists";
   import { personMenu } from "../../lib/menus";
-  import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import Marks from "./Marks.svelte";
   import Row from "./Row.svelte";
   import Section from "./Section.svelte";
 
-  // Each person is the chat with them: a click opens it.
+  // Each person is the chat with them: a click opens it. Who talks in a call shows
+  // with the call, in the servers tab, not here.
   const groups = $derived(
     [true, false].map((online) => ({
       online,
       people: app.people.filter((p) => p.online === online),
     })),
-  );
-  const talking = $derived(
-    new Set(app.callPeople.filter((p) => call.speaking[p.session]).map((p) => p.key)),
   );
 </script>
 
@@ -41,20 +38,22 @@
               <li>
                 <Row
                   {selected}
-                  aria-label={chat?.request ? `${person.name}, message request` : person.name}
+                  aria-label={person.me
+                    ? `${person.name}, you`
+                    : chat?.request
+                      ? `${person.name}, message request`
+                      : person.name}
                   onclick={() => app.openChat(person.key)}
                   oncontextmenu={(e) => personMenu(e, person.key)}
                 >
                   <span class="flex min-w-0 items-center {online ? '' : 'opacity-50'}">
-                    <Avatar
-                      id={person.key}
-                      size="1.5rem"
-                      class="mr-2"
-                      speaking={talking.has(person.key)}
-                    />
+                    <Avatar id={person.key} size="1.5rem" class="mr-2" />
                     <span class="truncate {unread || chat?.request ? 'font-medium' : ''}">
                       {person.name}
                     </span>
+                    {#if person.me}
+                      <span class="ml-1.5 shrink-0 text-[0.8rem] text-gray-400">you</span>
+                    {/if}
                   </span>
                   <span class="ml-auto flex shrink-0 items-center pr-1">
                     {#if chat?.request}

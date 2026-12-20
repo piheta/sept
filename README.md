@@ -49,6 +49,9 @@ hand.
   otherwise through the node of a server you share, which deletes its copy once
   the other person has it. The first message arrives as a request, which they
   can accept, answer or decline.
+- **Notes to yourself** are at the top of the People tab, marked "you". What you
+  write there, files included, stays on your device and goes to nobody, not even
+  a node.
 - **A node** connects the members of a server. It is one small program that anyone
   can host. You add yours once, under Settings → Connection, and from then on
   create servers by name. Invites carry the rest, so nobody else has to know about

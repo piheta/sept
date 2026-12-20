@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"database/sql"
 	"path/filepath"
 	"slices"
@@ -90,8 +91,8 @@ func TestPrivateChat(t *testing.T) {
 	if again := must(alice.OpenChat(bob.id.Key()))(t); again != chat {
 		t.Error("a second chat with the same person")
 	}
-	if _, err := alice.OpenChat(alice.id.Key()); err == nil {
-		t.Error("a chat with oneself")
+	if notes := must(alice.OpenChat(alice.id.Key()))(t); notes == chat {
+		t.Error("our own key opens the chat with Bob, not our notes")
 	}
 	if _, ok := bob.chatWith(alice); ok {
 		t.Error("Bob hears of the chat before anything is in it")
@@ -232,5 +233,84 @@ func TestBothStartingChat(t *testing.T) {
 	}
 	if a.Request || b.Request {
 		t.Error("a request after writing")
+	}
+}
+
+// Notes to ourselves stay on this device: nothing goes to the node or to anyone
+// else, and nothing waits to be sent, files included.
+func TestNotes(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("The Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+
+	notes := must(alice.OpenChat(alice.id.Key()))(t)
+	if again := must(alice.OpenChat(alice.id.Key()))(t); again != notes {
+		t.Fatal("a second chat with ourselves")
+	}
+	alice.write(notes, "buy milk")
+	data := randomBytes(300_000)
+	file := alice.upload(notes, "list.bin", "application/octet-stream", data)
+	if err := alice.Send(notes, store.ChatChannel, "", "", []string{file}); err != nil {
+		t.Fatal(err)
+	}
+	messages := must(alice.Messages(notes, store.ChatChannel, "", 10))(t)
+	if len(messages) != 2 || messages[0].Text != "buy milk" || len(messages[1].Files) != 1 {
+		t.Fatalf("the notes are %+v", messages)
+	}
+	for _, m := range messages {
+		if m.Pending {
+			t.Error("a note waits to be sent")
+		}
+	}
+	f := messages[1].Files[0]
+	if err := alice.FetchFile(notes, messages[1].ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := alice.get(notes, f.ID, f.Type); !bytes.Equal(got.Body.Bytes(), data) {
+		t.Error("the file in the notes changed")
+	}
+	var chat Server
+	for _, s := range alice.chats() {
+		if s.ID == notes {
+			chat = s
+		}
+	}
+	if chat.Peer != alice.id.Key() || !chat.Online || len(chat.Members) != 1 {
+		t.Errorf("the notes look like %+v", chat)
+	}
+
+	// Whatever went to the node before this has arrived once Bob reads it.
+	alice.say(server, "after the notes")
+	eventually(t, "Bob reads on", func() bool { return slices.Contains(bob.texts(server), "after the notes") })
+	if got := n.stored(notes); got != 0 {
+		t.Errorf("the node keeps %d of the notes", got)
+	}
+	if got := nodePieces(t, n, `SELECT count(*) FROM pieces`); got != 0 {
+		t.Errorf("the node has %d pieces of the file", got)
+	}
+	if len(bob.chats()) != 0 {
+		t.Error("Bob heard of the notes")
+	}
+
+	alice.shutdown()
+	alice.start()
+	if got := alice.chatTexts(notes); !slices.Equal(got, []string{"buy milk", ""}) {
+		t.Errorf("after a restart the notes are %q", got)
+	}
+}
+
+// Notes need no server and no node.
+func TestNotesAlone(t *testing.T) {
+	alice := startApp(t, "Alice")
+	notes := must(alice.OpenChat(alice.id.Key()))(t)
+	alice.write(notes, "first thought")
+	if alice.chatPending(notes) {
+		t.Error("a note waits for a node")
+	}
+	alice.shutdown()
+	alice.start()
+	if got := alice.chatTexts(notes); !slices.Equal(got, []string{"first thought"}) {
+		t.Errorf("after a restart the notes are %q", got)
 	}
 }

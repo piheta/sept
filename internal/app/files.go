@@ -135,7 +135,7 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 	var online bool
 	var conn *client.Conn // nil if the node is gone, see catchUp
 	if err == nil {
-		online = s.reachable()
+		online = s.reachable() || a.notes(s) // notes keep their files here
 		if s.caughtUp {
 			conn = s.link.conn
 		}

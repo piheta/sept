@@ -336,8 +336,14 @@ func (s *Store) Append(server string, e Entry) (Signed, error) {
 			return err
 		}
 		e.ID = signed.ID(server)
+		// Notes stay here, so nobody has to get them (see AddChat).
+		unsent := waiting
+		var notes bool
+		if err := tx.QueryRow(`SELECT peer = ? FROM servers WHERE id = ?`, e.Author, server).Scan(&notes); err == nil && notes {
+			unsent = 0
+		}
 		if _, err := tx.Exec(`INSERT INTO entries (server, id, author, at, body, sig, unsent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig, waiting); err != nil {
+			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig, unsent); err != nil {
 			return err
 		}
 		return s.apply(tx, server, e)
@@ -508,6 +514,9 @@ func (s *Store) IDs(server string, in []byte) (map[byte][]string, error) {
 
 // Lacking returns those of the given ids that we have no entry for.
 func (s *Store) Lacking(server string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil // json_each would read the null that nil becomes as one id
+	}
 	list, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err

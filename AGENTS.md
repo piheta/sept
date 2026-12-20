@@ -88,6 +88,9 @@ released, and what to keep in mind while doing it.
     It arrives there as a request.
   - Chat entries go to the node with `Once` set. The receiver sends `TForget`
     once it has them, and the node deletes them.
+  - A chat with yourself holds notes. It has no node (its link never connects),
+    and `store.Append` doesn't mark its entries as unsent, so nothing of it
+    leaves the device. Its files stay in the files folder.
 - **Updates.** Releases carry an `update.json` signed with an Ed25519 key that
   only the maintainer has. Apps check that signature before replacing
   themselves.

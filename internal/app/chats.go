@@ -71,9 +71,14 @@ func (a *App) chatWith(key string) *server {
 // OpenChat returns the private chat with someone, and starts one if there is
 // none. It goes on the node of a server we share with them, preferably one where
 // they are online. They only hear of it once we write something.
+//
+// Our own key opens our notes, which stay on this device.
 func (a *App) OpenChat(key string) (string, error) {
-	if key == a.id.Key() || !identity.ValidKey(key) {
-		return "", errors.New("you can't write to yourself")
+	if key == a.id.Key() {
+		return a.openNotes()
+	}
+	if !identity.ValidKey(key) {
+		return "", errors.New("that isn't someone's key")
 	}
 	shared, err := a.store.Shared(key)
 	if err != nil {
@@ -112,6 +117,36 @@ func (a *App) OpenChat(key string) (string, error) {
 	a.touch()
 	return v.ID, nil
 }
+
+// openNotes returns our chat with ourselves, and starts it if there is none.
+func (a *App) openNotes() (string, error) {
+	name, err := a.store.Name()
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	me := a.id.Key()
+	if s := a.chatWith(me); s != nil {
+		return s.ID, nil
+	}
+	keys, secret, err := a.pair(me)
+	if err != nil {
+		return "", err
+	}
+	v := store.Server{ID: keys.Room(), Secret: secret, Peer: me}
+	if err := a.store.AddChat(v, name); err != nil {
+		return "", err
+	}
+	if err := a.attach(v); err != nil {
+		return "", err
+	}
+	a.touch()
+	return v.ID, nil
+}
+
+// notes tells whether s is our chat with ourselves.
+func (a *App) notes(s *server) bool { return s.Peer == a.id.Key() }
 
 // AcceptChat answers a chat that someone else started.
 func (a *App) AcceptChat(id string) error {

@@ -217,6 +217,9 @@ func (a *App) follow(id string) {
 // linkTo returns the connection to a node, and starts it if there is none. Expects
 // a.mu, like release.
 func (a *App) linkTo(node string) *link {
+	if node == "" {
+		return &link{conn: &client.Conn{}} // notes, which never connect
+	}
 	if l := a.links[node]; l != nil {
 		return l
 	}
@@ -236,6 +239,9 @@ func (a *App) linkTo(node string) *link {
 
 // release ends a connection that no server uses any more.
 func (a *App) release(l *link) {
+	if l.cancel == nil {
+		return // it never connected
+	}
 	for _, s := range a.servers {
 		if s.link == l {
 			return

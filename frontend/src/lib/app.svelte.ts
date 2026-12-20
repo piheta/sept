@@ -17,6 +17,8 @@ export interface Person {
   /** Connected anywhere we can see. */
   online: boolean;
   chat: Server | null;
+  /** True for ourselves, whose chat holds notes that stay on this device. */
+  me: boolean;
 }
 
 export type Tab = "people" | "servers" | "settings";
@@ -79,8 +81,9 @@ class App {
   /** What is open: a server, or a private chat. */
   server = $derived(this.#all.find((s) => s.id === this.serverId) ?? null);
   /**
-   * Everyone we share a server or a chat with, but ourselves: the people we can
-   * write to. Online first, then whoever we talked to last, then by name.
+   * Who we can write to: ourselves first, for notes that stay on this device, then
+   * everyone we share a server or a chat with. Online first, then whoever we
+   * talked to last, then by name.
    */
   people = $derived.by(() => {
     const found = new Map<string, Person>();
@@ -93,18 +96,23 @@ class App {
           name: known?.name ?? m.name,
           online: !!known?.online || m.online,
           chat: null,
+          me: false,
         });
       }
     for (const chat of this.chats) {
       const person = found.get(chat.peer);
       if (person) person.chat = chat;
     }
-    return [...found.values()].sort(
+    const others = [...found.values()].sort(
       (a, b) =>
         Number(b.online) - Number(a.online) ||
         (b.chat?.latest ?? 0) - (a.chat?.latest ?? 0) ||
         a.name.localeCompare(b.name),
     );
+    const me = this.me;
+    if (!me) return others;
+    const notes = this.chats.find((c) => c.peer === me.key) ?? null;
+    return [{ key: me.key, name: me.name, online: true, chat: notes, me: true }, ...others];
   });
   /** By public key. People look the same in every server. */
   profiles = $derived.by(() => {

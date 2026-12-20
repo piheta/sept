@@ -443,7 +443,7 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     online: true,
     nodeUp: true,
     channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
-    members: [member("piheta"), member(who, who !== "sindre")],
+    members: who === "piheta" ? [member(who)] : [member("piheta"), member(who, who !== "sindre")],
     calls: [],
   };
 }

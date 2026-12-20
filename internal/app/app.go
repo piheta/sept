@@ -301,7 +301,7 @@ func (a *App) GetState() (State, error) {
 			continue
 		}
 		out := Server{
-			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable(), NodeUp: s.caughtUp,
+			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s), NodeUp: s.caughtUp,
 			Peer: v.Peer, Request: v.Peer != "" && s.Request, Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
 		}
 		if v.Peer != "" {

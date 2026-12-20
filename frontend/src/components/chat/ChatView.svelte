@@ -16,8 +16,16 @@
   // The parent remounts this per channel, so reading `chat` once is intended.
   // svelte-ignore state_referenced_locally
   const draft = draftOf(chat.server, chat.channel);
+  /** Our notes to ourselves, which stay on this device. */
+  const notes = $derived(!!server.peer && server.peer === app.me?.key);
   /** A private chat is called after the other person. */
-  const title = $derived(server.peer ? app.nameOf(server.peer, server) : channel.name);
+  const title = $derived(
+    notes
+      ? `${app.nameOf(server.peer, server)} (you)`
+      : server.peer
+        ? app.nameOf(server.peer, server)
+        : channel.name,
+  );
   let editing = $state("");
 
   let dropping = $state(false);
@@ -60,6 +68,9 @@
   <MessageList
     {chat}
     name={title}
+    empty={notes
+      ? "Notes to yourself. They stay on this device and nobody else sees them."
+      : undefined}
     {editing}
     onreply={(m) => {
       editing = "";
@@ -79,4 +90,4 @@
 </div>
 <div class="h-2 shrink-0"></div>
 {#if server.request}<RequestBar chat={server} name={title} />{/if}
-<Composer {chat} {draft} name={title} oneditlast={editLast} />
+<Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
