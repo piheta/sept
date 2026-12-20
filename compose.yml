@@ -1,0 +1,17 @@
+# A node, see "Run a node" in README.md. Change the address, and then:
+#   docker compose up -d
+#   docker compose exec node sept-node -address
+services:
+  node:
+    image: ghcr.io/piheta/sept-node
+    restart: unless-stopped
+    environment:
+      SEPT_NODE_HOST: 203.0.113.7 # where people reach this machine
+    ports:
+      - 7378:7378/tcp
+      - 7378:7378/udp
+      - 7379:7379/tcp
+    volumes:
+      - data:/data
+volumes:
+  data:

@@ -10,6 +10,7 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -82,7 +83,7 @@ func Parse(text string) (Invite, error) {
 // names turns host names outside ASCII into the spelling that DNS uses.
 var names = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false))
 
-// NormalizeNode checks a [token@]host[:port] address and fills in the port.
+// NormalizeNode checks a [token][~pin]@host[:port] address and fills in the port.
 func NormalizeNode(address string) (string, error) {
 	address = strings.TrimSpace(address)
 	token, hostport := SplitToken(address)
@@ -108,12 +109,35 @@ func NormalizeNode(address string) (string, error) {
 	return hostport, nil
 }
 
-// SplitToken separates the optional access token from a node address.
+// SplitToken separates what comes before the @ of a node address, if anything: the
+// access token and the pin, see SplitPin.
 func SplitToken(address string) (token, hostport string) {
 	if at := strings.LastIndexByte(address, '@'); at >= 0 {
 		return address[:at], address[at+1:]
 	}
 	return "", address
+}
+
+// SplitPin separates the access token from the pin. A pin stands for the key of a
+// node that made its own certificate, which nobody else vouches for, see Pin.
+func SplitPin(token string) (access, pin string) {
+	at := strings.LastIndexByte(token, '~')
+	if at < 0 {
+		return token, ""
+	}
+	pin = token[at+1:]
+	_, err := base64.RawURLEncoding.Strict().DecodeString(pin)
+	// The length of the text, since decoding skips line breaks.
+	if err != nil || len(pin) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
+		return token, "" // just a token with a ~ in it
+	}
+	return token[:at], pin
+}
+
+// Pin returns what identifies the key of a certificate in a node address.
+func Pin(cert *x509.Certificate) string {
+	hash := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return base64.RawURLEncoding.EncodeToString(hash[:])
 }
 
 type Keys struct {

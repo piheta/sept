@@ -1,0 +1,137 @@
+package client
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/invite"
+	"github.com/piheta/sept/internal/node"
+)
+
+// startNode runs a node with a certificate that nobody vouches for.
+func startNode(t *testing.T, token string) (host, pin string) {
+	t.Helper()
+	n, err := node.New(node.Config{Dir: t.TempDir(), Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := serveTLS(t, n)
+	t.Cleanup(func() { n.Close() })
+	return srv.Listener.Addr().String(), invite.Pin(srv.Certificate())
+}
+
+func serveTLS(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newIdentity(t *testing.T) *identity.Identity {
+	t.Helper()
+	id, err := identity.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestPin(t *testing.T) {
+	host, pin := startNode(t, "s3cret")
+	other := invite.Pin(&x509.Certificate{RawSubjectPublicKeyInfo: []byte("another key")})
+	id := newIdentity(t)
+	for _, c := range []struct{ what, address, problem string }{
+		{"the right pin", "s3cret~" + pin + "@" + host, ""},
+		{"the wrong token", "guess~" + pin + "@" + host, "doesn't accept the access token"},
+		{"no token", "~" + pin + "@" + host, "wants an access token"},
+		{"the pin of another key", "s3cret~" + other + "@" + host, errOtherKey.Error()},
+		{"no pin, so no TLS either on this machine", "s3cret@" + host, "isn't a Sept node"},
+	} {
+		err := Check(t.Context(), c.address, id)
+		if (c.problem == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.problem)) {
+			t.Errorf("%s: %v", c.what, err)
+		}
+	}
+}
+
+// Nothing may reach whoever has another key, least of all the access token.
+func TestNothingForOtherKeys(t *testing.T) {
+	var requests atomic.Int32
+	srv := serveTLS(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	host := srv.Listener.Addr().String()
+	other := invite.Pin(&x509.Certificate{RawSubjectPublicKeyInfo: []byte("another key")})
+	address := "s3cret~" + other + "@" + host
+	if err := Check(t.Context(), address, newIdentity(t)); err == nil {
+		t.Error("connected to another key")
+	}
+	c := &Conn{Address: address, out: make(chan outgoing), ticket: "ticket"}
+	if _, err := c.request(t.Context(), http.MethodPut, "room", "piece", []byte("data")); err == nil || !strings.Contains(err.Error(), errOtherKey.Error()) {
+		t.Errorf("a piece of a file: %v", err)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("it got %d requests", n)
+	}
+	// It does answer those who know its key.
+	c.Address = "s3cret~" + invite.Pin(srv.Certificate()) + "@" + host
+	if _, err := c.request(t.Context(), http.MethodPut, "room", "piece", []byte("data")); err != nil || requests.Load() != 1 {
+		t.Errorf("with the right pin: %v", err)
+	}
+}
+
+// The check has to hold for resumed sessions too, for which Go skips others.
+func TestPinOnResumedSession(t *testing.T) {
+	srv := serveTLS(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hi") }))
+	pin := invite.Pin(srv.Certificate())
+	other := invite.Pin(&x509.Certificate{RawSubjectPublicKeyInfo: []byte("another key")})
+	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		sessions := tls.NewLRUClientSessionCache(1)
+		visit := func(pin string) (resumed bool, err error) {
+			config := pinnedTLS(pin)
+			config.ClientSessionCache, config.MaxVersion = sessions, version
+			web := &http.Client{Transport: &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}}
+			res, err := web.Get(srv.URL)
+			if err != nil {
+				return false, err
+			}
+			defer res.Body.Close()
+			_, err = io.ReadAll(res.Body)
+			return res.TLS.DidResume, err
+		}
+		if resumed, err := visit(pin); err != nil || resumed {
+			t.Fatalf("first visit: resumed %v, %v", resumed, err)
+		}
+		if resumed, err := visit(pin); err != nil || !resumed {
+			t.Fatalf("second visit: resumed %v, %v", resumed, err)
+		}
+		if _, err := visit(other); err == nil {
+			t.Errorf("TLS %x: a resumed session got around the pin", version)
+		}
+	}
+}
+
+func TestPinnedClientsAreKept(t *testing.T) {
+	a, b := invite.Pin(&x509.Certificate{}), invite.Pin(&x509.Certificate{RawSubjectPublicKeyInfo: []byte("b")})
+	if pinnedTo(a) != pinnedTo(a) || pinnedTo(a) == pinnedTo(b) {
+		t.Error("every pin should have one client of its own")
+	}
+	if token, host, base, web := route("t@203.0.113.7:7378"); token != "t" || host != "203.0.113.7:7378" || base != "https://203.0.113.7:7378" || web != http.DefaultClient {
+		t.Errorf("without a pin: %q %q %q", token, host, base)
+	}
+	if _, _, base, _ := route("t@192.168.1.5:7378"); base != "http://192.168.1.5:7378" {
+		t.Errorf("on the same network: %q", base)
+	}
+	if token, _, base, web := route("t~" + a + "@192.168.1.5:7378"); token != "t" || base != "https://192.168.1.5:7378" || web != pinnedTo(a) {
+		t.Errorf("with a pin: %q %q", token, base)
+	}
+}

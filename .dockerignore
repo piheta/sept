@@ -1,0 +1,6 @@
+# Only what the node is built from.
+*
+!go.mod
+!go.sum
+!cmd/node
+!internal

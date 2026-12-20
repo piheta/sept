@@ -36,7 +36,7 @@ var ErrOffline = errors.New("not connected")
 
 // Conn is a connection that re-establishes itself until its context ends.
 type Conn struct {
-	Address string // [token@]host:port
+	Address string // [token][~pin]@host:port, see invite.NormalizeNode
 	ID      *identity.Identity
 	// OnOnline, OnFrame and OnOffline are called from one goroutine, in order.
 	OnOnline  func(proto.Ready)
@@ -187,14 +187,17 @@ func (c *Conn) Send(kind string, data any) error {
 func dial(ctx context.Context, address string, id *identity.Identity, instance string) (*websocket.Conn, proto.Ready, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	token, host := invite.SplitToken(address)
+	token, host, base, web := route(address)
 	header := http.Header{}
 	if token != "" {
 		header.Set("Authorization", "Bearer "+token)
 	}
-	ws, res, err := websocket.Dial(ctx, scheme(host)+"://"+host+"/ws", &websocket.DialOptions{HTTPHeader: header})
+	ws, res, err := websocket.Dial(ctx, base+"/ws", &websocket.DialOptions{HTTPHeader: header, HTTPClient: web})
 	if err != nil {
 		if res != nil && res.StatusCode == http.StatusUnauthorized {
+			if token != "" {
+				return nil, proto.Ready{}, fmt.Errorf("the node at %s doesn't accept the access token in this address", host)
+			}
 			return nil, proto.Ready{}, errors.New("the node wants an access token: use token@" + host)
 		}
 		if res != nil {
@@ -221,6 +224,8 @@ func cause(err error) string {
 	var cert *tls.CertificateVerificationError
 	var record tls.RecordHeaderError
 	switch {
+	case errors.Is(err, errOtherKey):
+		return errOtherKey.Error()
 	case errors.As(err, &dns) && dns.IsNotFound:
 		return "there is no such address"
 	case errors.Is(err, syscall.ECONNREFUSED):
@@ -260,20 +265,67 @@ func login(ctx context.Context, ws *websocket.Conn, host string, id *identity.Id
 	return ready, err
 }
 
+// route returns what it takes to get to a node: the access token, its host and
+// port, the start of its URLs, and the client to use for them.
+func route(address string) (token, host, base string, web *http.Client) {
+	token, host = invite.SplitToken(address)
+	token, pin := invite.SplitPin(token)
+	if pin != "" {
+		return token, host, "https://" + host, pinnedTo(pin)
+	}
+	return token, host, scheme(host) + "://" + host, http.DefaultClient
+}
+
 // scheme insists on TLS except for addresses that stay on this machine or
 // network, where certificates are rarely available.
 func scheme(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
-		return "wss"
+		return "https"
 	}
 	if host == "localhost" {
-		return "ws"
+		return "http"
 	}
 	if ip, err := netip.ParseAddr(host); err == nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
-		return "ws"
+		return "http"
 	}
-	return "wss"
+	return "https"
+}
+
+var (
+	errOtherKey = errors.New("its key isn't the one this address was made for, so it may not be your node")
+	pinned      sync.Map // the *http.Client for each pin, as it keeps connections open
+)
+
+// pinnedTo returns a client that only talks to the node with this key. The
+// handshake fails for any other, so nothing is sent to it, and no token either.
+func pinnedTo(pin string) *http.Client {
+	if web, ok := pinned.Load(pin); ok {
+		return web.(*http.Client)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = pinnedTLS(pin)
+	web, _ := pinned.LoadOrStore(pin, &http.Client{
+		Transport: transport,
+		// A node never sends us elsewhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
+	return web.(*http.Client)
+}
+
+func pinnedTLS(pin string) *tls.Config {
+	return &tls.Config{
+		// Nobody vouches for these certificates and the names in them mean
+		// nothing. The key is what counts, and the address says which one it is.
+		InsecureSkipVerify: true,
+		// Unlike VerifyPeerCertificate, this also runs for resumed sessions.
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 || invite.Pin(state.PeerCertificates[0]) != pin {
+				return errOtherKey
+			}
+			return nil
+		},
+	}
 }
 
 func readFrame(ctx context.Context, ws *websocket.Conn) (proto.Frame, error) {

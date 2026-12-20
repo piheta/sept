@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
 )
 
@@ -18,11 +17,13 @@ var (
 	// ErrGone means the node doesn't have a piece, and asking again won't help.
 	ErrGone    = errors.New("the node doesn't have this file any more")
 	errTooOld  = errors.New("this server's node is too old for files and has to be updated")
-	pieces     = &http.Client{Timeout: 2 * time.Minute}
 	retryAfter = time.Second
 )
 
-const tries = 5
+const (
+	tries        = 5
+	pieceTimeout = 2 * time.Minute
+)
 
 // Has returns ErrGone if the node doesn't have a piece.
 func (c *Conn) Has(ctx context.Context, room, id string) error {
@@ -72,14 +73,15 @@ func (c *Conn) request(ctx context.Context, method, room, id string, body []byte
 	if ticket == "" {
 		return nil, errTooOld
 	}
-	_, host := invite.SplitToken(c.Address)
-	url := "http" + strings.TrimPrefix(scheme(host), "ws") + "://" + host + "/files/" + room + "/" + id
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(ctx, pieceTimeout)
+	defer cancel()
+	_, _, base, web := route(c.Address)
+	req, err := http.NewRequestWithContext(ctx, method, base+"/files/"+room+"/"+id, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+ticket)
-	res, err := pieces.Do(req)
+	res, err := web.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("can't reach the node: %s", cause(err))
 	}

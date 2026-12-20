@@ -18,6 +18,12 @@ func TestNormalizeNode(t *testing.T) {
 		"192.168.1.5":             "192.168.1.5:7378",
 		"[::1]:9000":              "[::1]:9000",
 		"::1":                     "[::1]:7378",
+		// Tokens can be anything, also with what separates the other parts.
+		"a~b@node":                       "a~b@node:7378",
+		"a@b@node":                       "a@b@node:7378",
+		"~@node":                         "~@node:7378",
+		"t0ken~" + pin + "@203.0.113.7":  "t0ken~" + pin + "@203.0.113.7:7378",
+		"~" + pin + "@[2001:db8::1]:443": "~" + pin + "@[2001:db8::1]:443",
 	} {
 		got, err := NormalizeNode(in)
 		if err != nil || got != want {
@@ -31,6 +37,30 @@ func TestNormalizeNode(t *testing.T) {
 	for _, bad := range []string{"", "s3cret@", "https://node.example.com", "node:0", "node:70000", "a b", "node/path"} {
 		if got, err := NormalizeNode(bad); err == nil {
 			t.Errorf("accepted %q as %q", bad, got)
+		}
+	}
+}
+
+const pin = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU" // of nothing
+
+func TestSplitPin(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"":                        {"", ""},
+		"t0ken":                   {"t0ken", ""},
+		"t0ken~" + pin:            {"t0ken", pin},
+		"~" + pin:                 {"", pin},
+		"a~b~" + pin:              {"a~b", pin},
+		pin:                       {pin, ""},
+		"a~b":                     {"a~b", ""},
+		"t0ken~":                  {"t0ken~", ""},
+		"t0ken~" + pin[1:]:        {"t0ken~" + pin[1:], ""},
+		"t0ken~" + pin + "A":      {"t0ken~" + pin + "A", ""},
+		"t0ken~" + pin[:42] + "V": {"t0ken~" + pin[:42] + "V", ""}, // another spelling of the same bytes
+		"t0ken~" + pin[:42] + "+": {"t0ken~" + pin[:42] + "+", ""},
+		"t0ken~" + pin + "\n":     {"t0ken~" + pin + "\n", ""},
+	} {
+		if token, found := SplitPin(in); token != want[0] || found != want[1] {
+			t.Errorf("%q split into %q and %q, want %q", in, token, found, want)
 		}
 	}
 }

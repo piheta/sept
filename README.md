@@ -85,15 +85,23 @@ hand.
 
 ## Run a node
 
+With Docker, on a machine that people can reach at 203.0.113.7:
+
 ```bash
-go build -o sept-node ./cmd/node
-./sept-node -data ./node-data -host sept.example.com -public-ip 203.0.113.7
+docker run -d --name sept-node --restart unless-stopped \
+  -p 7378:7378 -p 7378:7378/udp -p 7379:7379 -v sept-node:/data \
+  ghcr.io/piheta/sept-node -host 203.0.113.7
+docker exec sept-node sept-node -address
 ```
 
-`-host` is the name you enter in the app. The node turns down logins meant for
-another name, which stops other nodes from passing on logins they received. The
-names in its TLS certificate count as well. `-public-ip` is only needed behind
-NAT.
+The second command prints the address of your node. Enter it in the app under
+Settings → Connection. You don't need a domain or a certificate: the node makes
+its own, and the address contains what the app recognizes it by. It also contains
+an access token, so whoever has the address can use your node. People you invite
+to a server get it along with the invite.
+
+At home, use the address your router has on the internet, and forward these ports
+to the machine. Their numbers have to be the same outside and inside.
 
 | Port | Protocol | For |
 |------|----------|-----|
@@ -101,11 +109,34 @@ NAT.
 | 7378 | UDP | calls, and telling apps their own address |
 | 7379 | TCP | calls on networks that block UDP |
 
-Over the internet the app insists on TLS, so give the node a certificate with
-`-tls-cert` and `-tls-key`, or put it behind a reverse proxy that passes
-WebSockets on. Use `-token` to
-decide who may use the node; its address is then `token@host`, and whoever you
-invite to a server gets it along with the invite.
+The volume holds the node's key and token. Without them it gets a new address. If
+the place changes, start the node with the new `-host`: the rest of the address
+stays the same. [compose.yml](compose.yml) does the same with Docker Compose.
+
+Without Docker:
+
+```bash
+go build -o sept-node ./cmd/node
+./sept-node -data ./node-data -own-cert -host 203.0.113.7
+```
+
+`./sept-node -help` lists all options. Each can also be set as a variable, such as
+`SEPT_NODE_HOST` for `-host`.
+
+- **With a name** instead of an IP address, as in `-host sept.example.com`, add
+  `-public-ip 203.0.113.7`, or calls won't get through NAT.
+- **With your own certificate**, use `-tls-cert` and `-tls-key` instead of
+  `-own-cert`.
+- **Behind a reverse proxy** that has a certificate and passes WebSockets on, leave
+  `-own-cert` out. The ports for calls still have to be reachable directly.
+
+In Docker, the last two need `-own-cert=false`. The address to enter is then
+`sept.example.com`, or `token@sept.example.com` if you use `-token` to decide who
+may use the node, with `:443` at the end if that is the port of the proxy.
+
+The node turns down logins meant for another name than `-host`, which stops other
+nodes from passing on logins they received.
+
 Forwarding a screen takes about 5 Mbit/s of upload per viewer. Messages take up
 at most 4 GB of disk space and files 8 GB, of which a single server can use 64 MB
 and 1 GB. The oldest make room for new ones.
