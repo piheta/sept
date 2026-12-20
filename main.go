@@ -1,0 +1,143 @@
+// Sept is a chat and calling app for small groups, without a central service.
+package main
+
+import (
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/piheta/sept/internal/app"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+var extension = regexp.MustCompile(`^\.[A-Za-z0-9]+$`)
+
+func init() {
+	application.RegisterEvent[app.State](app.EventState)
+	application.RegisterEvent[app.MessagesEvent](app.EventMessages)
+	application.RegisterEvent[app.NotifyEvent](app.EventNotify)
+	application.RegisterEvent[app.TypingEvent](app.EventTyping)
+	application.RegisterEvent[app.CallEvent](app.EventCall)
+	application.RegisterEvent[app.FileEvent](app.EventFile)
+}
+
+func main() {
+	dir, err := dataDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	core, err := app.New(dir, func(event string, data any) {
+		application.Get().Event.Emit(event, data)
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	pages := http.NewServeMux()
+	pages.Handle("/", application.AssetFileServerFS(assets))
+	pages.Handle("/files/", core)
+	pages.Handle("/pictures/", core)
+
+	var window *application.WebviewWindow
+	core.AskWhere = func(name string) (string, error) {
+		ask := application.Get().Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(window)
+		if ext := filepath.Ext(name); runtime.GOOS == "windows" && extension.MatchString(ext) {
+			// Windows may hide the extension, and only puts it back if it knows the type.
+			ask.AddFilter(strings.ToUpper(ext[1:])+" file", "*"+ext).AddFilter("All files", "*.*")
+		}
+		path, err := ask.PromptForSingleSelection()
+		if err != nil && err.Error() == "cancelled by user" { // only Windows sees that as an error
+			return "", nil
+		}
+		return path, err
+	}
+	lock := sha256.Sum256([]byte(dir))
+	ui := application.New(application.Options{
+		Name:        "Sept",
+		Description: "Chat and calls without a central service",
+		Services:    []application.Service{application.NewService(core)},
+		Assets:      application.AssetOptions{Handler: pages},
+		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		// Two processes writing to the same log would corrupt it.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.github.piheta.sept." + hex.EncodeToString(lock[:8]),
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if window != nil {
+					window.Restore()
+					window.Focus()
+				}
+			},
+		},
+		OnShutdown: func() {
+			if err := core.Close(); err != nil {
+				log.Print(err)
+			}
+		},
+	})
+
+	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "Sept",
+		Width:            1000,
+		Height:           640,
+		MinWidth:         400,
+		MinHeight:        250,
+		URL:              "/",
+		BackgroundType:   application.BackgroundTypeTranslucent,
+		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
+		Mac: application.MacWindow{
+			Backdrop:   application.MacBackdropTranslucent,
+			TitleBar:   application.MacTitleBarHiddenInset,
+			Appearance: application.NSAppearanceNameDarkAqua,
+			WebviewPreferences: application.MacWebviewPreferences{
+				FullscreenEnabled: application.Enabled,
+				// Without this, people who join without a microphone hear nothing.
+				EnableAutoplayWithoutUserAction: application.Enabled,
+			},
+		},
+		Windows: application.WindowsWindow{
+			BackdropType: application.Acrylic,
+			Theme:        application.Dark,
+		},
+		// The operating system still asks once. This only skips the webview's
+		// own prompt, which would otherwise come up for every call.
+		Permissions: map[application.PermissionType]application.Permission{
+			application.PermissionMicrophone: application.PermissionAllow,
+		},
+	})
+
+	if err := core.Start(); err != nil {
+		log.Fatal(err)
+	}
+	if err := ui.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// dataDir is where the identity and history live. SEPT_DATA overrides it, which
+// also makes it possible to run several people on one machine.
+func dataDir() (string, error) {
+	dir := os.Getenv("SEPT_DATA")
+	if dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(base, "Sept")
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return dir, os.MkdirAll(dir, 0o700)
+}

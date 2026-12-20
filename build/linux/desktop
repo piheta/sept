@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Sept
+Comment=Chat and calls for small groups, without a central service
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/sept %u
+Terminal=false
+Type=Application
+Icon=sept
+Categories=Network;InstantMessaging;
+StartupWMClass=sept
+
+ 
