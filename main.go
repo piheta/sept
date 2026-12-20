@@ -107,6 +107,7 @@ func main() {
 	// Windows has its own title bar. It gets the colour that the page has below it.
 	bar, text := uint32(0x281F19), uint32(0xEBE7E5) // blue, green, red
 	titleBar := &application.WindowTheme{TitleBarColour: &bar, BorderColour: &bar, TitleTextColour: &text}
+	fixWindowDrag()
 	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Sept",
 		Width:            1000,
