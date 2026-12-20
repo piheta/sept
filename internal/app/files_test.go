@@ -123,7 +123,7 @@ func TestFiles(t *testing.T) {
 		}
 	}
 
-	target := filepath.Join(t.TempDir(), "saved")
+	target := filepath.Join(t.TempDir(), "saved.exe") // Windows adds it otherwise
 	bob.AskWhere = func(string) (string, error) { return target, nil }
 	if err := bob.SaveFile(server, m.ID, 0); err != nil {
 		t.Fatal(err)

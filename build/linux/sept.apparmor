@@ -1,0 +1,9 @@
+# Ubuntu only lets programs with a profile create user namespaces. The web view
+# needs them for its sandbox, and the app doesn't start without.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile sept /usr/local/bin/sept flags=(unconfined) {
+  userns,
+  include if exists <local/sept>
+}

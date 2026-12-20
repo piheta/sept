@@ -159,6 +159,7 @@ func (a *App) Close() error {
 	a.closeSocket()
 	a.mu.Unlock()
 	a.running.Wait()
+	a.files.close()
 	a.mu.Lock() // someone near may have been in the middle of telling us something
 	defer a.mu.Unlock()
 	return a.store.Close()

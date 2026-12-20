@@ -117,7 +117,7 @@ jobs:
           [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
           $picture.Save("$PWD/screen.png")
           $app.Refresh(); if ($app.HasExited) { throw "the app closed" }
-          if (-not (Test-Path "$env:SEPT_DATA/db")) { throw "no data" }
+          if (-not (Test-Path "$env:SEPT_DATA/sept.db")) { throw "no data" }
 
       - name: Open on Linux
         if: runner.os == 'Linux'
@@ -126,18 +126,18 @@ jobs:
           sudo apt-get install -yq xvfb imagemagick ./sept-linux-amd64.deb
           Xvfb :9 -screen 0 1100x720x24 & export DISPLAY=:9
           sept & app=$!
-          for _ in $(seq 60); do [ -s "$SEPT_DATA/db" ] && break; kill -0 $app; sleep 1; done
+          for _ in $(seq 60); do [ -s "$SEPT_DATA/sept.db" ] && break; kill -0 $app; sleep 1; done
           sleep 8; import -window root screen.png
-          kill -0 $app && test -s "$SEPT_DATA/db"
+          kill -0 $app && test -s "$SEPT_DATA/sept.db"
 
       - name: Open on macOS
         if: runner.os == 'macOS'
         run: |
           unzip -q sept-macos.zip
           Sept.app/Contents/MacOS/sept & app=$!
-          for _ in $(seq 60); do [ -s "$SEPT_DATA/db" ] && break; kill -0 $app; sleep 1; done
+          for _ in $(seq 60); do [ -s "$SEPT_DATA/sept.db" ] && break; kill -0 $app; sleep 1; done
           sleep 8; screencapture -x screen.png || true
-          kill -0 $app && test -s "$SEPT_DATA/db"
+          kill -0 $app && test -s "$SEPT_DATA/sept.db"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

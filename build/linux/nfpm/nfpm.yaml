@@ -23,6 +23,10 @@ contents:
     dst: "/usr/share/icons/hicolor/128x128/apps/sept.png"
   - src: "./build/linux/sept.desktop"
     dst: "/usr/share/applications/sept.desktop"
+  - src: "./build/linux/sept.apparmor"
+    dst: "/etc/apparmor.d/sept"
+    type: config
+    packager: deb
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

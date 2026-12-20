@@ -30,6 +30,9 @@ const (
 	writeTimeout = 20 * time.Second
 	pingEvery    = 20 * time.Second
 	maxBackoff   = 30 * time.Second
+
+	// windowsRefused is ECONNREFUSED on Windows, where syscall has another value for it.
+	windowsRefused = syscall.Errno(10061)
 )
 
 var ErrOffline = errors.New("not connected")
@@ -228,7 +231,7 @@ func cause(err error) string {
 		return errOtherKey.Error()
 	case errors.As(err, &dns) && dns.IsNotFound:
 		return "there is no such address"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, windowsRefused):
 		return "nothing is running there"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "it didn't answer in time"

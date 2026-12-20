@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -182,9 +183,12 @@ func TestUpdatingItself(t *testing.T) {
 	}
 
 	// The address has to be known before the builds, and the files before the manifest.
+	var mu sync.Mutex
 	files := map[string][]byte{}
 	var manifest []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		if r.URL.Path == "/latest/download/"+ManifestName {
 			w.Write(manifest)
 		} else if data, ok := files[strings.TrimPrefix(r.URL.Path, "/download/v1.1.0/")]; ok {
@@ -199,6 +203,7 @@ func TestUpdatingItself(t *testing.T) {
 	defer func() { home = before }()
 
 	var start *exec.Cmd
+	mu.Lock()
 	if mac {
 		app := bundle("1.0.0", install)
 		files["sept.zip"] = zipped(t, filepath.Dir(bundle("1.1.0", builds)))
@@ -215,6 +220,7 @@ func TestUpdatingItself(t *testing.T) {
 		manifest, _ = Sign(Manifest{Version: "1.1.0", Files: map[string]File{runtime.GOOS + "/" + runtime.GOARCH: fileOf(name, data)}}, key)
 		start = exec.Command(filepath.Join(install, name))
 	}
+	mu.Unlock()
 	start.Env = append(os.Environ(), "SEPT_TEST_OUT="+out)
 	if text, err := start.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, text)

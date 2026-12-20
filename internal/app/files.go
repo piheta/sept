@@ -82,6 +82,16 @@ func newFiles(dir string) (*files, error) {
 	return f, err
 }
 
+// close lets go of what wasn't sent. The next start removes it, which Windows
+// refuses while a file is open.
+func (f *files) close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.uploads {
+		u.out.Close()
+	}
+}
+
 func (f *files) path(server, id string) string { return filepath.Join(f.dir, server, id) }
 
 // create makes an empty file that rename completes.

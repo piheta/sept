@@ -1,5 +1,10 @@
 #!/bin/sh
 
+# See sept.apparmor. Systems without AppArmor don't need it.
+if [ -e /etc/apparmor.d/sept ] && command -v apparmor_parser >/dev/null 2>&1; then
+  apparmor_parser --replace --write-cache /etc/apparmor.d/sept || true
+fi
+
 # Update desktop database for .desktop file changes
 # This makes the application appear in application menus and registers its capabilities.
 if command -v update-desktop-database >/dev/null 2>&1; then

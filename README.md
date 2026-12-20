@@ -14,7 +14,8 @@ Get the newest version from the [releases](https://github.com/piheta/sept/releas
 |--------|------|
 | macOS 13 or later | `sept-macos.zip`: unpack it and move Sept to your applications |
 | Windows 10 or later | `sept-windows-amd64.exe`: put it where you want to keep it, as there is no installer |
-| Linux with GTK 4 | `sept-linux-amd64.deb`, or the `.tar.gz` with only the program |
+| Ubuntu 24.04, Debian 13 or later | `sept-linux-amd64.deb` |
+| Other Linux with GTK 4 and WebKitGTK 6 | `sept-linux-amd64.tar.gz`, which is only the program. It doesn't start on Ubuntu, which wants a profile for it that the `.deb` has |
 
 There are `arm64` files for Windows and Linux too. Apple and Microsoft don't know
 the makers of Sept, so they warn you the first time:
@@ -113,10 +114,11 @@ The volume holds the node's key and token. Without them it gets a new address. I
 the place changes, start the node with the new `-host`: the rest of the address
 stays the same. [compose.yml](compose.yml) does the same with Docker Compose.
 
-Without Docker:
+Without Docker, get the `sept-node` file for your system from the
+[releases](https://github.com/piheta/sept/releases/latest), or build it with
+`go build -o sept-node ./cmd/node`. Then:
 
 ```bash
-go build -o sept-node ./cmd/node
 ./sept-node -data ./node-data -own-cert -host 203.0.113.7
 ```
 
