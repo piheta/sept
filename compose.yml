@@ -10,7 +10,6 @@ services:
     ports:
       - 7378:7378/tcp
       - 7378:7378/udp
-      - 7379:7379/tcp
     volumes:
       - data:/data
 volumes:

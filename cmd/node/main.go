@@ -63,8 +63,8 @@ func split(list string) (items []string) {
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("sept-node", flag.ContinueOnError)
-	port := flags.Int("port", proto.DefaultPort, "TCP port for apps to connect to, and UDP port for calls")
-	mediaTCP := flags.Int("media-tcp-port", proto.DefaultPort+1, "TCP port for calls from networks that block UDP, 0 to disable")
+	port := flags.Int("port", proto.DefaultPort, "port for apps to connect to (TCP) and for calls (UDP, and TCP from networks that block UDP)")
+	mediaTCP := flags.Int("media-tcp-port", 0, "another TCP port for calls from networks that block UDP, such as behind a proxy (default: the same as -port)")
 	hostList := flags.String("host", "", "comma separated names or addresses people use for this node, needed behind a proxy or NAT")
 	publicIPs := flags.String("public-ip", "", "comma separated public addresses, if this machine is behind NAT (with -own-cert: default are the addresses in -host)")
 	data := flags.String("data", "", "directory for the node's database (default: your config directory)")
@@ -137,12 +137,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	config.Hosts = append(config.Hosts, cfg.PublicIPs...)
-	if *mediaTCP != 0 {
-		l, err := net.Listen("tcp", fmt.Sprintf(":%d", *mediaTCP))
-		if err != nil {
-			return err
-		}
-		cfg.Listener = l
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
+	if err != nil {
+		return err
+	}
+	defer func() { listener.Close() }()
+	if *mediaTCP == 0 || *mediaTCP == *port {
+		both := share(listener)
+		listener, cfg.Listener = both.apps, both.calls
+	} else if cfg.Listener, err = net.Listen("tcp", fmt.Sprintf(":%d", *mediaTCP)); err != nil {
+		return err
 	}
 	media, err := sfu.New(cfg)
 	if err != nil {
@@ -151,7 +155,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer media.Close()
 	config.SFU = media
 
-	server := &http.Server{Addr: fmt.Sprintf(":%d", *port), ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second}
 	var address string
 	switch {
 	case *ownCert:
@@ -189,10 +193,6 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer n.Close()
 	server.Handler = n
 
-	listener, err := net.Listen("tcp", server.Addr)
-	if err != nil {
-		return err
-	}
 	secure := server.TLSConfig != nil // the server changes that field when it starts
 	failed := make(chan error, 1)
 	go func() {

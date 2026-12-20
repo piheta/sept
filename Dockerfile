@@ -19,5 +19,5 @@ COPY --from=build /out/sept-node /usr/local/bin/sept-node
 COPY --from=build --chown=nonroot:nonroot --chmod=700 /out/data /data
 ENV SEPT_NODE_DATA=/data SEPT_NODE_OWN_CERT=true
 VOLUME /data
-EXPOSE 7378/tcp 7378/udp 7379/tcp
+EXPOSE 7378/tcp 7378/udp
 ENTRYPOINT ["sept-node"]

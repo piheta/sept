@@ -90,7 +90,7 @@ With Docker, on a machine that people can reach at 203.0.113.7:
 
 ```bash
 docker run -d --name sept-node --restart unless-stopped \
-  -p 7378:7378 -p 7378:7378/udp -p 7379:7379 -v sept-node:/data \
+  -p 7378:7378 -p 7378:7378/udp -v sept-node:/data \
   ghcr.io/piheta/sept-node -host 203.0.113.7
 docker exec sept-node sept-node -address
 ```
@@ -101,14 +101,13 @@ its own, and the address contains what the app recognizes it by. It also contain
 an access token, so whoever has the address can use your node. People you invite
 to a server get it along with the invite.
 
-At home, use the address your router has on the internet, and forward these ports
-to the machine. Their numbers have to be the same outside and inside.
+At home, use the address your router has on the internet, and forward port 7378 to
+the machine, both TCP and UDP. Its number has to be the same outside and inside.
 
 | Port | Protocol | For |
 |------|----------|-----|
-| 7378 | TCP | messages, files and signaling |
+| 7378 | TCP | messages, files and signaling, and calls on networks that block UDP |
 | 7378 | UDP | calls, and telling apps their own address |
-| 7379 | TCP | calls on networks that block UDP |
 
 The volume holds the node's key and token. Without them it gets a new address. If
 the place changes, start the node with the new `-host`: the rest of the address
@@ -130,7 +129,8 @@ Without Docker, get the `sept-node` file for your system from the
 - **With your own certificate**, use `-tls-cert` and `-tls-key` instead of
   `-own-cert`.
 - **Behind a reverse proxy** that has a certificate and passes WebSockets on, leave
-  `-own-cert` out. The ports for calls still have to be reachable directly.
+  `-own-cert` out. Port 7378 still has to be reachable directly over UDP, for calls.
+  For networks that block UDP, add `-media-tcp-port 7379` and open that port too.
 
 In Docker, the last two need `-own-cert=false`. The address to enter is then
 `sept.example.com`, or `token@sept.example.com` if you use `-token` to decide who

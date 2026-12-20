@@ -60,7 +60,7 @@ func start(t *testing.T, port int, args ...string) (out *output, stop func()) {
 	out = &output{}
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, append([]string{"-port", fmt.Sprint(port), "-media-tcp-port", "0"}, args...), out)
+		done <- run(ctx, append([]string{"-port", fmt.Sprint(port)}, args...), out)
 	}()
 	stop = sync.OnceFunc(func() {
 		cancel()
