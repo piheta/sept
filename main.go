@@ -104,6 +104,9 @@ func main() {
 		// light to read on. This looks like the others do on a dark desktop.
 		background, colour = application.BackgroundTypeSolid, application.NewRGB(35, 40, 43)
 	}
+	// Windows has its own title bar. It gets the colour that the page has below it.
+	bar, text := uint32(0x281F19), uint32(0xEBE7E5) // blue, green, red
+	titleBar := &application.WindowTheme{TitleBarColour: &bar, BorderColour: &bar, TitleTextColour: &text}
 	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Sept",
 		Width:            1000,
@@ -117,6 +120,9 @@ func main() {
 			Backdrop:   application.MacBackdropTranslucent,
 			TitleBar:   application.MacTitleBarHiddenInset,
 			Appearance: application.NSAppearanceNameDarkAqua,
+			// Moves the window at once, also when another app is active. The page only
+			// hears of a press when ours is. No higher, or the buttons stop working.
+			InvisibleTitleBarHeight: 18,
 			WebviewPreferences: application.MacWebviewPreferences{
 				FullscreenEnabled: application.Enabled,
 				// Without this, people who join without a microphone hear nothing.
@@ -126,6 +132,7 @@ func main() {
 		Windows: application.WindowsWindow{
 			BackdropType: application.Acrylic,
 			Theme:        application.Dark,
+			CustomTheme:  application.ThemeSettings{DarkModeActive: titleBar, DarkModeInactive: titleBar},
 		},
 		// The operating system still asks once. This only skips the webview's
 		// own prompt, which would otherwise come up for every call.

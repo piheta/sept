@@ -48,7 +48,7 @@
       />
     {:else if server}
       <IconButton
-        icon="headphones"
+        icon="phone"
         label={channel?.kind === "voice" ? `Join ${channel.name}` : "Join a call"}
         size="lg"
         disabled={!server.online || !rooms}

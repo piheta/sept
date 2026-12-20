@@ -195,7 +195,7 @@
       {:else}
         <Button
           look="main"
-          icon="headphones"
+          icon="phone"
           disabled={!server.online}
           onclick={() => app.joinCall(server.id, channel.id)}
         >

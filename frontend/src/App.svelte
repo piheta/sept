@@ -77,7 +77,8 @@
 {:else if app.snapshot && !app.me}
   <Welcome />
 {:else if app.snapshot}
-  <div class="drag absolute inset-x-0 top-0 h-2.5"></div>
+  <!-- Above everything, but ends where the buttons begin. See main.go for the Mac. -->
+  <div class="drag absolute inset-x-0 top-0 z-10 h-4.5 short:h-3"></div>
   <div class="flex h-full">
     {#if slim && app.drawer}
       <button

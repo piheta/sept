@@ -113,7 +113,7 @@
   id="message-{message.id}"
   tabindex={active ? 0 : -1}
   aria-label="{message.name}, {fullDate(message.sentAt)}"
-  class="group relative flex rounded-md outline-offset-2 {compact ? '' : 'mt-4 first:mt-0'} {aboutMe
+  class="group relative flex rounded-md outline-none {compact ? '' : 'mt-4 first:mt-0'} {aboutMe
     ? 'bg-warn/5'
     : ''} {flash ? 'animate-flash' : ''}"
   onpointerenter={() => onactive(message.id)}

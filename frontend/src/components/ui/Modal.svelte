@@ -16,6 +16,21 @@
 
   let pressedBackdrop = false;
 
+  /** What had the focus before, if that wasn't visible. */
+  let before: Element | null = null;
+
+  function open(node: HTMLDialogElement) {
+    const focused = document.activeElement;
+    if (!focused?.matches(":focus-visible")) before = focused;
+    node.showModal();
+  }
+
+  function closed() {
+    // It gets the focus back, and after Escape it would light up.
+    if (before instanceof HTMLElement && before === document.activeElement) before.blur();
+    onclose();
+  }
+
   let depth = $state(-1);
   $effect(() => {
     depth = untrack(() => ++overlay.dialogs);
@@ -32,8 +47,8 @@
   'sm'
     ? 'w-96 p-4'
     : ''} {className}"
-  {@attach (node) => node.showModal()}
-  {onclose}
+  {@attach open}
+  onclose={closed}
   onpointerdown={(e) => (pressedBackdrop = e.target === e.currentTarget)}
   onclick={(e) => pressedBackdrop && e.target === e.currentTarget && e.currentTarget.close()}
 >

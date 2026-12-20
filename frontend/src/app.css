@@ -50,6 +50,11 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* What shows through is a lot lighter there than on a Mac. */
+  html.windows {
+    background-color: rgb(15 22 32 / 0.85);
+  }
+
   body,
   #app {
     height: 100%;

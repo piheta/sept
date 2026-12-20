@@ -1,6 +1,7 @@
 import { mocked } from "./mocked";
 
 export const isMac = /Mac/.test(navigator.userAgent);
+export const isWindows = /Windows/.test(navigator.userAgent);
 
 /** "mod+shift+m" → "⌘⇧M" on a Mac, "Ctrl+Shift+M" elsewhere. */
 export function keyLabel(combo: string): string {
