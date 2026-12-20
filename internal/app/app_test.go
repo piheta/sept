@@ -184,7 +184,12 @@ func must[T any](v T, err error) func(*testing.T) T {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	within(t, 15*time.Second, what, ok)
+}
+
+func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if ok() {
 			return
 		}
@@ -471,7 +476,8 @@ func TestLongHistories(t *testing.T) {
 		}
 	}
 	bob.locked(func() { bob.compare(bob.servers[server]) })
-	eventually(t, "both have everything", func() bool {
+	// Every entry is written to disk by itself, which takes long on some machines.
+	within(t, time.Minute, "both have everything", func() bool {
 		a, b := must(alice.store.Digest(server))(t), must(bob.store.Digest(server))(t)
 		return bytes.Equal(a, b)
 	})

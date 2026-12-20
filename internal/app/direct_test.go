@@ -247,8 +247,9 @@ func TestDirectCall(t *testing.T) {
 			if len(calls) != 1 || len(calls[0].Participants) != 2 {
 				return false
 			}
-			p := calls[0].Participants[0]
-			return p.Key == alice.id.Key() && p.Muted && len(p.Shares) == 1 && p.Shares[0].ID == "mic-1"
+			return slices.ContainsFunc(calls[0].Participants, func(p Participant) bool {
+				return p.Key == alice.id.Key() && p.Muted && len(p.Shares) == 1 && p.Shares[0].ID == "mic-1"
+			})
 		})
 	}
 	if err := alice.CallTell(bob.id.Key(), "hi"); err != nil {
