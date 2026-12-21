@@ -85,6 +85,7 @@ type presence struct {
 	Since    int64   `json:"since,omitempty"`
 	Muted    bool    `json:"muted,omitempty"`
 	Deafened bool    `json:"deafened,omitempty"`
+	View     string  `json:"view,omitempty"` // as in proto.Status
 	Shares   []Share `json:"shares,omitempty"`
 }
 

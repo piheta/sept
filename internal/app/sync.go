@@ -141,7 +141,7 @@ func (a *App) flush(s *server) {
 func (a *App) online(l *link, ready proto.Ready) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.storage, l.session, l.addrs = ready.Storage, ready.Session, ready.Addrs
+	l.storage, l.session, l.addrs, l.cameras = ready.Storage, ready.Session, ready.Addrs, ready.Cameras
 	for _, s := range a.servers {
 		if s.link == l {
 			a.enter(s)

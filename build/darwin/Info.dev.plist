@@ -23,6 +23,8 @@
 			<key>NSAllowsLocalNetworking</key>
 			<true/>
 		</dict>
+		<key>NSCameraUsageDescription</key>
+		<string>Sept uses the camera so that others can see you in calls, when you turn it on.</string>
 		<key>NSHighResolutionCapable</key>
 		<string>true</string>
 		<key>NSLocalNetworkUsageDescription</key>

@@ -79,6 +79,52 @@ function fakeScreen(kind: number): MediaStream {
   return stream;
 }
 
+/** Draws someone in front of a wall. One of them films with a phone. */
+function fakeCamera(id: string): MediaStream {
+  const seed = [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7);
+  const canvas = document.createElement("canvas");
+  const upright = id.includes("Kaja");
+  const w = (canvas.width = upright ? 720 : 1280);
+  const h = (canvas.height = upright ? 1280 : 720);
+  const g = canvas.getContext("2d")!;
+  const pick = (colours: string[], n: number) => colours[Math.floor(seed / n) % colours.length];
+  const wall = pick(["#8fa3ad", "#b7a48c", "#5d6b7e", "#c9c3b6", "#7f8f79", "#94808c"], 1);
+  const skin = pick(["#f0c9a4", "#c98f66", "#8a5a3c", "#e6b48c"], 3);
+  const hair = pick(["#2b211c", "#7a4a26", "#d9b46a", "#4a4a52", "#a13d2d"], 5);
+  const top = pick(["#33506b", "#7b3f4a", "#3f6b52", "#d8d3c8", "#40384f"], 7);
+  let frame = seed;
+  const ellipse = (colour: string, x: number, y: number, rx: number, ry: number) => {
+    g.fillStyle = colour;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI);
+    g.fill();
+  };
+  const draw = () => {
+    frame++;
+    g.fillStyle = wall;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = "rgb(255 255 255 / 0.25)"; // a picture on the wall
+    g.fillRect(w * (seed % 2 ? 0.08 : 0.72), h * 0.12, w * 0.2, h * 0.26);
+    const x = w / 2 + Math.sin(frame / 22) * 16;
+    const y = h * 0.47 + Math.sin(frame / 13) * 6;
+    ellipse(top, x, h * 1.02, 330, 250);
+    g.fillStyle = skin;
+    g.fillRect(x - 48, y + 90, 96, 130);
+    ellipse(hair, x, y - 28, 142, 168);
+    ellipse(skin, x, y + 16, 118, 146);
+    ellipse("#20242a", x - 42, y + 4, 9, 11);
+    ellipse("#20242a", x + 42, y + 4, 9, 11);
+    ellipse("#8c3b3b", x, y + 78, 30, 5 + 6 * Math.abs(Math.sin(frame / 4)));
+  };
+  draw();
+  const stream = canvas.captureStream(15);
+  const timer = setInterval(() => {
+    if (stream.active) draw();
+    else clearInterval(timer);
+  }, 66);
+  return stream;
+}
+
 const mode = new URLSearchParams(location.search);
 
 class MockCall implements CallEngine {
@@ -92,6 +138,7 @@ class MockCall implements CallEngine {
   streams = $state.raw<Record<string, MediaStream>>({});
   watching = $state<string[]>([]);
   sharing = $state<string[]>([]);
+  camera = $state(false);
   stats = $state<CallStats>({ rtt: 0, up: 0, down: 0, loss: 0, held: "" });
   direct = $state(false);
   audio = $state<AudioSettings>({
@@ -100,6 +147,7 @@ class MockCall implements CallEngine {
     noiseSuppression: true,
     echoCancellation: true,
     autoGain: true,
+    camera: "",
   });
 
   leaveDirect = (turnOff: () => Promise<void>) => turnOff();
@@ -141,6 +189,7 @@ class MockCall implements CallEngine {
       key: me.key,
       muted: this.muted,
       deafened: this.deafened,
+      view: "",
       shares: [{ id: "s-me-mic", kind: "mic" }],
     });
     this.status = "connected";
@@ -157,11 +206,12 @@ class MockCall implements CallEngine {
     this.#next++;
     this.speaking = speaking;
     this.direct = world.direct && this.#people().length <= 4;
-    const screens = this.watching.length;
+    const cameras = this.watching.filter((id) => id.endsWith("-camera")).length;
+    const screens = this.watching.length - cameras;
     this.stats = {
       rtt: (mode.has("slow") ? 180 : 17) + (this.#next % 4),
-      up: 42 + this.sharing.length * 3400,
-      down: 260 + screens * 3650,
+      up: 42 + this.sharing.length * 3400 + (this.camera ? 350 : 0),
+      down: 260 + screens * 3650 + cameras * 350,
       loss: mode.has("lossy") ? 12 : 0.1,
       held: mode.has("slow") && this.sharing.length ? "upload" : "",
     };
@@ -182,6 +232,7 @@ class MockCall implements CallEngine {
       streams: {},
       watching: [],
       sharing: [],
+      camera: false,
     });
     changed();
   }
@@ -222,12 +273,29 @@ class MockCall implements CallEngine {
     changed();
   }
 
+  async setCamera(on: boolean) {
+    const id = "s-me-camera";
+    this.camera = on;
+    this.#drop(id);
+    const self = this.#self();
+    if (self) self.shares = self.shares.filter((s) => s.id !== id);
+    if (on) {
+      this.streams = { ...this.streams, [id]: fakeCamera(id) };
+      self?.shares.push({ id, kind: "camera" });
+    }
+    changed();
+  }
+
+  setView() {}
+
   watch(id: string) {
     if (this.watching.includes(id)) return;
     this.watching = [...this.watching, id];
     const kind = ["s-tomasz-screen0", "s-bex-screen0"].indexOf(id) + 1;
     setTimeout(() => {
-      if (this.watching.includes(id)) this.streams = { ...this.streams, [id]: fakeScreen(kind) };
+      if (!this.watching.includes(id) || this.streams[id]) return;
+      const stream = id.endsWith("-camera") ? fakeCamera(id) : fakeScreen(kind);
+      this.streams = { ...this.streams, [id]: stream };
     }, 500);
   }
 
@@ -262,6 +330,7 @@ class MockCall implements CallEngine {
         device("audioinput", "b", "Scarlett Solo USB"),
       ],
       outputs: [device("audiooutput", "c", "MacBook Pro Speakers"), device("audiooutput", "d", "")],
+      cameras: [device("videoinput", "e", "FaceTime HD Camera")],
     };
   }
 

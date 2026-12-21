@@ -15,7 +15,7 @@ import (
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9{}_-]{1,64}$`)
 
-// MaxShares limits how many microphones and screens one participant can send.
+// MaxShares limits how many microphones, screens and cameras one participant can send.
 const MaxShares = 8
 
 // Call is a set of peers who can receive each other's streams.
@@ -30,7 +30,7 @@ func (s *SFU) NewCall() *Call {
 	return &Call{sfu: s, peers: map[*Peer]struct{}{}}
 }
 
-// share is a microphone or screen. Its id doubles as the WebRTC stream id.
+// share is a microphone, screen or camera. Its id doubles as the WebRTC stream id.
 type share struct {
 	id     string
 	always bool // sent to everyone without asking, as microphones are
@@ -161,7 +161,7 @@ func (p *Peer) Unpublish(id string) {
 	p.call.sync()
 }
 
-// Watch replaces the set of screens sent to this peer.
+// Watch replaces the set of screens and cameras sent to this peer.
 func (p *Peer) Watch(ids []string) {
 	p.call.mu.Lock()
 	p.watched = make(map[string]bool, len(ids))

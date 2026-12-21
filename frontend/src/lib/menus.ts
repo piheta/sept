@@ -142,6 +142,7 @@ export function personMenu(
   const name = app.nameOf(key, server);
   const items: MenuItem[] = [{ type: "profile", key, name }];
   const mine = key === app.me?.key;
+  const inCall = app.callPeople.filter((p) => p.key === key);
   if (mine) {
     items.push(action("Edit profile", "pencil", () => app.openSettings("profile")));
   }
@@ -156,8 +157,16 @@ export function personMenu(
         () => app.toggleDeafen(),
       ),
     );
-  } else if (!mine && app.callPeople.some((p) => p.key === key)) {
+  } else if (!mine && inCall.length) {
     items.push({ type: "volume", key });
+    if (inCall.some((p) => p.shares.some((s) => s.kind === "camera"))) {
+      const hidden = app.hiddenCameras.includes(key);
+      items.push(
+        action(hidden ? "Show camera" : "Hide camera", hidden ? "video" : "video-off", () =>
+          app.hideCamera(key, !hidden),
+        ),
+      );
+    }
   }
   if (!mine && !isShown({ person: key })) {
     items.push(action("Message", "message", () => void app.openChat(key)));

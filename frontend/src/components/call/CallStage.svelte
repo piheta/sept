@@ -1,9 +1,9 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
-  import { fit } from "../../lib/grid";
+  import { arrange } from "../../lib/grid";
   import { call } from "../../lib/services";
   import { load, save } from "../../lib/storage";
-  import type { Channel, Server } from "../../lib/types";
+  import type { Channel, Participant, Server } from "../../lib/types";
   import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -15,7 +15,14 @@
 
   let { server, channel }: { server: Server; channel: Channel } = $props();
 
-  const GAP = 8;
+  /** A screen or a person, and what of theirs can be made large. */
+  interface Tile {
+    id: string;
+    share: string;
+    screen?: { id: string; owner: string };
+    person?: Participant;
+  }
+
   const joined = $derived(
     call.status !== "idle" && call.server === server.id && call.channel === channel.id,
   );
@@ -33,34 +40,94 @@
   const unwatched = $derived(waiting.map((s) => s.id));
   const watchAll = () => unwatched.forEach((id) => call.watch(id));
 
-  let picked = $state("");
   let showPeople = $state(load("stage-people", true));
   let stage = $state<HTMLElement>();
   let width = $state(0);
   let height = $state(0);
   let fullscreen = $state(false);
+  let awake = $state(!document.hidden);
 
-  const focus = $derived(shown.find((s) => s.id === picked));
-  /** Big tiles: the focused screen, else those on, else invitations to watch. */
-  const main = $derived(focus ? [focus] : shown.length ? shown : waiting);
-  const strip = $derived(main === waiting ? [] : screens.filter((s) => !main.includes(s)));
-  const grid = $derived(
-    screens.length
-      ? fit(main.length, width, height, GAP, 16 / 9)
-      : fit(people.length, width, height, GAP, 4 / 3),
+  const tiles = $derived<Tile[]>([
+    ...screens.map((s) => ({ id: s.id, share: shown.includes(s) ? s.id : "", screen: s })),
+    ...people.map((p) => ({ id: p.session, share: app.cameraOf(p), person: p })),
+  ]);
+  /** Small windows have no room for a strip. */
+  const roomy = $derived(height >= 240 && !fullscreen);
+  const large = $derived(tiles.find((t) => t.share && t.share === app.picked));
+  /** Big tiles: what was picked, else everything, else the screens that are on or could be. */
+  const big = $derived.by(() => {
+    if (large) return [large];
+    if (!screens.length) return tiles;
+    if (app.even) return tiles.filter((t) => t.screen || showPeople);
+    return tiles.filter((t) => t.screen && (t.share || !shown.length));
+  });
+  const small = $derived(
+    roomy
+      ? tiles.filter((t) => !big.includes(t) && (t.screen || showPeople || !screens.length))
+      : [],
   );
-  /** How wide the first row of big tiles is, which the strip below lines up with. */
-  const gridWidth = $derived(
-    Math.min(width, grid.columns * grid.width + (grid.columns - 1) * GAP) || width,
+  /** One list, in which tiles only move: a video that starts over would flicker. */
+  const placed = $derived(tiles.filter((t) => big.includes(t) || small.includes(t)));
+  const layout = $derived(
+    arrange(
+      big.length,
+      small.filter((t) => t.screen).length,
+      small.filter((t) => t.person).length,
+      { width, height },
+      screens.length || large ? 16 / 9 : 4 / 3,
+    ),
   );
+  const order = $derived([...big, ...small]);
 
-  function toggleFocus(id: string) {
-    picked = picked === id ? "" : id;
+  // Tiles glide when others become big, but not while the window changes size.
+  const bigIds = $derived(big.map((t) => t.id).join());
+  let gliding = $state(false);
+  let before = "";
+  $effect.pre(() => {
+    if (before === bigIds) return;
+    gliding = before !== "";
+    before = bigIds;
+    const timer = setTimeout(() => (gliding = false), 300);
+    return () => clearTimeout(timer);
+  });
+
+  // Beside the stage of our call there can be one for another channel, which has no say.
+  $effect(() => {
+    if (!joined) return;
+    const cameras = awake && big.some((t) => t.person);
+    call.setView(cameras ? (large?.share ?? "all") : "");
+  });
+  $effect(() => {
+    if (joined) return () => call.setView("");
+  });
+
+  /** The second click of a double click can land on something that just moved there. */
+  function pick(e: MouseEvent, share: string) {
+    if (e.detail < 2) app.picked = share;
+  }
+
+  function showAll() {
+    app.picked = "";
+    app.even = screens.length > 0; // or the first screen would start out small
+  }
+
+  function onbackground(e: MouseEvent) {
+    if (fullscreen || e.detail > 1 || (e.target as Element).closest("button, [data-tile]")) return;
+    showAll();
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (document.querySelector("[popover=auto]:popover-open")) return; // it closes that
+    if (fullscreen) void leaveFullscreen();
+    // Not while writing in a chat beside the call.
+    else if (!app.dialog && (e.target === document.body || stage?.contains(e.target as Node)))
+      showAll();
   }
 
   async function toggleFill(id: string) {
     if (fullscreen) return leaveFullscreen();
-    picked = id;
+    app.picked = id;
     // A webview can have the API switched off; then the stage fills the window.
     if (document.fullscreenEnabled) {
       await app.attempt("Couldn't go full screen", async () => stage?.requestFullscreen());
@@ -80,17 +147,20 @@
   });
 </script>
 
-<svelte:document onfullscreenchange={() => (fullscreen = document.fullscreenElement === stage)} />
-<svelte:window
-  onkeydown={(e) => e.key === "Escape" && !e.defaultPrevented && fullscreen && leaveFullscreen()}
+<svelte:document
+  onfullscreenchange={() => (fullscreen = document.fullscreenElement === stage)}
+  onvisibilitychange={() => (awake = !document.hidden)}
 />
+<svelte:window {onkeydown} />
 
 <div class="surface flex min-h-0 flex-1 flex-col">
   <Header title={channel.name} {server} {channel} live={screens.length} />
 
   {#if joined && people.length}
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
       bind:this={stage}
+      onclick={onbackground}
       class="flex min-h-0 flex-1 flex-col gap-2 p-2 {fullscreen
         ? 'fixed inset-0 z-30 bg-black !p-0'
         : ''}"
@@ -107,51 +177,43 @@
       <div
         bind:clientWidth={width}
         bind:clientHeight={height}
-        class="relative min-h-0 flex-1 overflow-hidden"
+        class="scroll-hidden min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
       >
-        <div
-          class="absolute inset-0 flex flex-wrap content-center justify-center"
-          style:gap="{GAP}px"
-        >
-          {#if screens.length}
-            {#each main as screen (screen.id)}
-              <div style:width="{grid.width}px" style:height="{grid.height}px">
+        <!-- Big tiles stay in view while the strip below them scrolls sideways. -->
+        <ul class="grid h-full" style:width="{layout.width}px">
+          {#each placed as tile (tile.id)}
+            {const box = $derived(layout.boxes[order.indexOf(tile)])}
+            {const isBig = $derived(big.includes(tile))}
+            {const alone = $derived(isBig && big.length === 1)}
+            <li
+              data-tile
+              class="[grid-area:1/1] {isBig ? 'sticky left-0 z-1' : ''} {gliding
+                ? 'transition-[translate,width,height] duration-250 ease-out'
+                : ''}"
+              style:width="{box.width}px"
+              style:height="{box.height}px"
+              style:translate="{box.x}px {box.y}px"
+            >
+              {#if tile.screen}
                 <ScreenTile
-                  {...screen}
-                  focused={!!focus}
+                  {...tile.screen}
+                  small={!isBig}
                   filled={fullscreen}
-                  onfocus={shown.length > 1 ? () => toggleFocus(screen.id) : undefined}
-                  onfill={() => toggleFill(screen.id)}
+                  onpick={alone ? undefined : (e) => pick(e, tile.id)}
+                  onfill={isBig ? () => toggleFill(tile.id) : undefined}
                 />
-              </div>
-            {/each}
-          {:else}
-            {#each people as person (person.session)}
-              <div style:width="{grid.width}px" style:height="{grid.height}px">
-                <PersonTile {person} />
-              </div>
-            {/each}
-          {/if}
-        </div>
-      </div>
-
-      {#if screens.length && !fullscreen && (strip.length || showPeople)}
-        <ul
-          class="scroll-hidden flex w-full shrink-0 gap-2 self-center overflow-x-auto [justify-content:safe_center] p-px short:hidden"
-          style:max-width="{gridWidth}px"
-        >
-          {#each strip as screen (screen.id)}
-            <li class="h-18 w-32 shrink-0">
-              <ScreenTile {...screen} small onfocus={() => toggleFocus(screen.id)} />
+              {:else if tile.person}
+                <PersonTile
+                  person={tile.person}
+                  small={!isBig}
+                  {awake}
+                  onpick={alone ? undefined : (e) => pick(e, tile.share)}
+                />
+              {/if}
             </li>
           {/each}
-          {#if showPeople}
-            {#each people as person (person.session)}
-              <li class="h-18 max-w-28 min-w-16 flex-1"><PersonTile {person} small /></li>
-            {/each}
-          {/if}
         </ul>
-      {/if}
+      </div>
 
       {#if !fullscreen}
         <CallStatus>

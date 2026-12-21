@@ -19,7 +19,7 @@
     bind:offsetWidth={width}
     role="toolbar"
     aria-label="Call controls"
-    class="floating absolute top-2.5 right-2 z-20 flex h-9 animate-appear items-center gap-0.5 rounded-full p-0.5 short:top-1"
+    class="floating absolute top-2.5 right-2 z-20 flex h-9 animate-appear items-center gap-0.5 rounded-full p-0.5 short:top-1 @max-sm:gap-0 @max-sm:*:w-7"
   >
     <button
       type="button"
@@ -51,6 +51,15 @@
       tone={call.deafened ? "bad" : "plain"}
       corners="full"
       onclick={() => app.toggleDeafen()}
+    />
+    <IconButton
+      icon={call.camera ? "video" : "video-off"}
+      label={call.camera ? "Turn off camera" : "Turn on camera"}
+      tone={call.camera ? "ok" : "plain"}
+      pressed={call.camera}
+      corners="full"
+      disabled={call.status !== "connected" && !call.camera}
+      onclick={() => app.toggleCamera()}
     />
     <ShareButton size="md" corners="full" />
     <IconButton

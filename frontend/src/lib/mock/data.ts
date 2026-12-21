@@ -133,7 +133,7 @@ const member = (name: string, online = true, owner = false): Member => ({
 
 function person(
   name: string,
-  opts: { muted?: boolean; deafened?: boolean; screens?: number } = {},
+  opts: { muted?: boolean; deafened?: boolean; screens?: number; camera?: boolean } = {},
 ): Participant {
   const id = `s-${name}`;
   return {
@@ -141,12 +141,14 @@ function person(
     key: people[name].key,
     muted: !!opts.muted || !!opts.deafened,
     deafened: !!opts.deafened,
+    view: "",
     shares: [
       { id: `${id}-mic`, kind: "mic" },
       ...Array.from({ length: opts.screens ?? 0 }, (_, i) => ({
         id: `${id}-screen${i}`,
         kind: "screen" as const,
       })),
+      ...(opts.camera ? [{ id: `${id}-camera`, kind: "camera" as const }] : []),
     ],
   };
 }
@@ -349,7 +351,9 @@ messages.set("off-general", [
 ]);
 messages.set("fresh-general", []);
 
-type Plain = Omit<Server, "peer" | "request" | "asks" | "latest" | "icon"> & { icon?: string };
+type Plain = Omit<Server, "peer" | "request" | "asks" | "latest" | "icon" | "cameras"> & {
+  icon?: string;
+};
 
 const servers: Server[] = (<Plain[]>[
   {
@@ -381,9 +385,9 @@ const servers: Server[] = (<Plain[]>[
           person("zydar", { screens: 1 }),
           person("tomasz", { screens: 1 }),
           person("bex", { screens: 1, muted: true }),
-          person("magnus"),
+          person("magnus", { camera: true }),
           person("Ola N", { muted: true }),
-          person("ingrid"),
+          person("ingrid", { camera: true }),
           person("Kaja", { deafened: true }),
           person("jonas_h"),
           person("Wiktoria"),
@@ -438,7 +442,15 @@ const servers: Server[] = (<Plain[]>[
     members: [member("piheta", true, true)],
     calls: [],
   },
-]).map((s) => ({ ...s, icon: s.icon ?? "", peer: "", request: false, asks: "", latest: 0 }));
+]).map((s) => ({
+  ...s,
+  icon: s.icon ?? "",
+  peer: "",
+  request: false,
+  asks: "",
+  latest: 0,
+  cameras: true,
+}));
 
 /** A private chat with someone, with messages in a channel of the same id. */
 export function chat(id: string, who: string, request = false, unread = 0): Server {
@@ -454,6 +466,7 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     owner: false,
     online: true,
     nodeUp: true,
+    cameras: true,
     channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
     members: who === "piheta" ? [member(who)] : [member("piheta"), member(who, who !== "sindre")],
     calls: [],

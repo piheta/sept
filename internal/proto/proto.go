@@ -105,6 +105,9 @@ type Ready struct {
 	// Addrs are the node's addresses for calls. They also tell apps their own
 	// address on the internet, see direct.Reflect.
 	Addrs []string `json:"addrs,omitempty"`
+	// Cameras means the node takes shares of KindCamera. Nodes up to 0.3 refuse
+	// them, and say nothing here.
+	Cameras bool `json:"cameras,omitempty"`
 }
 
 // Join enters a room. Since is the position of the last stored payload the app
@@ -179,6 +182,7 @@ type Message struct {
 const (
 	KindMic    = "mic"
 	KindScreen = "screen"
+	KindCamera = "camera"
 )
 
 type Share struct {
@@ -191,6 +195,7 @@ type Participant struct {
 	Key      string  `json:"key"`
 	Muted    bool    `json:"muted"`
 	Deafened bool    `json:"deafened"`
+	View     string  `json:"view,omitempty"` // see Status
 	Shares   []Share `json:"shares"`
 }
 
@@ -237,4 +242,8 @@ type Watch struct {
 type Status struct {
 	Muted    bool `json:"muted"`
 	Deafened bool `json:"deafened"`
+	// View says which cameras the app shows large, so that the others know how
+	// sharp theirs has to be: the id of one, "all" if they have the same size, or
+	// "" for none.
+	View string `json:"view,omitempty"`
 }

@@ -6,6 +6,7 @@ import { Peer, type Host } from "./direct";
 import type { KeyMessage, TransformOptions } from "./e2ee.worker";
 import E2EEWorker from "./e2ee.worker?worker";
 import {
+  cameraQuality,
   feed,
   limit,
   newSlot,
@@ -13,6 +14,7 @@ import {
   QUALITY,
   queue,
   type Incoming,
+  type Quality,
   type Slot,
 } from "./media";
 import { Player } from "./player";
@@ -53,6 +55,17 @@ interface Screen {
   id: string;
 }
 
+/** Our camera, from the click that turns it on until it's off. */
+interface Camera {
+  /** Null until it opens. */
+  track: MediaStreamTrack | null;
+  /** The share's id, or empty while it isn't published. */
+  id: string;
+}
+
+const OLD_NODE =
+  "This server's node is too old for cameras. Whoever runs it has to update it first.";
+
 /** Totals of every connection at some moment. */
 interface Traffic {
   at: number;
@@ -75,6 +88,36 @@ const save = (name: string, value: unknown) => localStorage.setItem(name, JSON.s
 function explain(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Why a camera didn't turn on, in words a person can act on. */
+function explainCamera(error: unknown): string {
+  switch ((error as DOMException).name) {
+    case "NotAllowedError":
+      return "Sept isn't allowed to use the camera. You can allow it in your system's privacy settings.";
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "No camera was found.";
+    case "NotReadableError":
+    case "AbortError":
+      return "The camera didn't start. Another app may be using it.";
+  }
+  return `Couldn't turn on the camera: ${explain(error)}`;
+}
+
+/** Opens the chosen camera, or any other if that one is gone. */
+async function openCamera(chosen: string): Promise<MediaStreamTrack> {
+  const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  const open = async (deviceId?: ConstrainDOMString) =>
+    (
+      await navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId } })
+    ).getVideoTracks()[0];
+  if (!chosen) return open();
+  // Not "ideal": then a sharper camera would win over the chosen one.
+  return open({ exact: chosen }).catch((error) => {
+    if ((error as DOMException).name !== "OverconstrainedError") throw error;
+    return open();
+  });
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -125,6 +168,7 @@ class Call implements CallEngine {
       noiseSuppression: true,
       echoCancellation: true,
       autoGain: true,
+      camera: "",
     }),
   );
 
@@ -147,6 +191,9 @@ class Call implements CallEngine {
   #mic: MediaStreamTrack | null = null;
   /** Everything being captured. It stays here until it stops, also while reconnecting. */
   #screens = new Set<Screen>();
+  #camera = $state.raw<Camera | null>(null);
+  /** What we tell the others about their cameras, see setView. */
+  #view = "";
   /** The first is for the microphone. */
   #slots: Slot[] = [];
 
@@ -172,6 +219,8 @@ class Call implements CallEngine {
   #offering = queue();
   #answering = queue();
   #requesting = queue();
+  /** Publishes our camera or takes it back, one after the other: there can only be one. */
+  #filming = queue();
 
   /** Increases whenever a call starts or ends, so late async work can tell it is stale. */
   #generation = 0;
@@ -222,6 +271,8 @@ class Call implements CallEngine {
   async leave() {
     this.#generation++;
     const active = this.status !== "idle";
+    this.#camera?.track?.stop();
+    this.#camera = null;
     this.#disconnect();
     this.#mic?.stop();
     this.#mic = null;
@@ -245,8 +296,8 @@ class Call implements CallEngine {
     if (node) this.#open(); // at once, or we miss the first offer
     // Our key is part of those for sound and video, so the state has to be there.
     if (!this.#me) this.#state = await backend.getState();
-    // The first screen gets its place in advance, so sharing it starts quickly.
-    this.#slots = [newSlot("mic"), newSlot("screen")];
+    // The first screen and the camera get their place in advance, so they start quickly.
+    this.#slots = [newSlot("mic"), newSlot("screen"), newSlot("camera")];
     for (const { id } of this.#slots) await this.#learnKey(id, this.#me);
     if (stale()) return;
     await this.#publish("mic", null, this.#mic);
@@ -266,7 +317,10 @@ class Call implements CallEngine {
     );
     void this.#measureTraffic(); // the baseline for the first interval
     this.#update(this.#state); // connects directly where that's possible
-    for (const screen of [...this.#screens]) {
+    const screens = [...this.#screens]; // those added from here on publish themselves
+    if (this.#camera?.track) await this.#publishCamera(this.#camera);
+    if (stale()) return;
+    for (const screen of screens) {
       await this.#publishScreen(screen);
       if (stale()) return;
     }
@@ -342,6 +396,8 @@ class Call implements CallEngine {
       if (stale()) return;
       wait = 1000;
       if (!this.#current?.nodeUp) continue;
+      if (!this.#current.cameras) await this.#stopCamera(OLD_NODE);
+      if (stale()) return;
       try {
         await this.#enter(() => App.CallReturn());
         if (stale()) return;
@@ -364,7 +420,7 @@ class Call implements CallEngine {
     this.#steer();
   }
 
-  /** Tears down the transport but keeps the microphone and shared screens open. */
+  /** Tears down the transport but keeps the microphone, shared screens and camera open. */
   #disconnect() {
     for (const timer of this.#timers) clearInterval(timer);
     this.#timers = [];
@@ -372,6 +428,7 @@ class Call implements CallEngine {
     this.#peers.clear();
     this.#closeNode(new Error("The call ended."));
     this.#requesting = queue();
+    this.#filming = queue();
     this.#slots = [];
     this.#toNode = true;
     this.#allDirect = this.direct = false;
@@ -381,6 +438,7 @@ class Call implements CallEngine {
     this.#keyed.clear();
     this.#traffic = this.#measured = null;
     for (const screen of this.#screens) screen.id = "";
+    if (this.#camera) this.#camera.id = "";
     this.sharing = [];
     this.streams = {};
     this.watching = [];
@@ -388,11 +446,12 @@ class Call implements CallEngine {
     this.stats = NO_STATS;
   }
 
-  /** Starts over with the same microphone and screens once we can reach anyone. */
+  /** Starts over with the same microphone, screens and camera once we can reach anyone. */
   async #reconnect() {
     if (this.status === "idle") return;
     for (const { key, shares } of this.#participants()) {
-      if (shares.some((share) => this.watching.includes(share.id))) this.#rewatch.add(key);
+      if (shares.some((s) => s.kind === "screen" && this.watching.includes(s.id)))
+        this.#rewatch.add(key);
     }
     const generation = ++this.#generation;
     this.status = "reconnecting";
@@ -562,7 +621,10 @@ class Call implements CallEngine {
     const switched = age > SWITCH;
     const done = age > 2 * SWITCH;
     this.#toNode = !all || !done;
+    const views = others.map((p) => p.view);
     for (const slot of this.#slots) {
+      if (slot.kind === "camera" && slot.busy)
+        slot.quality = cameraQuality(slot.id, views, others.length + 1);
       if (slot.node) feed(slot.node, this.#toNode && slot.busy ? slot : null).catch(() => {});
     }
     for (const [key, peer] of this.#peers) {
@@ -656,7 +718,7 @@ class Call implements CallEngine {
     kind: Slot["kind"],
     video: MediaStreamTrack | null,
     audio: MediaStreamTrack | null,
-    quality: ShareQuality | null = null,
+    quality: Quality | null = null,
   ) {
     // Reusing a finished share's slot avoids renegotiating, and keeps the
     // connections from growing with every share.
@@ -671,7 +733,11 @@ class Call implements CallEngine {
       else await App.CallPublish(slot.id, kind);
     } catch (error) {
       if (pub === this.#pub) {
-        Object.assign(slot, { busy: false, video: null, audio: null, quality: null });
+        await this.#release(slot); // the others may have heard of it already
+        // It may be only half set up on the node, so the next one starts over.
+        slot.node?.video?.stop();
+        slot.node?.audio.stop();
+        slot.node = null;
         throw error;
       }
       // The node went away meanwhile, but the call didn't.
@@ -691,7 +757,7 @@ class Call implements CallEngine {
       return;
     }
     const init: RTCRtpTransceiverInit = { direction: "sendonly", streams: [slot.stream] };
-    const video = slot.kind === "screen" ? pub.addTransceiver("video", init) : null;
+    const video = slot.kind === "mic" ? null : pub.addTransceiver("video", init);
     const audio = pub.addTransceiver("audio", init);
     slot.node = { video, audio };
     this.#transform(audio.sender, "encrypt", slot.id, "audio");
@@ -795,6 +861,69 @@ class Call implements CallEngine {
     await this.#release(slot);
   }
 
+  get camera() {
+    return this.#camera !== null;
+  }
+
+  async setCamera(on: boolean) {
+    if (!on) return this.#stopCamera();
+    if (this.#camera || this.#idle) return;
+    if (this.status === "connected" && !this.#current?.cameras) {
+      this.error = OLD_NODE;
+      return;
+    }
+    const camera: Camera = { track: null, id: "" };
+    this.#camera = camera;
+    let track: MediaStreamTrack;
+    try {
+      track = await openCamera(this.audio.camera);
+    } catch (error) {
+      if (this.#camera === camera) await this.#stopCamera(explainCamera(error));
+      return;
+    }
+    if (this.#camera !== camera) return track.stop(); // turned off again, or we hung up
+    camera.track = track;
+    track.contentHint = QUALITY.large.hint;
+    // Another camera may show something else, so we don't switch to one by ourselves.
+    track.onended = () => {
+      if (this.#camera === camera)
+        void this.#stopCamera("The camera stopped. It was unplugged, or another app took it.");
+    };
+    if (this.status === "connected") await this.#publishCamera(camera); // or connecting does it
+  }
+
+  async #publishCamera(camera: Camera) {
+    const generation = this.#generation;
+    const stale = () => generation !== this.#generation;
+    if (!this.#current?.cameras) return this.#stopCamera(OLD_NODE);
+    try {
+      await this.#filming(async () => {
+        if (stale() || this.#camera !== camera) return;
+        const slot = await this.#publish("camera", camera.track, null, "large");
+        if (stale()) return;
+        if (this.#camera !== camera) return this.#release(slot); // turned off meanwhile
+        camera.id = slot.id;
+        this.streams = { ...this.streams, [slot.id]: new MediaStream([camera.track!]) };
+      });
+    } catch (error) {
+      if (!stale() && this.#camera === camera) await this.#stopCamera(explainCamera(error));
+    }
+  }
+
+  async #stopCamera(problem = "") {
+    const camera = this.#camera;
+    if (!camera) return;
+    camera.track?.stop(); // before anything that takes time, so that its light goes off
+    this.#camera = null;
+    if (problem) this.error = problem;
+    const { [camera.id]: _, ...rest } = this.streams;
+    this.streams = rest;
+    await this.#filming(async () => {
+      const slot = this.#slots.find((s) => s.id === camera.id);
+      if (slot) await this.#release(slot);
+    });
+  }
+
   /** Ends a share and makes its slot available for the next. */
   async #release(slot: Slot) {
     await App.CallUnpublish(slot.id).catch(() => {});
@@ -874,6 +1003,12 @@ class Call implements CallEngine {
     if (owner) this.#adjust(owner.key);
   }
 
+  setView(view: string) {
+    if (view === this.#view) return;
+    this.#view = view;
+    this.#sendStatus();
+  }
+
   // Requests to Go can overtake each other, so these go one at a time, each with
   // the newest list.
   #sendWatching() {
@@ -903,7 +1038,7 @@ class Call implements CallEngine {
 
   #sendStatus() {
     void this.#requesting(async () => {
-      if (this.status === "connected") await App.CallStatus(this.muted, this.deafened);
+      if (this.status === "connected") await App.CallStatus(this.muted, this.deafened, this.#view);
     }).catch(() => {});
   }
 
@@ -921,7 +1056,8 @@ class Call implements CallEngine {
     for (const participant of this.#participants()) {
       if (participant.key !== key) continue;
       for (const { id, kind } of participant.shares) {
-        const hidden = kind === "screen" && !this.watching.includes(id);
+        // Cameras have no sound. If one does, whoever sends it is up to something.
+        const hidden = kind === "camera" || (kind === "screen" && !this.watching.includes(id));
         const playing = this.#entries(id, key);
         const direct = this.#peers.get(key)?.incoming.get(id) ?? [];
         for (const entry of [...(this.#incoming.get(id) ?? []), ...direct]) {
@@ -943,13 +1079,17 @@ class Call implements CallEngine {
           void player?.setOutput(this.audio.output);
       }
     }
-    const { output: _, ...capture } = settings;
+    if (this.camera && this.audio.camera !== before.camera) {
+      await this.setCamera(false);
+      await this.setCamera(true);
+    }
+    const { output: _, camera: __, ...capture } = settings;
     if (Object.keys(capture).length > 0 && this.status !== "idle") await this.#replaceMic();
   }
 
   async devices() {
     const all = (await navigator.mediaDevices?.enumerateDevices()) ?? [];
-    // Names and ids stay hidden until the microphone has been allowed once.
+    // Names and ids stay hidden until the microphone or camera has been allowed once.
     const usable = all.filter((d) => d.deviceId !== "");
     return {
       inputs: usable.filter((d) => d.kind === "audioinput"),
@@ -957,6 +1097,7 @@ class Call implements CallEngine {
         "setSinkId" in HTMLMediaElement.prototype
           ? usable.filter((d) => d.kind === "audiooutput")
           : [],
+      cameras: usable.filter((d) => d.kind === "videoinput"),
     };
   }
 
@@ -1049,12 +1190,14 @@ class Call implements CallEngine {
     for (const pc of this.#connections) {
       const total = { up: 0, down: 0, received: 0, lost: 0 };
       const used = !this.direct || (pc !== this.#pub && pc !== this.#sub);
+      const film = this.#camera?.track;
+      const filmed = film && pc.getTransceivers().find((t) => t.sender.track === film)?.mid;
       for (const report of (await pc.getStats()).values()) {
         if (report.type === "candidate-pair" && report.nominated && report.currentRoundTripTime) {
           if (used) rtt = Math.max(rtt, report.currentRoundTripTime * 1000);
         } else if (report.type === "outbound-rtp") {
           total.up += report.bytesSent;
-          if (!used || !this.sharing.length) continue;
+          if (!used || !this.sharing.length || (filmed && report.mid === filmed)) continue;
           if (report.qualityLimitationReason === "bandwidth") held = "upload";
           else if (report.qualityLimitationReason === "cpu") held ||= "computer";
         } else if (report.type === "remote-inbound-rtp") {

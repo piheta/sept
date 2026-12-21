@@ -11,20 +11,12 @@
     /** Public key of whoever shares it. */
     owner: string;
     small?: boolean;
-    focused?: boolean;
     filled?: boolean;
-    onfocus?: () => void;
+    /** Makes it large. */
+    onpick?: (e: MouseEvent) => void;
     onfill?: () => void;
   };
-  let {
-    id,
-    owner,
-    small = false,
-    focused = false,
-    filled = false,
-    onfocus,
-    onfill,
-  }: Props = $props();
+  let { id, owner, small = false, filled = false, onpick, onfill }: Props = $props();
 
   const own = $derived(call.sharing.includes(id));
   const watching = $derived(call.watching.includes(id));
@@ -50,6 +42,7 @@
         muted
         aria-label={name}
         onloadeddata={() => (shown = stream)}
+        ondblclick={onfill}
         {@attach (node) => {
           node.srcObject = stream;
           return () => (node.srcObject = null);
@@ -62,13 +55,12 @@
       </p>
     {/if}
 
-    {#if onfocus}
+    {#if onpick}
       <button
         type="button"
-        class="absolute inset-0 rounded-md"
-        aria-label="{focused ? 'Show all screens' : 'Focus'}: {name}"
-        onclick={onfocus}
-        ondblclick={onfill}
+        class="absolute inset-0 rounded-[inherit]"
+        aria-label="Make larger: {name}"
+        onclick={onpick}
       ></button>
     {/if}
 
@@ -106,7 +98,10 @@
     <button
       type="button"
       class="flex size-full flex-col items-center justify-center gap-1 pb-4 text-[0.82rem] font-semibold text-gray-200 hover:bg-white/5"
-      onclick={() => call.watch(id)}
+      onclick={(e) => {
+        call.watch(id);
+        onpick?.(e);
+      }}
     >
       <Avatar id={owner} size="1.75rem" />
       Watch

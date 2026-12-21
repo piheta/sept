@@ -29,6 +29,9 @@ released, and what to keep in mind while doing it.
   - Make new protocol fields and frame types optional. Nodes from 0.1.3 on log
     frames they don't know at debug level and carry on, and `encoding/json`
     skips unknown fields.
+  - When an app has to know what its node can do, have the node say so in
+    `Ready`, as `cameras` does. Nodes up to 0.3 refuse cameras, and the app
+    explains that instead of trying. Older apps don't show cameras.
   - Release notes say which side needs the new version.
 - **Look and feel.** Keep the original minimal, translucent design:
   - one sidebar with three icon tabs (people, servers, settings)
@@ -85,7 +88,12 @@ released, and what to keep in mind while doing it.
   members fill the gap from each other by comparing digests. A node uses one
   port, 7378, for TCP and UDP.
 - **Calls** go through the node's SFU. The page encrypts sound and video again,
-  with keys from `App.MediaKey`, so the node only forwards them.
+  with keys from `App.MediaKey`, so the node only forwards them. People choose
+  which screens they receive. Cameras come by themselves, but only while their
+  tile is on screen. A camera is never turned on without a click, and its track
+  stops before anything else when it's turned off or the call ends. Each app says
+  which cameras it shows large (`View` in `proto.Status`), and people send theirs
+  only as sharp as that needs.
 - **Direct connections** are a setting, off by default, because they show your
   IP address to the other members. The node introduces members who both allow
   them, and relays otherwise. There are no outside STUN servers.
@@ -174,7 +182,8 @@ Use this for anything visual, without Go:
 2. Open `http://localhost:9331/?mock`.
 
 Other states: `?mock=welcome`, `empty`, `direct` and `broken`. In the console,
-`mock.incoming(server, channel, who, text)` plays someone else writing, and
+`mock.incoming(server, channel, who, text)` plays someone else writing,
+`mock.filming(who, on)` turns someone's camera on or off, and
 `mock.updating({...})` plays an update.
 
 Take screenshots with Playwright's headless Chromium:
@@ -213,6 +222,8 @@ For calls:
   `--use-fake-device-for-media-stream`.
 - Run a second person in WebKit to catch differences between engines.
 - To see that video arrives, count frames with `getVideoPlaybackQuality()`.
+- WebKit doesn't have those flags. Replace `getUserMedia` in its page before
+  anything else runs, so that it can't open the real microphone or camera.
 
 ### On the maintainer's Mac
 
@@ -307,4 +318,4 @@ apps don't offer.
 
 There is no Apple Developer ID and no Windows certificate. macOS and Windows warn
 the first time someone opens Sept (the README explains what to do), and macOS
-may ask again for the microphone and the screen after an update.
+may ask again for the microphone, the camera and the screen after an update.

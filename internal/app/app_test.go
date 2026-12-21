@@ -18,6 +18,7 @@ import (
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/node"
 	"github.com/piheta/sept/internal/proto"
+	"github.com/piheta/sept/internal/sfu"
 	"github.com/piheta/sept/internal/store"
 )
 
@@ -27,6 +28,7 @@ type testNode struct {
 	addr  string
 	dir   string
 	token string
+	media *sfu.SFU // nil if it doesn't carry calls
 	stop  func()
 }
 
@@ -49,7 +51,7 @@ func (n *testNode) start() {
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	h, err := node.New(node.Config{Dir: n.dir, Token: n.token})
+	h, err := node.New(node.Config{Dir: n.dir, Token: n.token, SFU: n.media})
 	if err != nil {
 		n.t.Fatal(err)
 	}

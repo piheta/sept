@@ -13,7 +13,7 @@ const MISSING = 2_000;
 /** How long we keep a connection that we give up, so that both sides can switch to the node. */
 const PARTING = 2_500;
 
-/** More screens than anyone shares at once. */
+/** More screens and cameras than anyone shares at once. */
 const MAX_LINES = 10;
 
 /**
@@ -26,7 +26,7 @@ const inOrder = queue();
 interface News {
   /** The ids of the sender's slots, in the order of the lines. */
   lines: string[];
-  /** The screens the sender wants to see, from anyone. */
+  /** The screens and cameras the sender wants to see, from anyone. */
   watching: string[];
   /** Whether to play what comes over this connection, or what comes from the node. */
   listen: boolean;
@@ -65,12 +65,12 @@ export interface Host {
  * The connection to the web view of one other person in the call, without the
  * node in between. The two apps carry its packets, see OpenTunnel in Go.
  *
- * It has a line for the microphone and one for every screen, in both directions.
+ * It has a line for the microphone and one for every screen and camera, in both directions.
  * They are all set up in advance, so most changes only take a message. If it
  * breaks, it keeps trying again until it's closed.
  */
 export class Peer {
-  /** Their microphone and screens by share id, also while they don't send them. */
+  /** Their microphone, screens and camera by share id, also while they don't send them. */
   readonly incoming = new Map<string, Incoming[]>();
   pc: RTCPeerConnection | null = null;
   news: News | null = null;

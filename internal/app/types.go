@@ -46,6 +46,7 @@ type Participant struct {
 	Key      string  `json:"key"`
 	Muted    bool    `json:"muted"`
 	Deafened bool    `json:"deafened"`
+	View     string  `json:"view"` // the camera they show large, "all", or ""
 	Shares   []Share `json:"shares"`
 }
 
@@ -71,6 +72,7 @@ type Server struct {
 	Owner    bool      `json:"owner"`
 	Online   bool      `json:"online"`
 	NodeUp   bool      `json:"nodeUp"`
+	Cameras  bool      `json:"cameras"` // false while the node is too old to carry them
 	Channels []Channel `json:"channels"`
 	Members  []Member  `json:"members"`
 	Calls    []Call    `json:"calls"`

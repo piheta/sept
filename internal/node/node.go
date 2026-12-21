@@ -35,6 +35,7 @@ import (
 const (
 	maxRoomsPerSession = 200
 	maxPerCall         = 25
+	maxView            = 64 // the id of a share
 	authTimeout        = 10 * time.Second
 
 	// Together these keep the list of a room's members within one frame.
@@ -236,7 +237,7 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 
 	ready := proto.Ready{Session: s.id, Storage: n.backlog.id, Files: ticket}
 	if n.cfg.SFU != nil {
-		ready.Addrs = n.cfg.SFU.Addrs()
+		ready.Addrs, ready.Cameras = n.cfg.SFU.Addrs(), true
 	}
 	s.send(proto.TReady, ready)
 	go s.write(ctx, ws, n.cfg.pingEvery)
@@ -449,6 +450,9 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 		})
 	case proto.TStatus:
 		return with(f, func(d proto.Status) error {
+			if len(d.View) > maxView {
+				return errors.New("bad view")
+			}
 			n.mu.Lock()
 			defer n.mu.Unlock()
 			s.status = d
@@ -649,7 +653,7 @@ func (r *room) describeCalls(name string) proto.Calls {
 		c := proto.Call{ID: id}
 		for _, s := range r.calls[id].participants {
 			c.Participants = append(c.Participants, proto.Participant{
-				Session: s.id, Key: s.key, Muted: s.status.Muted, Deafened: s.status.Deafened,
+				Session: s.id, Key: s.key, Muted: s.status.Muted, Deafened: s.status.Deafened, View: s.status.View,
 				Shares: append([]proto.Share{}, s.shares...),
 			})
 		}
@@ -729,12 +733,20 @@ func (n *Node) peer(s *session) (*sfu.Peer, error) {
 }
 
 func (n *Node) publish(s *session, d proto.Share) error {
-	if d.Kind != proto.KindMic && d.Kind != proto.KindScreen {
+	if d.Kind != proto.KindMic && d.Kind != proto.KindScreen && d.Kind != proto.KindCamera {
 		return errors.New("unknown kind of share")
 	}
 	peer, err := n.peer(s)
 	if err != nil {
 		return err
+	}
+	if d.Kind == proto.KindCamera {
+		n.mu.Lock()
+		another := slices.ContainsFunc(s.shares, func(v proto.Share) bool { return v.Kind == d.Kind && v.ID != d.ID })
+		n.mu.Unlock()
+		if another {
+			return errors.New("only one camera each")
+		}
 	}
 	if err := peer.Publish(d.ID, d.Kind == proto.KindMic); err != nil {
 		return err

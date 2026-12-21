@@ -31,6 +31,9 @@
           {:else if person.muted}
             <Icon name="mic-off" /><span class="sr-only">Muted</span>
           {/if}
+          {#if person.shares.some((s) => s.kind === "camera")}
+            <Icon name="video" /><span class="sr-only">Camera on</span>
+          {/if}
           {#if person.shares.some((s) => s.kind === "screen")}
             <Icon name="monitor" class="text-bad" /><span class="sr-only">Sharing a screen</span>
           {/if}

@@ -80,6 +80,7 @@ type link struct {
 	storage string   // its database
 	session string   // us
 	addrs   []string // where it can tell us our own address, see whereabouts
+	cameras bool     // it carries them, which nodes up to 0.3 don't
 }
 
 // server is the live state of a server, guarded by App.mu.
@@ -305,7 +306,8 @@ func (a *App) GetState() (State, error) {
 			continue
 		}
 		out := Server{
-			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s), NodeUp: s.caughtUp,
+			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s),
+			NodeUp: s.caughtUp, Cameras: !s.caughtUp || s.link.cameras,
 			Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
 		}
 		if v.Peer != "" {
@@ -361,7 +363,7 @@ func (a *App) describeCall(s *server, channel string) Call {
 			continue
 		}
 		for _, p := range c.Participants {
-			v := Participant{Session: p.Session, Key: p.Key, Muted: p.Muted, Deafened: p.Deafened, Shares: []Share{}}
+			v := Participant{Session: p.Session, Key: p.Key, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Shares: []Share{}}
 			for _, s := range p.Shares {
 				v.Shares = append(v.Shares, Share(s))
 			}
@@ -382,7 +384,7 @@ func (a *App) describeCall(s *server, channel string) Call {
 	for _, key := range keys {
 		if p := others[key]; p.Channel == channel && !listed[key] {
 			out.Participants = append(out.Participants, Participant{
-				Session: p.Session, Key: key, Muted: p.Muted, Deafened: p.Deafened, Shares: slices.Clone(p.Shares),
+				Session: p.Session, Key: key, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Shares: slices.Clone(p.Shares),
 			})
 		}
 	}
@@ -916,6 +918,13 @@ func (a *App) CallAnswer(sdp string) error {
 }
 
 func (a *App) CallPublish(id, kind string) error {
+	a.mu.Lock()
+	s := a.servers[a.call]
+	refused := kind == proto.KindCamera && s != nil && !s.link.cameras
+	a.mu.Unlock()
+	if refused {
+		return errors.New("this server's node is too old for cameras")
+	}
 	return a.inPart(proto.TPublish, proto.Share{ID: id, Kind: kind}, func(p *presence) {
 		if share := (Share{ID: id, Kind: kind}); !slices.Contains(p.Shares, share) {
 			p.Shares = append(slices.Clone(p.Shares), share)
@@ -933,8 +942,8 @@ func (a *App) CallWatch(ids []string) error {
 	return a.inCall(proto.TWatch, proto.Watch{IDs: ids})
 }
 
-func (a *App) CallStatus(muted, deafened bool) error {
-	return a.inPart(proto.TStatus, proto.Status{Muted: muted, Deafened: deafened}, func(p *presence) {
-		p.Muted, p.Deafened = muted, deafened
+func (a *App) CallStatus(muted, deafened bool, view string) error {
+	return a.inPart(proto.TStatus, proto.Status{Muted: muted, Deafened: deafened, View: view}, func(p *presence) {
+		p.Muted, p.Deafened, p.View = muted, deafened, view
 	})
 }

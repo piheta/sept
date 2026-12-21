@@ -5,7 +5,16 @@ import { backend, call } from "./services";
 import { play } from "./sounds";
 import { serversInOrder } from "./order.svelte";
 import { load, save } from "./storage";
-import type { ChannelKind, Events, Member, Message, Profile, Server, State } from "./types";
+import type {
+  ChannelKind,
+  Events,
+  Member,
+  Message,
+  Participant,
+  Profile,
+  Server,
+  State,
+} from "./types";
 
 export type SettingsSection =
   "profile" | "audio" | "connection" | "notifications" | "shortcuts" | "updates";
@@ -123,6 +132,12 @@ class App {
 
   #typing = $state<Record<string, number>>({});
   #autoWatch = "";
+  /** Whose cameras we don't want to receive, for as long as the call lasts. */
+  hiddenCameras = $state<string[]>([]);
+  /** The screen or camera that we want large, or "". */
+  picked = $state("");
+  /** Whether we want everything the same size. Otherwise shared screens are larger. */
+  even = $state(false);
 
   /** Servers and private chats. */
   #all = $derived(this.snapshot?.servers ?? []);
@@ -529,6 +544,9 @@ class App {
     this.open(server, channel);
     if (call.status !== "idle" && call.server === server && call.channel === channel) return;
     this.#autoWatch = `${server}/${channel}`;
+    this.hiddenCameras = [];
+    this.picked = "";
+    this.even = false;
     await this.attempt("Couldn't join the call", () => call.join(server, channel));
     this.#maybeWatch();
   }
@@ -558,6 +576,20 @@ class App {
     for (const id of call.sharing) {
       void this.attempt("Couldn't stop sharing", () => call.stopShare(id));
     }
+  }
+
+  toggleCamera() {
+    void this.attempt("Couldn't turn on the camera", () => call.setCamera(!call.camera));
+  }
+
+  /** The id of someone's camera, or "" if it's off or we hide it. */
+  cameraOf({ key, shares }: Participant) {
+    const camera = shares.find((s) => s.kind === "camera");
+    return camera && !this.hiddenCameras.includes(key) ? camera.id : "";
+  }
+
+  hideCamera(key: string, hide: boolean) {
+    this.hiddenCameras = this.hiddenCameras.filter((k) => k !== key).concat(hide ? key : []);
   }
 
   toggleMute() {

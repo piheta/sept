@@ -3,9 +3,9 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
 A more private messenger for a group of friends: servers with text and voice
-channels, calls where several people can share their screens, and private
-messages. There are no accounts, your messages are kept on your own devices, and
-the node that relays them can't read them.
+channels, calls with cameras and shared screens, and private messages. There are
+no accounts, your messages are kept on your own devices, and the node that
+relays them can't read them.
 
 Website and download: [sept.chat](https://sept.chat)
 
@@ -70,9 +70,12 @@ hand.
   does see IP addresses, public keys and when people are online. If it loses its
   data, members restore the history from each other, though not the files.
 - **Calls** go through the node, so you upload each screen once no matter how
-  many people watch. You only receive the screens you choose to watch. Sound and
-  video are encrypted a second time inside the app, so the node only forwards
-  them.
+  many people watch. You only receive the screens you choose to watch. Cameras
+  show by themselves, but you only receive those you can see at the moment, and
+  you can hide someone's in their menu. Click a screen or a camera to make it
+  large, and the background to give everything the same size. Your own camera is
+  off until you turn it on in a call. Sound and video are encrypted a second
+  time inside the app, so the node only forwards them.
 - **Direct connections** are off until you turn them on under Settings →
   Connection. Two members who both did that reach each other without the node:
   with messages, files, and calls of up to four people who all allow it. The
@@ -88,8 +91,8 @@ hand.
 - Deleted and edited messages disappear from view, but the signed originals stay
   in everyone's database. So do earlier pictures and texts of profiles.
 - With direct connections on, the members of your servers can see your IP
-  address. Otherwise only the node does. And you upload a screen once for each
-  person who watches.
+  address. Otherwise only the node does. And you upload a screen or your camera
+  once for each person who watches.
 - The messages and files on your device are not encrypted. Use disk encryption.
 - A file nobody else opened within 30 days is only on the device it came from.
 - If you lose your device, you lose your identity. There is no recovery yet.
@@ -161,10 +164,14 @@ may use the node, with `:443` at the end if that is the port of the proxy.
 The node turns down logins meant for another name than `-host`, which stops other
 nodes from passing on logins they received.
 
-Forwarding a screen takes about 5 Mbit/s of upload per viewer. Messages take up
-at most 4 GB of disk space and files 8 GB, of which a single server can use 64 MB
-and 1 GB. The oldest make room for new ones. Each app can send about 4 MB/s of
-messages.
+Forwarding a screen takes about 5 Mbit/s of upload per viewer. A camera takes up
+to 1 Mbit/s, 0.35 in calls of more than four people, and 0.15 while everyone only
+shows it small, below a shared screen. With ten cameras on, that is up to 32
+Mbit/s, and up to 6 more for each one that someone makes large.
+
+Messages take up at most 4 GB of disk space and files 8 GB, of which a single
+server can use 64 MB and 1 GB. The oldest make room for new ones. Each app can
+send about 4 MB/s of messages.
 
 One person can add a quarter of that space at once, and as much again over 30
 days. The node tells people apart by their address on the internet, or by their

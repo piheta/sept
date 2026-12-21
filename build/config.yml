@@ -5,7 +5,7 @@ version: '3'
 
 # This information is used to generate the build assets. After updating them, put
 # the NS...UsageDescription keys back into both Info.plist files: without those,
-# macOS kills the app as soon as it asks for the microphone.
+# macOS kills the app as soon as it asks for the microphone or a camera.
 info:
   companyName: "Sept"
   productName: "Sept"

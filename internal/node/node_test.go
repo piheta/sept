@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/proto"
+	"github.com/piheta/sept/internal/sfu"
 )
 
 func start(t *testing.T, cfg Config) (n *Node, addr string) {
@@ -700,6 +702,51 @@ func TestFlood(t *testing.T) {
 		got++
 	}
 	t.Logf("Bob got %d of Mallory's messages", got)
+}
+
+// Everyone can have one camera on at a time, and apps can tell which nodes allow it.
+func TestCamera(t *testing.T) {
+	free, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Close()
+	media, err := sfu.New(sfu.Config{Port: free.LocalAddr().(*net.UDPAddr).Port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { media.Close() })
+	_, addr := start(t, Config{SFU: media})
+	alice, hello := dial(t, addr)
+	id := newIdentity(t)
+	alice.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	if !next[proto.Ready](alice, proto.TReady).Cameras {
+		t.Error("the node doesn't say that it carries cameras")
+	}
+	alice.join("room")
+	alice.send(proto.TCallJoin, proto.CallJoin{Room: "room", Call: "lounge"})
+	alice.send(proto.TPublish, proto.Share{ID: "one", Kind: proto.KindCamera})
+	alice.send(proto.TPublish, proto.Share{ID: "two", Kind: proto.KindCamera})
+	alice.send(proto.TPublish, proto.Share{ID: "three", Kind: "hologram"})
+	alice.send(proto.TPublish, proto.Share{ID: "screen", Kind: proto.KindScreen})
+	alice.send(proto.TUnpublish, proto.Unpublish{ID: "one"})
+	alice.send(proto.TPublish, proto.Share{ID: "two", Kind: proto.KindCamera})
+	alice.send(proto.TStatus, proto.Status{View: strings.Repeat("x", maxView+1)})
+	alice.send(proto.TStatus, proto.Status{View: "all"})
+	// Every change is announced, and refusals change nothing.
+	var got []string
+	for len(got) < 6 {
+		for _, c := range next[proto.Calls](alice, proto.TCalls).Calls {
+			var ids []string
+			for _, s := range c.Participants[0].Shares {
+				ids = append(ids, s.ID)
+			}
+			got = append(got, strings.Join(ids, "+")+c.Participants[0].View)
+		}
+	}
+	if want := []string{"", "one", "one+screen", "screen", "screen+two", "screen+twoall"}; !slices.Equal(got, want) {
+		t.Errorf("Alice shared %q, want %q", got, want)
+	}
 }
 
 // drain reads and forgets what an app gets.

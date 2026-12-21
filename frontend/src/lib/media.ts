@@ -1,35 +1,53 @@
 import type { Player } from "./player";
-import type { ShareQuality } from "./types";
+import type { Share, ShareQuality } from "./types";
+
+/** How we send a picture: a screen as its owner chose, a camera as large as others see it. */
+export type Quality = ShareQuality | "large" | "medium" | "small";
 
 export const QUALITY: Record<
-  ShareQuality,
-  { fps: number; kbps: number; hint: string; keep: RTCDegradationPreference }
+  Quality,
+  { fps: number; kbps: number; hint: string; keep: RTCDegradationPreference; lines?: number }
 > = {
   text: { fps: 15, kbps: 4000, hint: "detail", keep: "maintain-resolution" },
   balanced: { fps: 30, kbps: 5000, hint: "detail", keep: "balanced" },
   motion: { fps: 60, kbps: 8000, hint: "motion", keep: "maintain-framerate" },
+  large: { fps: 30, kbps: 1000, hint: "motion", keep: "maintain-framerate", lines: 720 },
+  medium: { fps: 30, kbps: 350, hint: "motion", keep: "maintain-framerate", lines: 360 },
+  small: { fps: 30, kbps: 150, hint: "motion", keep: "maintain-framerate", lines: 180 },
 };
 
-/** Our place for a microphone or a screen, whichever ways it goes to the others. */
+/**
+ * How sharp our camera has to be, by what the others show large (see `view` in
+ * Participant) and how many people share their windows.
+ */
+export function cameraQuality(id: string, views: string[], people: number): Quality {
+  if (views.includes(id)) return "large";
+  if (!views.includes("all") || people > 12) return "small";
+  return people > 4 ? "medium" : "large";
+}
+
+/** Our place for a microphone, a screen or a camera, whichever ways it goes to the others. */
 export interface Slot {
   /** The share's id. */
   readonly id: string;
-  readonly kind: "mic" | "screen";
+  readonly kind: Share["kind"];
   /** Empty. It gives what we send the share's id. */
   readonly stream: MediaStream;
   /** Whether something is being shared in it. After that it's free for the next. */
   busy: boolean;
   video: MediaStreamTrack | null;
   audio: MediaStreamTrack | null;
-  quality: ShareQuality | null;
+  quality: Quality | null;
   /** Where it goes to the node. */
   node: Line | null;
 }
 
-/** The part of a connection that carries one share. Only screens have video. */
+/** The part of a connection that carries one share. Microphones have no video. */
 export interface Line {
   video: RTCRtpTransceiver | null;
   audio: RTCRtpTransceiver;
+  /** What the video is limited to. */
+  quality?: Quality | null;
 }
 
 /** Something we receive. */
@@ -50,27 +68,38 @@ export async function feed(line: Line, slot: Slot | null) {
   if (line.audio.sender.track !== audio) await line.audio.sender.replaceTrack(audio);
   if (line.video && line.video.sender.track !== video) {
     await line.video.sender.replaceTrack(video);
-    if (video && quality) await limit(line.video.sender, quality);
+    line.quality = null;
+  }
+  if (line.video && video && quality && line.quality !== quality) {
+    line.quality = quality;
+    const done = await limit(line.video.sender, quality);
+    if (!done && line.quality === quality) line.quality = null; // the next feed tries again
   }
 }
 
 const limiting = new WeakMap<RTCRtpSender, ReturnType<typeof queue>>();
 
-/** One at a time for each sender: changes that overlap fail. */
-export function limit(sender: RTCRtpSender, quality: ShareQuality) {
+/** One at a time for each sender: changes that overlap fail. Tells whether it worked. */
+export function limit(sender: RTCRtpSender, quality: Quality) {
   let turn = limiting.get(sender);
   if (!turn) limiting.set(sender, (turn = queue()));
   return turn(async () => {
-    const { fps, kbps, keep } = QUALITY[quality];
+    const { fps, kbps, keep, lines } = QUALITY[quality];
+    const { width = 0, height = 0 } = sender.track?.getSettings() ?? {};
     const params = sender.getParameters();
     params.degradationPreference = keep;
     for (const encoding of params.encodings) {
       encoding.maxBitrate = kbps * 1000;
       encoding.maxFramerate = fps;
+      if (lines) encoding.scaleResolutionDownBy = Math.max(1, Math.min(width, height) / lines);
     }
-    await sender.setParameters(params).catch((error) => {
+    try {
+      await sender.setParameters(params);
+      return params.encodings.length > 0;
+    } catch (error) {
       if (sender.transport?.state !== "closed") console.warn("limit share", error);
-    });
+      return false;
+    }
   });
 }
 

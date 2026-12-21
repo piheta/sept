@@ -58,6 +58,17 @@ function incoming(s: string, channel: string, who: string, text: string) {
   });
 }
 
+/** Turns someone's camera on or off, in the calls they are in. */
+function filming(who: string, on = true) {
+  const { key } = people[who];
+  for (const p of state.servers.flatMap((s) => s.calls.flatMap((c) => c.participants))) {
+    if (p.key !== key) continue;
+    p.shares = p.shares.filter((s) => s.kind !== "camera");
+    if (on) p.shares.push({ id: `${p.session}-camera`, kind: "camera" });
+  }
+  changed();
+}
+
 let nextId = 1;
 
 const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", done: 0, fixed: false };
@@ -176,6 +187,7 @@ export const backend: Backend = {
       owner: true,
       online: true,
       nodeUp: true,
+      cameras: true,
       channels: [general, voice],
       members: [{ ...state.me!, online: true, owner: true, direct: false }],
       calls: [],
@@ -385,4 +397,4 @@ export const backend: Backend = {
 };
 
 // Lets tests and the console play other people.
-Object.assign(window, { mock: { incoming, emit, state, changed, people, updating } });
+Object.assign(window, { mock: { incoming, emit, state, changed, people, updating, filming } });

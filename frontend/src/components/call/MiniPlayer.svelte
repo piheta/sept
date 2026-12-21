@@ -5,15 +5,24 @@
   import ScreenTile from "./ScreenTile.svelte";
 
   let hidden = $state("");
-  const id = $derived(call.watching.find((w) => call.streams[w]) ?? "");
-  const owner = $derived(app.callPeople.find((p) => p.shares.some((s) => s.id === id))?.key ?? "");
+  const screens = $derived(
+    app.callPeople.flatMap((p) =>
+      p.shares.filter((s) => s.kind === "screen").map((s) => ({ id: s.id, owner: p.key })),
+    ),
+  );
+  const { id, owner } = $derived(
+    screens.find((s) => call.watching.includes(s.id) && call.streams[s.id]) ?? {
+      id: "",
+      owner: "",
+    },
+  );
 </script>
 
 {#if id && owner && hidden !== id}
   <div
     class="absolute top-16 right-2 z-10 aspect-video w-56 max-w-[45%] animate-appear rounded-lg shadow-[var(--float)] ring-1 ring-white/10 short:hidden"
   >
-    <ScreenTile {id} {owner} small onfocus={() => app.open(call.server, call.channel)} />
+    <ScreenTile {id} {owner} small onpick={() => app.open(call.server, call.channel)} />
     <IconButton
       icon="x"
       label="Hide preview"

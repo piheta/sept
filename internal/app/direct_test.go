@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"net"
 	"os"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/piheta/sept/internal/direct"
+	"github.com/piheta/sept/internal/sfu"
 	"github.com/piheta/sept/internal/store"
 )
 
@@ -238,7 +240,7 @@ func TestDirectCall(t *testing.T) {
 	if err := alice.CallPublish("mic-1", "mic"); err != nil {
 		t.Fatal(err)
 	}
-	if err := alice.CallStatus(true, false); err != nil {
+	if err := alice.CallStatus(true, false, "camera-2"); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range []*testApp{alice, bob} {
@@ -248,7 +250,7 @@ func TestDirectCall(t *testing.T) {
 				return false
 			}
 			return slices.ContainsFunc(calls[0].Participants, func(p Participant) bool {
-				return p.Key == alice.id.Key() && p.Muted && len(p.Shares) == 1 && p.Shares[0].ID == "mic-1"
+				return p.Key == alice.id.Key() && p.Muted && p.View == "camera-2" && len(p.Shares) == 1 && p.Shares[0].ID == "mic-1"
 			})
 		})
 	}
@@ -271,6 +273,65 @@ func TestDirectCall(t *testing.T) {
 		calls := alice.state(server).Calls
 		return len(calls) == 1 && len(calls[0].Participants) == 1
 	})
+}
+
+// A camera goes through nodes that carry them. With an older one the app says so,
+// and the rest of the call goes on. Without a node there is nothing to wait for.
+func TestCamera(t *testing.T) {
+	n := startNode(t, "") // without calls, so it says as little about cameras as an old one
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("The Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+	if s := alice.state(server); !s.NodeUp || s.Cameras {
+		t.Errorf("with an old node: up = %v, cameras = %v", s.NodeUp, s.Cameras)
+	}
+	n.stop()
+	eventually(t, "the node is gone", func() bool { return !alice.state(server).NodeUp })
+	if !alice.state(server).Cameras {
+		t.Error("no cameras without a node")
+	}
+
+	port := must(net.ResolveUDPAddr("udp", n.addr))(t).Port
+	n.media = must(sfu.New(sfu.Config{Port: port}))(t)
+	t.Cleanup(func() { n.media.Close() })
+	n.start()
+	eventually(t, "the node is back", func() bool { return alice.state(server).NodeUp && bob.state(server).NodeUp })
+	if !alice.state(server).Cameras {
+		t.Error("no cameras with a new node")
+	}
+	var lounge string
+	for _, c := range alice.state(server).Channels {
+		if c.Kind == "voice" {
+			lounge = c.ID
+		}
+	}
+	if err := alice.CallJoin(server, lounge); err != nil {
+		t.Fatal(err)
+	}
+	shares := func() (out []string) {
+		for _, c := range bob.state(server).Calls {
+			for _, s := range c.Participants[0].Shares {
+				out = append(out, s.Kind+" "+s.ID)
+			}
+		}
+		return out
+	}
+	if err := alice.CallPublish("one", "camera"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Bob sees the camera", func() bool { return slices.Equal(shares(), []string{"camera one"}) })
+	if err := alice.CallUnpublish("one"); err != nil {
+		t.Fatal(err)
+	}
+
+	alice.locked(func() { alice.servers[server].link.cameras = false })
+	if err := alice.CallPublish("two", "camera"); err == nil {
+		t.Error("an old node got a camera")
+	}
+	if err := alice.CallPublish("three", "screen"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Bob sees only the screen", func() bool { return slices.Equal(shares(), []string{"screen three"}) })
 }
 
 // Nobody can make someone connect in the name of someone else, or learn their

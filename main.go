@@ -140,6 +140,7 @@ func main() {
 		// own prompt, which would otherwise come up for every call.
 		Permissions: map[application.PermissionType]application.Permission{
 			application.PermissionMicrophone: application.PermissionAllow,
+			application.PermissionCamera:     application.PermissionAllow,
 		},
 	})
 

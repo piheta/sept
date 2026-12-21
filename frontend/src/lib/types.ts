@@ -40,13 +40,15 @@ export interface Member {
   direct: boolean;
 }
 
-/** One published microphone or screen. `id` is what you pass to `watch`. */
+/** One published microphone, screen or camera. `id` is what you pass to `watch`. */
 export interface Share {
   id: string;
-  kind: "mic" | "screen";
+  kind: "mic" | "screen" | "camera";
 }
 
 export interface Participant {
+  /** The id of the camera they show large, "all" if everyone's have the same size, or "". */
+  view: string;
   /** Unique per connection; `key` identifies the person. */
   session: string;
   key: string;
@@ -83,6 +85,8 @@ export interface Server {
   online: boolean;
   /** True while connected to the node. */
   nodeUp: boolean;
+  /** False while the node is too old to carry cameras. */
+  cameras: boolean;
   channels: Channel[];
   members: Member[];
   calls: Call[];
@@ -279,6 +283,8 @@ export type ShareQuality = "text" | "balanced" | "motion";
 export interface AudioSettings {
   input: string;
   output: string;
+  /** Not audio, but chosen in the same place. */
+  camera: string;
   noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGain: boolean;
@@ -311,12 +317,14 @@ export interface CallEngine {
   readonly deafened: boolean;
   /** By participant session, including our own. */
   readonly speaking: Record<string, boolean>;
-  /** Playing screens by share id, our own included. */
+  /** Playing screens and cameras by share id, our own included. */
   readonly streams: Record<string, MediaStream>;
-  /** Ids of other people's screens we asked to receive. */
+  /** Ids of other people's screens and cameras we asked to receive. */
   readonly watching: string[];
   /** Ids of the screens we are sharing. */
   readonly sharing: string[];
+  /** Whether our camera is on, or about to be. */
+  readonly camera: boolean;
   readonly stats: CallStats;
   /** Whether sound and video go straight from person to person, without the node. */
   readonly direct: boolean;
@@ -331,8 +339,12 @@ export interface CallEngine {
   /** Opens the system picker. Resolves quietly if the user cancels. */
   share(quality: ShareQuality): Promise<void>;
   stopShare(id: string): Promise<void>;
+  /** Off at the start of every call. What goes wrong ends up in `error`. */
+  setCamera(on: boolean): Promise<void>;
   watch(id: string): void;
   unwatch(id: string): void;
+  /** Says which cameras we show large, so that they are sent sharper. See Participant. */
+  setView(view: string): void;
 
   /** 0 to 2, where 1 is normal. Remembered per person. */
   volume(key: string): number;
@@ -340,7 +352,7 @@ export interface CallEngine {
 
   readonly audio: AudioSettings;
   setAudio(settings: Partial<AudioSettings>): Promise<void>;
-  devices(): Promise<{ inputs: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }>;
+  devices(): Promise<Record<"inputs" | "outputs" | "cameras", MediaDeviceInfo[]>>;
 
   dismissError(): void;
 }

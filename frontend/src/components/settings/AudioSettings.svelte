@@ -6,11 +6,12 @@
 
   let inputs = $state.raw<MediaDeviceInfo[]>([]);
   let outputs = $state.raw<MediaDeviceInfo[]>([]);
+  let cameras = $state.raw<MediaDeviceInfo[]>([]);
 
   async function refresh() {
     await app.attempt(
-      "Couldn't list audio devices",
-      async () => ({ inputs, outputs } = await call.devices()),
+      "Couldn't list your devices",
+      async () => ({ inputs, outputs, cameras } = await call.devices()),
     );
   }
 
@@ -21,10 +22,10 @@
   });
 
   const set = (settings: Partial<AudioSettings>) =>
-    app.attempt("Couldn't change the audio settings", () => call.setAudio(settings));
+    app.attempt("Couldn't change the settings", () => call.setAudio(settings));
 </script>
 
-{#snippet picker(label: string, devices: MediaDeviceInfo[], field: "input" | "output")}
+{#snippet picker(label: string, devices: MediaDeviceInfo[], field: "input" | "output" | "camera")}
   <label class="mb-3 block">
     <span class="mb-1 block text-[0.85rem] text-gray-300">{label}</span>
     <select
@@ -36,13 +37,22 @@
       {#each devices.filter((d) => d.deviceId && d.deviceId !== "default") as device, i (device.deviceId)}
         <option value={device.deviceId}>{device.label || `${label} ${i + 1}`}</option>
       {/each}
+      {#if call.audio[field] && !devices.some((d) => d.deviceId === call.audio[field])}
+        <option value={call.audio[field]}>The one you chose before</option>
+      {/if}
     </select>
   </label>
 {/snippet}
 
 {@render picker("Microphone", inputs, "input")}
 {@render picker("Speakers", outputs, "output")}
+{@render picker("Camera", cameras, "camera")}
 
+{#if !cameras.length}
+  <p class="mb-3 text-[0.84rem] text-gray-400">
+    Your cameras show up here once you have turned one on in a call.
+  </p>
+{/if}
 {#if inputs.length && inputs.every((d) => !d.label)}
   <p class="mb-3 text-[0.84rem] text-gray-400">
     Device names appear once Sept may use your microphone. Join a call to allow it.
