@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { justDropped } from "../../lib/press";
   import Icon from "../ui/Icon.svelte";
 
   type Props = {
@@ -20,14 +21,27 @@
     /** Buttons that appear when the pointer is on the header. */
     actions?: Snippet;
     oncontextmenu?: (e: MouseEvent) => void;
+    /** Lets the section be dragged by its header. */
+    onpointerdown?: (e: PointerEvent) => void;
     /** Rows. Gets whether the section is open, as some rows stay when it isn't. */
     children: Snippet<[boolean]>;
   };
-  let { id, title, dim = false, icon, marks, actions, oncontextmenu, children }: Props = $props();
+  let {
+    id,
+    title,
+    dim = false,
+    icon,
+    marks,
+    actions,
+    oncontextmenu,
+    onpointerdown,
+    children,
+  }: Props = $props();
 
   const open = $derived(!folded[id]);
 
   function toggle() {
+    if (justDropped()) return;
     folded[id] = open;
     save("folded", folded);
   }
@@ -44,6 +58,7 @@
       aria-expanded={open}
       onclick={toggle}
       {oncontextmenu}
+      {onpointerdown}
     >
       {#if icon}
         {@render icon()}

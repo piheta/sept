@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
-  import { arranged, dragChannel } from "../../lib/arrange.svelte";
+  import { arranged, dragChannel, dragServer } from "../../lib/arrange.svelte";
   import { channelMenu, newChannel, serverMenu } from "../../lib/menus";
   import { justDropped } from "../../lib/press";
   import { call } from "../../lib/services";
@@ -24,97 +24,111 @@
   }
 </script>
 
-{#each app.servers as server (server.id)}
-  <Section
-    id={server.id}
-    title={server.name}
-    dim={!server.online}
-    oncontextmenu={(e) => serverMenu(e, server)}
-  >
-    {#snippet icon()}<ServerIcon {server} />{/snippet}
+<!-- Each person can drag servers into the order they like. See arrange.svelte.ts. -->
+<div data-servers>
+  {#each app.servers as server (server.id)}
+    <div
+      data-server={server.id}
+      class="rounded-lg transition-[background-color,box-shadow] duration-150 data-lifted:floating data-lifted:relative data-lifted:z-10"
+    >
+      <Section
+        id={server.id}
+        title={server.name}
+        dim={!server.online}
+        oncontextmenu={(e) => serverMenu(e, server)}
+        onpointerdown={(e) => dragServer(e, server)}
+      >
+        {#snippet icon()}<ServerIcon {server} />{/snippet}
 
-    {#snippet marks(open)}
-      {#if !open}
-        <Marks unread={server.channels.reduce((n, c) => n + c.unread, 0)} mentions={0} />
-      {/if}
-    {/snippet}
-
-    {#snippet actions()}
-      <IconButton
-        icon={server.owner ? "plus" : "user-plus"}
-        label={server.owner ? "New channel" : "Invite people"}
-        size="xs"
-        onclick={() =>
-          server.owner
-            ? newChannel(server, "text")
-            : (app.dialog = { kind: "invite", server: server.id })}
-      />
-      <IconButton
-        icon="more"
-        label="{server.name} options"
-        size="xs"
-        aria-haspopup="menu"
-        onclick={(e) => serverMenu(e, server, true)}
-      />
-    {/snippet}
-
-    {#snippet children(open)}
-      {#if !server.nodeUp}
-        <p class="mb-1 ml-4 text-[0.8rem] break-words text-gray-400" role="status">
-          {#if server.online}
-            The node is down, you're connected directly
-          {:else}
-            Reconnecting
+        {#snippet marks(open)}
+          {#if !open}
+            <Marks unread={server.channels.reduce((n, c) => n + c.unread, 0)} mentions={0} />
           {/if}
-        </p>
-      {/if}
-      <ul class="ml-2" data-channels={server.id}>
-        {#each arranged(server) as channel (channel.id)}
-          {const selected = $derived(isOpen(server, channel))}
-          {const shown = $derived(app.elsewhere(server.id, channel.id))}
-          {const joined = $derived(inCall(server, channel))}
-          {const people = $derived(
-            server.calls.find((c) => c.channel === channel.id)?.participants ?? [],
-          )}
-          {#if open || selected || shown || joined || channel.mentions}
-            <!-- While dragged, the row is lifted above the others. See arrange.svelte.ts. -->
-            <li
-              data-channel={channel.id}
-              class="rounded-md transition-[background-color,box-shadow] duration-150 data-lifted:floating data-lifted:relative data-lifted:z-10"
-            >
-              <Row
-                {selected}
-                {shown}
-                onpointerdown={(e) => dragChannel(e, server, channel, open)}
-                onclick={() => select(server, channel)}
-                oncontextmenu={(e) => channelMenu(e, server, channel)}
-              >
-                <span class="mr-2 flex size-6 shrink-0 items-center justify-center">
-                  <Icon
-                    name={channel.kind === "text" ? "hash" : "volume"}
-                    class={joined ? "text-ok" : "text-gray-400"}
-                  />
-                </span>
-                <span class="truncate">{channel.name}</span>
-                <span class="ml-auto flex shrink-0 items-center pr-1">
-                  <Marks unread={channel.unread} mentions={channel.mentions} />
-                </span>
-              </Row>
-              {#if people.length && open}<VoicePeople {server} {people} />{/if}
-            </li>
-          {/if}
-        {/each}
-      </ul>
-    {/snippet}
-  </Section>
-{/each}
+        {/snippet}
 
+        {#snippet actions()}
+          <IconButton
+            icon={server.owner ? "plus" : "user-plus"}
+            label={server.owner ? "New channel" : "Invite people"}
+            size="xs"
+            onclick={() =>
+              server.owner
+                ? newChannel(server, "text")
+                : (app.dialog = { kind: "invite", server: server.id })}
+          />
+          <IconButton
+            icon="more"
+            label="{server.name} options"
+            size="xs"
+            aria-haspopup="menu"
+            onclick={(e) => serverMenu(e, server, true)}
+          />
+        {/snippet}
+
+        {#snippet children(open)}
+          {#if !server.nodeUp}
+            <p class="mb-1 ml-4 text-[0.8rem] break-words text-gray-400" role="status">
+              {#if server.online}
+                The node is down, you're connected directly
+              {:else}
+                Reconnecting
+              {/if}
+            </p>
+          {/if}
+          <ul class="ml-2" data-channels={server.id}>
+            {#each arranged(server) as channel (channel.id)}
+              {const selected = $derived(isOpen(server, channel))}
+              {const shown = $derived(app.elsewhere(server.id, channel.id))}
+              {const joined = $derived(inCall(server, channel))}
+              {const people = $derived(
+                server.calls.find((c) => c.channel === channel.id)?.participants ?? [],
+              )}
+              {#if open || selected || shown || joined || channel.mentions}
+                <!-- While dragged, the row is lifted above the others. See arrange.svelte.ts. -->
+                <li
+                  data-channel={channel.id}
+                  class="rounded-md transition-[background-color,box-shadow] duration-150 data-lifted:floating data-lifted:relative data-lifted:z-10"
+                >
+                  <Row
+                    {selected}
+                    {shown}
+                    onpointerdown={(e) => dragChannel(e, server, channel, open)}
+                    onclick={() => select(server, channel)}
+                    oncontextmenu={(e) => channelMenu(e, server, channel)}
+                  >
+                    <span class="mr-2 flex size-6 shrink-0 items-center justify-center">
+                      <Icon
+                        name={channel.kind === "text" ? "hash" : "volume"}
+                        class={joined ? "text-ok" : "text-gray-400"}
+                      />
+                    </span>
+                    <span class="truncate">{channel.name}</span>
+                    <span class="ml-auto flex shrink-0 items-center pr-1">
+                      <Marks unread={channel.unread} mentions={channel.mentions} />
+                    </span>
+                  </Row>
+                  {#if people.length && open}<VoicePeople {server} {people} />{/if}
+                </li>
+              {/if}
+            {/each}
+          </ul>
+        {/snippet}
+      </Section>
+    </div>
+  {/each}
+</div>
+
+<!-- Laid out like a server's name, with an empty place for its icon. -->
 <button
   type="button"
   data-row
-  class="mt-2 mb-3 flex w-full items-center rounded-md pl-3 text-left leading-6 text-gray-400 transition-colors hover:text-white"
+  class="mt-2 mb-3 flex w-full items-center rounded-md pl-3 text-left text-[0.84rem] leading-6 font-semibold text-gray-400 transition-colors hover:text-gray-200"
   onclick={() => (app.dialog = { kind: "add-server", tab: "create" })}
 >
-  <Icon name="plus" />
-  <span class="ml-1 truncate">Add a server</span>
+  <span
+    class="flex size-5 shrink-0 items-center justify-center rounded-[22%] border border-dashed border-current text-[0.75rem]"
+  >
+    <Icon name="plus" />
+  </span>
+  <span class="ml-2 truncate">Add a server</span>
 </button>

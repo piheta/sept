@@ -3,6 +3,7 @@ import { Chat } from "./chat.svelte";
 import { plain } from "./markdown";
 import { backend, call } from "./services";
 import { play } from "./sounds";
+import { serversInOrder } from "./order.svelte";
 import { load, save } from "./storage";
 import type { ChannelKind, Events, Member, Message, Profile, Server, State } from "./types";
 
@@ -125,7 +126,8 @@ class App {
 
   /** Servers and private chats. */
   #all = $derived(this.snapshot?.servers ?? []);
-  servers = $derived(this.#all.filter((s) => !s.peer));
+  /** In the order this person put them in. */
+  servers = $derived(serversInOrder(this.#all.filter((s) => !s.peer)));
   /** Private chats, the latest first. */
   chats = $derived(this.#all.filter((s) => s.peer).sort((a, b) => b.latest - a.latest));
   me = $derived(this.snapshot?.me ?? null);

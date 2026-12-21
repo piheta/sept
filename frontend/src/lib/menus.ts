@@ -1,5 +1,5 @@
 import { app, type Pane } from "./app.svelte";
-import { canMove, moveChannel } from "./arrange.svelte";
+import { canMove, canMoveServer, moveChannel, moveServer } from "./arrange.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
 import { shrink, sizes } from "./picture";
 import { copyText } from "./platform";
@@ -47,6 +47,12 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
         () => (app.dialog = { kind: "move-server", server: server.id }),
       ),
     );
+  }
+  if (canMoveServer(server, -1)) {
+    items.push(action("Move up", "arrow-up", () => moveServer(server, -1)));
+  }
+  if (canMoveServer(server, 1)) {
+    items.push(action("Move down", "arrow-down", () => moveServer(server, 1)));
   }
   items.push(
     { type: "line" },
