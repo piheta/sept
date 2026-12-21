@@ -89,10 +89,10 @@
   <div class="drag relative shrink-0 {isMac ? 'h-8.5' : 'h-5'}">
     {#if isMac && !slim}
       <!-- Beside the window buttons, which end 65px in and are centred 19px down. Dark,
-           with a faint light edge below, so it looks pressed into the sidebar. -->
+           with a light edge below, so it looks pressed into the sidebar. -->
       <span
         aria-hidden="true"
-        class="pointer-events-none absolute top-0 left-19 flex h-9.5 items-center font-mono text-[0.8125rem] leading-none font-bold tracking-[-0.02em] text-black/62 [text-shadow:0_1px_0_rgb(255_255_255/0.15)] select-none"
+        class="pointer-events-none absolute top-0 left-19 flex h-9.5 items-center font-mono text-[0.8125rem] leading-none font-bold tracking-[-0.02em] text-black/85 [text-shadow:0_1px_0_rgb(255_255_255/0.28)] select-none"
       >
         // sept
       </span>
