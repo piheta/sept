@@ -57,6 +57,16 @@
     if (last) editing = last.id;
   }
 
+  /** Tells the pane how much sits below the panel, as the composer grows and shrinks. */
+  function measureBelow(node: HTMLElement) {
+    const observer = new ResizeObserver(() => (pane.below = node.offsetHeight));
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      pane.below = 0;
+    };
+  }
+
   function edit(id: string) {
     editing = id;
     if (!id) document.querySelector<HTMLElement>("[aria-label^='Message ']")?.focus();
@@ -95,6 +105,8 @@
     </div>
   {/if}
 </div>
-<div class="h-2 shrink-0"></div>
-{#if server.request}<RequestBar chat={server} name={title} />{/if}
-<Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
+<div class="shrink-0" {@attach measureBelow}>
+  <div class="h-2"></div>
+  {#if server.request}<RequestBar chat={server} name={title} />{/if}
+  <Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
+</div>

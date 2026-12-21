@@ -151,14 +151,16 @@
     {#each items as { key, pane, at } (key)}
       {const box = $derived(boxes[at] ?? boxes[0])}
       {#if pane}
-        <!-- Of two, the one the sidebar opens things in has a soft glow behind it. It is
-             cut off halfway across each gap, so it never reaches what's beside it, and
-             follows the corners of the panel, and of the composer below a chat. -->
+        <!-- Of two, the one the sidebar opens things in has a soft glow behind it. It goes
+             around the panel alone, not a chat's composer below it, and is cut off halfway
+             across each gap, so it never reaches what's beside it. -->
         <div
           aria-hidden="true"
-          class="pointer-events-none absolute inset-y-0 rounded-panel shadow-[0_0_6px_1px_color-mix(in_oklab,var(--color-accent)_35%,transparent)] {pane.chat
-            ? 'rounded-b-lg'
-            : ''} {two && pane === app.pane ? 'opacity-100' : 'opacity-0'}"
+          class="pointer-events-none absolute top-0 rounded-panel shadow-[0_0_4px_1px_color-mix(in_oklab,var(--color-accent)_35%,transparent)] {two &&
+          pane === app.pane
+            ? 'opacity-100'
+            : 'opacity-0'}"
+          style:bottom="{pane.below}px"
           style:left="{box.left}px"
           style:width="{box.width}px"
           style:transition={snapping ? "none" : resizing ? fade : `${slide}, ${fade}`}
