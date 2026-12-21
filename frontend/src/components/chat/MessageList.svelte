@@ -12,20 +12,13 @@
   type Props = {
     chat: Chat;
     name: string;
-    /** What an empty chat says. */
+    /** A line under the picture of an empty chat, where there's something to explain. */
     empty?: string;
     editing: string;
     onreply: (message: Message) => void;
     onedit: (id: string) => void;
   };
-  let {
-    chat,
-    name,
-    empty = "Nothing here yet. Say something.",
-    editing,
-    onreply,
-    onedit,
-  }: Props = $props();
+  let { chat, name, empty = "", editing, onreply, onedit }: Props = $props();
 
   const GROUP_MS = 60_000;
   const pane = usePane();
@@ -153,7 +146,27 @@
         {#if chat.hasOlder}
           <p class="py-4 text-center text-[0.82rem] text-gray-400">Loading older messages</p>
         {:else if !chat.messages.length}
-          <p class="text-[0.95rem] text-gray-400">{empty}</p>
+          <!-- Two empty bubbles, theirs and yours, the one you haven't written yet dashed. -->
+          <div class="m-auto flex animate-appear flex-col items-center gap-3 py-6 text-center">
+            <svg
+              role="img"
+              aria-label="No messages yet"
+              viewBox="0 0 72 54"
+              class="w-18 text-gray-500 opacity-60"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M14 4H30A10 10 0 0 1 30 24H16L9 29L10.5 22.8A10 10 0 0 1 14 4Z" />
+              <path
+                d="M42 26H58A10 10 0 0 1 61.5 45.4L63 51L56 46H42A10 10 0 0 1 42 26Z"
+                stroke-dasharray="3 3.5"
+              />
+            </svg>
+            {#if empty}<p class="max-w-64 text-[0.85rem] text-gray-400">{empty}</p>{/if}
+          </div>
         {/if}
 
         {#each chat.messages as message, i (message.id)}
