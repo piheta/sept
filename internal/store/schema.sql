@@ -116,6 +116,17 @@ CREATE TABLE IF NOT EXISTS profiles (
 );
 CREATE INDEX IF NOT EXISTS profiles_by_person ON profiles (key, part, ord, value);
 
+-- What the owner set about a server, like its icon. See parts.go.
+CREATE TABLE IF NOT EXISTS server_parts (
+    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    part   TEXT NOT NULL,
+    ord    TEXT NOT NULL,
+    value  TEXT NOT NULL,
+    data   BLOB,
+    file   BLOB,
+    PRIMARY KEY (server, part)
+);
+
 CREATE TABLE IF NOT EXISTS reads (
     server  TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     channel TEXT NOT NULL,

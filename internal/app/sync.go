@@ -249,6 +249,7 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 	if d.Done && !s.caughtUp {
 		s.caughtUp, s.fresh = true, false
 		a.introduce(s) // only now do we know what is already there
+		a.shareIcon(s)
 		a.catchUp(s)
 		a.compare(s)
 		a.forgetDelivered(s)
@@ -627,7 +628,7 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []stor
 			if e.Kind == store.KindDelete {
 				a.forget(s, e.Target, e.Author)
 			}
-		case store.KindProfile:
+		case store.KindProfile, store.KindPart:
 			a.tidy() // it may have replaced a GIF
 		case store.KindNode:
 			a.running.Go(func() { a.follow(s.ID) })

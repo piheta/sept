@@ -12,8 +12,8 @@ import (
 	"github.com/piheta/sept/internal/identity"
 )
 
-// Entry kinds. Channel, Server and Node entries only count when the owner wrote
-// them.
+// Entry kinds. Channel, Server, Node and Part entries only count when the owner
+// wrote them.
 const (
 	KindText    = "text"
 	KindEdit    = "edit"
@@ -23,6 +23,7 @@ const (
 	KindServer  = "server"
 	KindNode    = "node"
 	KindProfile = "profile"
+	KindPart    = "part"
 )
 
 const (
@@ -50,12 +51,14 @@ type Entry struct {
 	Target  string `json:"target,omitempty"`  // edit, delete, react; the quoted message for text
 	Emote   string `json:"emote,omitempty"`   // react
 	Off     bool   `json:"off,omitempty"`     // react: withdrawn, channel: deleted
-	Type    string `json:"type,omitempty"`    // channel: "text" or "voice", profile: which part
-	Files   []File `json:"files,omitempty"`   // text; profile: the moving version of a picture
-	Data    []byte `json:"data,omitempty"`    // profile: a picture
+	Type    string `json:"type,omitempty"`    // channel: "text" or "voice"; profile, part: which part
+	Files   []File `json:"files,omitempty"`   // text; profile, part: the moving version of a picture
+	Data    []byte `json:"data,omitempty"`    // profile, part: a picture
 	// Nodes is where the server is from now on, as [token@]host:port. So far it is
 	// only ever on the first of them.
 	Nodes []string `json:"nodes,omitempty"`
+	// Order is the ids of a server's channels, in the order the owner put them.
+	Order []string `json:"order,omitempty"`
 }
 
 // Signed is an entry as it travels: the exact bytes that were signed, so any
@@ -160,6 +163,8 @@ func (e Entry) validate() error {
 			}
 			return validMoving(e.Data, e.Files)
 		}
+	case KindPart:
+		return validPart(e)
 	}
 	// Unknown kinds are kept and passed on, so newer versions of the app can
 	// add features without older ones breaking the log.

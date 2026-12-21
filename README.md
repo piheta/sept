@@ -33,7 +33,8 @@ hand.
 
 - **Servers** have text and voice channels. You join one with an invite link,
   which contains the server's secret key. There are no accounts to register:
-  you are a key pair that is created on your device.
+  you are a key pair that is created on your device. The owner can give a server
+  an icon and drag its channels into the order everyone sees.
 - **Messages** are signed by their author, encrypted with the server's key and
   stored in a local SQLite database by every member.
 - **Files** can be up to 100 MB. Each is encrypted with a key of its own, which

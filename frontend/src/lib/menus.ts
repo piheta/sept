@@ -1,7 +1,9 @@
 import { app } from "./app.svelte";
+import { canMove, moveChannel } from "./arrange.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
+import { shrink, sizes } from "./picture";
 import { copyText } from "./platform";
-import { call } from "./services";
+import { backend, call } from "./services";
 import type { Channel, Server } from "./types";
 
 export async function copy(what: string, text: string) {
@@ -26,6 +28,18 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
         "pencil",
         () => (app.dialog = { kind: "rename-server", server: server.id }),
       ),
+      action("Change icon", "image", () => chooseIcon(server)),
+    );
+    if (server.icon) {
+      items.push(
+        action("Remove icon", "trash", () => {
+          void app.attempt("Couldn't remove the icon", () =>
+            backend.setServerIcon(server.id, null),
+          );
+        }),
+      );
+    }
+    items.push(
       action(
         "Move to another node",
         "server",
@@ -49,13 +63,43 @@ export function newChannel(server: Server, channelKind: "text" | "voice") {
   app.dialog = { kind: "channel", server: server.id, id: "", name: "", channelKind };
 }
 
+/** Asks for a picture or GIF and makes it the server's icon. */
+function chooseIcon(server: Server) {
+  const input = Object.assign(document.createElement("input"), {
+    type: "file",
+    accept: "image/*",
+    hidden: true,
+  });
+  const done = () => input.remove();
+  input.addEventListener("cancel", done);
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    done();
+    if (!file) return;
+    const gif = file.type === "image/gif" ? file : undefined;
+    void app.attempt("Couldn't change the icon", async () =>
+      backend.setServerIcon(server.id, await shrink(file, sizes.icon), gif),
+    );
+  });
+  document.body.append(input);
+  input.click();
+}
+
 export function channelMenu(event: MouseEvent, server: Server, channel: Channel) {
   if (!server.owner) return event.preventDefault();
   const { id, name, kind: channelKind } = channel;
+  const moves: MenuItem[] = [];
+  if (canMove(server, channel, -1)) {
+    moves.push(action("Move up", "arrow-up", () => moveChannel(server, channel, -1)));
+  }
+  if (canMove(server, channel, 1)) {
+    moves.push(action("Move down", "arrow-down", () => moveChannel(server, channel, 1)));
+  }
   openMenu(event, name, [
     action("Rename channel", "pencil", () => {
       app.dialog = { kind: "channel", server: server.id, id, name, channelKind };
     }),
+    ...moves,
     action(
       "Delete channel",
       "trash",

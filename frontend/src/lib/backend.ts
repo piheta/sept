@@ -48,17 +48,28 @@ const upload: Backend["upload"] = async (server, file, { width, height }, onprog
   }
 };
 
-const setPicture: Backend["setPicture"] = async (part, picture, gif) => {
-  const still = picture ? await base64(picture) : "";
-  if (!gif) return App.SetPicture(part, still, "");
+/** Uploads a GIF to this device and gives its id to use, which keeps it or not. */
+async function withGif(gif: File, use: (id: string) => Promise<void>) {
   const none = { width: 0, height: 0 };
   const id = await upload("", gif, none, () => {}, new AbortController().signal);
   try {
-    await App.SetPicture(part, still, id);
+    await use(id);
   } catch (err) {
     void App.DropFile(id);
     throw err;
   }
+}
+
+const setPicture: Backend["setPicture"] = async (part, picture, gif) => {
+  const still = picture ? await base64(picture) : "";
+  if (!gif) return App.SetPicture(part, still, "");
+  await withGif(gif, (id) => App.SetPicture(part, still, id));
+};
+
+const setServerIcon: Backend["setServerIcon"] = async (server, picture, gif) => {
+  const still = picture ? await base64(picture) : "";
+  if (!gif) return App.SetServerIcon(server, still, "");
+  await withGif(gif, (id) => App.SetServerIcon(server, still, id));
 };
 
 async function blobUrl(url: string, type: string) {
@@ -96,6 +107,8 @@ export const backend: Backend = {
   moveServer: App.MoveServer,
   leaveServer: App.LeaveServer,
   renameServer: App.RenameServer,
+  setServerIcon,
+  arrangeChannels: App.ArrangeChannels,
   invite: App.Invite,
 
   openChat: App.OpenChat,

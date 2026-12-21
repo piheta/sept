@@ -35,6 +35,15 @@ export const people = Object.fromEntries(
 /** Addresses of the pictures in profiles, by id. */
 export const pictures = new Map<string, string>();
 
+// An icon for one of the servers: a moon on the night sky.
+pictures.set(
+  "owls-icon",
+  "data:image/svg+xml," +
+    encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#24305e"/><circle cx="12" cy="14" r="1.5" fill="#fff"/><circle cx="50" cy="48" r="1" fill="#fff"/><circle cx="20" cy="50" r="1" fill="#fff"/><path d="M40 14a18 18 0 1 0 12 30A15 15 0 0 1 40 14Z" fill="#f5d77a"/></svg>`,
+    ),
+);
+
 const drawn = (id: string, width: number, height: number, inside: string) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${inside}</svg>`;
   pictures.set(id, `data:image/svg+xml,${encodeURIComponent(svg)}`);
@@ -340,7 +349,7 @@ messages.set("off-general", [
 ]);
 messages.set("fresh-general", []);
 
-type Plain = Omit<Server, "peer" | "request" | "latest">;
+type Plain = Omit<Server, "peer" | "request" | "latest" | "icon"> & { icon?: string };
 
 const servers: Server[] = (<Plain[]>[
   {
@@ -385,6 +394,7 @@ const servers: Server[] = (<Plain[]>[
   {
     id: "owls",
     name: "Night Owls",
+    icon: "owls-icon",
     node: "owls.example:7378",
     owner: false,
     online: true,
@@ -428,7 +438,7 @@ const servers: Server[] = (<Plain[]>[
     members: [member("piheta", true, true)],
     calls: [],
   },
-]).map((s) => ({ ...s, peer: "", request: false, latest: 0 }));
+]).map((s) => ({ ...s, icon: s.icon ?? "", peer: "", request: false, latest: 0 }));
 
 /** A private chat with someone, with messages in a channel of the same id. */
 export function chat(id: string, who: string, request = false, unread = 0): Server {
@@ -438,6 +448,7 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     peer: people[who].key,
     request,
     latest: messages.get(id)?.at(-1)?.sentAt ?? 0,
+    icon: "",
     node: "node.thelab.example:7378",
     owner: false,
     online: true,

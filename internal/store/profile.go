@@ -154,12 +154,14 @@ func (s *Store) setPart(part, value string, data []byte, moving *File) error {
 type Moving struct {
 	Server, ID string
 	File       File
+	Icon       bool // of the server, rather than of a person in it
 }
 
-// Moving lists the GIFs in all profiles.
+// Moving lists the GIFs in all profiles, and in the icons of servers.
 func (s *Store) Moving() ([]Moving, error) {
-	rows, err := s.db.Query(`SELECT '', substr(value, ?1), file FROM own_profile WHERE length(value) >= ?1 AND part <> 'about'
-		UNION ALL SELECT server, substr(value, ?1), file FROM profiles WHERE length(value) >= ?1 AND part <> 'about'`, idSize+2)
+	rows, err := s.db.Query(`SELECT '', substr(value, ?1), file, false FROM own_profile WHERE length(value) >= ?1 AND part <> 'about'
+		UNION ALL SELECT server, substr(value, ?1), file, false FROM profiles WHERE length(value) >= ?1 AND part <> 'about'
+		UNION ALL SELECT server, substr(value, ?1), file, true FROM server_parts WHERE length(value) >= ?1 AND part = 'icon'`, idSize+2)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +170,7 @@ func (s *Store) Moving() ([]Moving, error) {
 	for rows.Next() {
 		var m Moving
 		var file []byte
-		if err := rows.Scan(&m.Server, &m.ID, &file); err != nil {
+		if err := rows.Scan(&m.Server, &m.ID, &file, &m.Icon); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(file, &m.File); err != nil {
@@ -228,11 +230,13 @@ func (s *Store) ShowProfile(server string) error {
 }
 
 // Picture returns the JPEG with the given id, without a part for a moving one, or
-// nil if nobody shows it (any more).
+// nil if nobody shows it (any more). It may be a profile's or a server's icon.
 func (s *Store) Picture(id string) ([]byte, error) {
 	var data []byte
 	err := s.db.QueryRow(`SELECT data FROM own_profile WHERE substr(value, 1, ?2) = ?1 AND data IS NOT NULL
-		UNION ALL SELECT data FROM profiles WHERE substr(value, 1, ?2) = ?1 AND data IS NOT NULL LIMIT 1`, id, idSize).Scan(&data)
+		UNION ALL SELECT data FROM profiles WHERE substr(value, 1, ?2) = ?1 AND data IS NOT NULL
+		UNION ALL SELECT data FROM server_parts WHERE part = 'icon' AND substr(value, 1, ?2) = ?1 AND data IS NOT NULL
+		LIMIT 1`, id, idSize).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

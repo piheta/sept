@@ -70,8 +70,9 @@ released, and what to keep in mind while doing it.
 
   Everything in a server is an entry: messages, edits, reactions, profiles,
   channels. Each entry is signed by its author, never changed, and stored by
-  every member. Entries that change the server itself (channels, name, node)
-  count only when the owner wrote them.
+  every member. Entries that change the server itself (channels, name, node,
+  icon, channel order) count only when the owner wrote them. The icon and the
+  order are `part` entries, which apps before 0.2.3 keep without showing.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
   are offline. They can't read them. When the node is missing something,
   members fill the gap from each other by comparing digests. A node uses one

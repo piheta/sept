@@ -73,6 +73,8 @@ export interface Server {
   latest: number;
   /** Address of the node this server is on, without its access token. Only owners care. */
   node: string;
+  /** Id of the server's icon, shown like a profile picture, or "" for none. */
+  icon: string;
   /** True when we created it, and so may rename it, move it and manage channels. */
   owner: boolean;
   /** True while connected to the node, or directly to at least one member. */
@@ -205,6 +207,10 @@ export interface Backend {
   moveServer(server: string, node: string): Promise<void>;
   leaveServer(server: string): Promise<void>;
   renameServer(server: string, name: string): Promise<void>;
+  /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the icon. Owner only. */
+  setServerIcon(server: string, picture: Blob | null, gif?: File): Promise<void>;
+  /** Puts the server's channels in this order, for everyone. Owner only. */
+  arrangeChannels(server: string, order: string[]): Promise<void>;
   invite(server: string): Promise<string>;
 
   /**

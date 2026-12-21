@@ -2,10 +2,12 @@
   import { app } from "../../lib/app.svelte";
   import { channelMenu, personMenu } from "../../lib/menus";
   import { tip } from "../../lib/overlay.svelte";
-  import { channelsOf, unreadOf } from "../../lib/lists";
+  import { arranged } from "../../lib/arrange.svelte";
+  import { unreadOf } from "../../lib/lists";
   import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import ChannelTile from "../ui/ChannelTile.svelte";
+  import ServerIcon from "../ui/ServerIcon.svelte";
 
   let { people }: { people: boolean } = $props();
 
@@ -51,10 +53,14 @@
     {/each}
   </ul>
 {:else}
-  {#each app.servers as server (server.id)}
-    {@render line()}
-    <ul class="mr-1.5 mb-2 ml-3.5" aria-label={server.name}>
-      {#each channelsOf(server) as channel (channel.id)}
+  {#each app.servers as server, i (server.id)}
+    {#if i === 0}{@render line()}{/if}
+    <!-- Which server the channels below are from. -->
+    <div class="mr-1.5 mb-1.5 ml-3.5 flex justify-center" {@attach tip(server.name)}>
+      <ServerIcon {server} size="1.5rem" />
+    </div>
+    <ul class="mr-1.5 mb-2 ml-3.5" aria-label={server.name} data-channels={server.id}>
+      {#each arranged(server) as channel (channel.id)}
         {const selected = $derived(app.serverId === server.id && app.channelId === channel.id)}
         {const joined = $derived(
           call.status !== "idle" && call.server === server.id && call.channel === channel.id,
@@ -62,7 +68,7 @@
         {const count = $derived(
           server.calls.find((c) => c.channel === channel.id)?.participants.length ?? 0,
         )}
-        <li>
+        <li data-channel={channel.id}>
           <button
             type="button"
             data-row

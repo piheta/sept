@@ -170,6 +170,7 @@ export const backend: Backend = {
       peer: "",
       request: false,
       latest: 0,
+      icon: "",
       node: state.nodes[0] ?? "localhost:7378",
       owner: true,
       online: true,
@@ -194,6 +195,20 @@ export const backend: Backend = {
   async renameServer(id, name) {
     await wait();
     server(id).name = name;
+    changed();
+  },
+  async setServerIcon(id, picture, gif) {
+    await wait();
+    const still = picture ? `p${nextId++}` : "";
+    if (picture) pictures.set(still, URL.createObjectURL(picture));
+    if (gif) pictures.set(`${still}-gif`, URL.createObjectURL(gif));
+    server(id).icon = gif ? `${still}.${still}-gif` : still;
+    changed();
+  },
+  async arrangeChannels(id, order) {
+    await wait();
+    const place = (c: Channel) => (order.includes(c.id) ? order.indexOf(c.id) : order.length);
+    server(id).channels.sort((a, b) => place(a) - place(b));
     changed();
   },
   async invite(id) {

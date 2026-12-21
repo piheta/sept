@@ -48,7 +48,7 @@ func Open(dir string, id *identity.Identity) (*Store, error) {
 // of the app. That one kept entries it didn't understand, so they are applied
 // now.
 func (s *Store) prepare() error {
-	const current = 3 // 1 added profiles, 2 GIFs in them, 3 moving to another node
+	const current = 4 // 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of servers
 	return s.tx(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
@@ -82,7 +82,8 @@ func (s *Store) prepare() error {
 			return err
 		}
 		rows, err := tx.Query(`SELECT server, id, body FROM entries
-			WHERE instr(body, CAST('"profile"' AS BLOB)) OR instr(body, CAST('"node"' AS BLOB))`)
+			WHERE instr(body, CAST('"profile"' AS BLOB)) OR instr(body, CAST('"node"' AS BLOB))
+				OR instr(body, CAST('"part"' AS BLOB))`)
 		if err != nil {
 			return err
 		}
@@ -95,7 +96,7 @@ func (s *Store) prepare() error {
 				return err
 			}
 			var e Entry
-			if json.Unmarshal(body, &e) == nil && (e.Kind == KindProfile || e.Kind == KindNode) && e.validate() == nil {
+			if json.Unmarshal(body, &e) == nil && (e.Kind == KindProfile || e.Kind == KindNode || e.Kind == KindPart) && e.validate() == nil {
 				e.ID = id
 				missed[server] = append(missed[server], e)
 			}
@@ -301,7 +302,11 @@ func (s *Store) Channels(server string) ([]Channel, error) {
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.arrange(server, out)
 }
 
 func (s *Store) MarkRead(server, channel string) error {
@@ -410,6 +415,8 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 			server, e.Author, e.Name, e.order())
 	case KindNode:
 		err = s.move(tx, server, e)
+	case KindPart:
+		err = applyPart(tx, server, e)
 	case KindProfile:
 		value := e.Text
 		var file []byte

@@ -285,6 +285,10 @@ func (a *App) GetState() (State, error) {
 	for _, address := range own.List {
 		state.Nodes = append(state.Nodes, hostOf(address))
 	}
+	icons, err := a.store.Icons()
+	if err != nil {
+		return state, err
+	}
 	// The other person of a chat is online if we see them anywhere.
 	anywhere := map[string]bool{}
 	for _, s := range a.servers {
@@ -302,7 +306,7 @@ func (a *App) GetState() (State, error) {
 		}
 		out := Server{
 			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s), NodeUp: s.caughtUp,
-			Peer: v.Peer, Request: v.Peer != "" && s.Request, Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
+			Peer: v.Peer, Request: v.Peer != "" && s.Request, Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
 		}
 		if v.Peer != "" {
 			if out.Latest, err = a.store.Latest(v.ID); err != nil {
@@ -725,6 +729,11 @@ func (a *App) write(id string, e store.Entry, channel string) error {
 func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *server)) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.writeLocked(id, e, channel, pass)
+}
+
+// writeLocked is writeAnd for those that hold a.mu already.
+func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s *server)) error {
 	s, err := a.server(id)
 	if err != nil {
 		return err

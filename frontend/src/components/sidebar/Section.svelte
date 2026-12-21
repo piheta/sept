@@ -13,6 +13,8 @@
     id: string;
     title: string;
     dim?: boolean;
+    /** Stands before the title, in place of the arrow that shows it folds. */
+    icon?: Snippet;
     /** Beside the title. Gets whether the section is open. */
     marks?: Snippet<[boolean]>;
     /** Buttons that appear when the pointer is on the header. */
@@ -21,7 +23,7 @@
     /** Rows. Gets whether the section is open, as some rows stay when it isn't. */
     children: Snippet<[boolean]>;
   };
-  let { id, title, dim = false, marks, actions, oncontextmenu, children }: Props = $props();
+  let { id, title, dim = false, icon, marks, actions, oncontextmenu, children }: Props = $props();
 
   const open = $derived(!folded[id]);
 
@@ -43,11 +45,15 @@
       onclick={toggle}
       {oncontextmenu}
     >
-      <Icon
-        name="chevron-down"
-        class="transition-transform duration-150 {open ? '' : '-rotate-90'}"
-      />
-      <span class="ml-1 truncate">{title}</span>
+      {#if icon}
+        {@render icon()}
+      {:else}
+        <Icon
+          name="chevron-down"
+          class="transition-transform duration-150 {open ? '' : '-rotate-90'}"
+        />
+      {/if}
+      <span class="truncate {icon ? 'ml-2' : 'ml-1'}">{title}</span>
       {@render marks?.(open)}
     </button>
     {#if actions}

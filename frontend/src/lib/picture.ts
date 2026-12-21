@@ -5,6 +5,7 @@ const MAX_BYTES = 45 << 10;
 export const sizes = {
   picture: { width: 256, height: 256 },
   background: { width: 864, height: 288 },
+  icon: { width: 256, height: 256 },
 };
 
 /** The middle part of a picture that has the same shape as a box. */

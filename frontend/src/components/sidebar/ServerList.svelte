@@ -1,11 +1,12 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
-  import { channelsOf } from "../../lib/lists";
+  import { arranged, dragChannel, justDropped } from "../../lib/arrange.svelte";
   import { channelMenu, newChannel, serverMenu } from "../../lib/menus";
   import { call } from "../../lib/services";
   import type { Channel, Server } from "../../lib/types";
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
+  import ServerIcon from "../ui/ServerIcon.svelte";
   import Marks from "./Marks.svelte";
   import Row from "./Row.svelte";
   import Section from "./Section.svelte";
@@ -17,6 +18,7 @@
     call.status !== "idle" && call.server === server.id && call.channel === channel.id;
 
   function select(server: Server, channel: Channel) {
+    if (justDropped()) return;
     if (channel.kind === "voice") void app.joinCall(server.id, channel.id);
     else app.open(server.id, channel.id);
   }
@@ -29,6 +31,8 @@
     dim={!server.online}
     oncontextmenu={(e) => serverMenu(e, server)}
   >
+    {#snippet icon()}<ServerIcon {server} />{/snippet}
+
     {#snippet marks(open)}
       {#if !open}
         <Marks unread={server.channels.reduce((n, c) => n + c.unread, 0)} mentions={0} />
@@ -64,17 +68,22 @@
           {/if}
         </p>
       {/if}
-      <ul class="ml-2">
-        {#each channelsOf(server) as channel (channel.id)}
+      <ul class="ml-2" data-channels={server.id}>
+        {#each arranged(server) as channel (channel.id)}
           {const selected = $derived(isOpen(server, channel))}
           {const joined = $derived(inCall(server, channel))}
           {const people = $derived(
             server.calls.find((c) => c.channel === channel.id)?.participants ?? [],
           )}
           {#if open || selected || joined || channel.mentions}
-            <li>
+            <!-- While dragged, the row is lifted above the others. See arrange.svelte.ts. -->
+            <li
+              data-channel={channel.id}
+              class="rounded-md transition-[background-color,box-shadow] duration-150 data-lifted:relative data-lifted:z-10 data-lifted:bg-raised data-lifted:shadow-lg data-lifted:ring-1 data-lifted:shadow-black/40 data-lifted:ring-white/10"
+            >
               <Row
                 {selected}
+                onpointerdown={(e) => open && dragChannel(e, server, channel)}
                 onclick={() => select(server, channel)}
                 oncontextmenu={(e) => channelMenu(e, server, channel)}
               >

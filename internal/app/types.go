@@ -60,10 +60,12 @@ type Server struct {
 	// Peer is the other person of a private chat, and empty for a server. Request
 	// means they started it and we haven't answered, and Latest is when its newest
 	// message was sent.
-	Peer     string    `json:"peer"`
-	Request  bool      `json:"request"`
-	Latest   int64     `json:"latest"`
-	Node     string    `json:"node"`
+	Peer    string `json:"peer"`
+	Request bool   `json:"request"`
+	Latest  int64  `json:"latest"`
+	Node    string `json:"node"`
+	// Icon is the id of the server's picture, as in a Profile, or empty.
+	Icon     string    `json:"icon"`
 	Owner    bool      `json:"owner"`
 	Online   bool      `json:"online"`
 	NodeUp   bool      `json:"nodeUp"`
