@@ -354,10 +354,17 @@ class Call implements CallEngine {
 
   #reached() {
     this.#onNode = true;
-    for (const pc of [this.#pub, this.#sub]) {
-      pc!.onconnectionstatechange = () => {
-        if (pc!.connectionState === "failed") this.#nodeGone();
+    for (const pc of [this.#pub!, this.#sub!]) {
+      let timer: ReturnType<typeof setTimeout>;
+      const check = () => {
+        clearTimeout(timer);
+        if (pc.connectionState === "failed") this.#nodeGone();
+        // Over TCP, a connection that goes nowhere never fails by itself.
+        if (pc.connectionState === "connecting") timer = setTimeout(late, REACH_TIMEOUT);
       };
+      const late = () => pc.connectionState === "connecting" && this.#nodeGone();
+      pc.onconnectionstatechange = check;
+      check();
     }
   }
 
