@@ -9,6 +9,14 @@
 
   const nodes = $derived(app.snapshot?.nodes ?? []);
 
+  const goes = $derived(
+    !nodes.length
+      ? "New servers go on Sept's own node. Add yours to use that instead."
+      : app.snapshot?.onlyOwn
+        ? "New servers go on the first one that works."
+        : "New servers go on the first one that works, or else on Sept's own.",
+  );
+
   let address = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -33,7 +41,7 @@
 
 <div class="mt-2 border-t border-line pt-3">
   <h2 class="text-[0.92rem]">Your nodes</h2>
-  <p class="text-[0.8rem] text-gray-400">New servers go on the first one that works.</p>
+  <p class="text-[0.8rem] text-gray-400">{goes}</p>
 
   {#if nodes.length}
     <ul class="mt-2 space-y-1">

@@ -87,6 +87,10 @@ released, and what to keep in mind while doing it.
   are offline. They can't read them. When the node is missing something,
   members fill the gap from each other by comparing digests. A node uses one
   port, 7378, for TCP and UDP.
+- **The official node** is `publicNodes` in `internal/app/nodes.go`, with the pin of
+  its key and no token (`-open`). New servers go there when someone has no node of
+  their own, or when none of theirs works. Servers keep its address, so its name and
+  key have to outlive every release that names it. Go tests never use it.
 - **Calls** go through the node's SFU. The page encrypts sound and video again,
   with keys from `App.MediaKey`, so the node only forwards them. People choose
   which screens they receive. Cameras come by themselves, but only while their
@@ -209,8 +213,8 @@ window. A headless browser can then use the real app.
 4. Drive each page with Playwright, the way a person would, through roles and
    labels. Setting up looks like this:
    - Alice: enter a name and click **Continue**.
-   - Alice: **Create a server**, then **Add a node** and enter
-     `127.0.0.1:<p>`, then create the server.
+   - Alice: add `127.0.0.1:<p>` under Settings → **Connection**, or the server ends
+     up on the official node. Then **Create a server**.
    - Copy the `sept://join/…` invite from the dialog.
    - Bob: **I have an invite**, then paste it.
 5. To test offline delivery, stop one app, act in the other, then start the

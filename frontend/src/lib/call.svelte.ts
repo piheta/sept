@@ -178,7 +178,6 @@ class Call implements CallEngine {
     direct: false,
     nodes: [],
     onlyOwn: false,
-    canCreate: false,
   };
   #volumes = $state(load<Record<string, number>>("sept.volumes", {}));
   #mutedBeforeDeafen = false;

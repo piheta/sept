@@ -102,8 +102,6 @@ export interface State {
   nodes: string[];
   /** Whether new servers may only go on our own nodes. */
   onlyOwn: boolean;
-  /** False while there is no node at all to put a new server on. */
-  canCreate: boolean;
 }
 
 export interface Reaction {

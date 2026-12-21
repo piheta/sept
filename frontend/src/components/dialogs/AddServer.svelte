@@ -5,7 +5,6 @@
   import Button from "../ui/Button.svelte";
   import Field from "../ui/Field.svelte";
   import Modal from "../ui/Modal.svelte";
-  import NeedsNode from "./NeedsNode.svelte";
 
   let { tab: initial, onclose }: { tab: "create" | "join"; onclose: () => void } = $props();
 
@@ -17,7 +16,7 @@
   let error = $state("");
 
   const ready = $derived(tab === "create" ? !!name.trim() : !!invite.trim());
-  const stuck = $derived(tab === "create" && !app.snapshot?.canCreate);
+  const onOurs = $derived(!app.snapshot?.nodes.length);
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -63,28 +62,31 @@
     {/each}
   </div>
 
-  {#if stuck}
-    <NeedsNode {onclose}>There is no node yet to put your server on.</NeedsNode>
-  {:else}
-    <form class="space-y-3" onsubmit={submit}>
-      {#if tab === "create"}
-        <Field label="Name" bind:value={name} placeholder="Friday games" maxlength={40} focus />
-      {:else}
-        <Field
-          label="Invite"
-          bind:value={invite}
-          placeholder="sept:"
-          hint="Ask someone in the server for one."
-          focus
-        />
-      {/if}
-      {#if error}<p class="text-[0.88rem] text-bad" role="alert">{error}</p>{/if}
-      <div class="flex justify-end gap-2 pt-1">
-        <Button onclick={onclose}>Cancel</Button>
-        <Button type="submit" look="main" disabled={!ready || busy}>
-          {busy ? "Connecting" : tab === "create" ? "Create" : "Join"}
-        </Button>
-      </div>
-    </form>
-  {/if}
+  <form class="space-y-3" onsubmit={submit}>
+    {#if tab === "create"}
+      <Field
+        label="Name"
+        bind:value={name}
+        placeholder="Friday games"
+        maxlength={40}
+        hint={onOurs ? "It goes on Sept's node, which can't read your messages." : ""}
+        focus
+      />
+    {:else}
+      <Field
+        label="Invite"
+        bind:value={invite}
+        placeholder="sept:"
+        hint="Ask someone in the server for one."
+        focus
+      />
+    {/if}
+    {#if error}<p class="text-[0.88rem] text-bad" role="alert">{error}</p>{/if}
+    <div class="flex justify-end gap-2 pt-1">
+      <Button onclick={onclose}>Cancel</Button>
+      <Button type="submit" look="main" disabled={!ready || busy}>
+        {busy ? "Connecting" : tab === "create" ? "Create" : "Join"}
+      </Button>
+    </div>
+  </form>
 </Modal>

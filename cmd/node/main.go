@@ -72,6 +72,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	cert := flags.String("tls-cert", "", "TLS certificate file; apps require TLS except on local networks")
 	key := flags.String("tls-key", "", "TLS key file")
 	token := flags.String("token", "", "access token apps must present (with -own-cert: default is one made by the node)")
+	open := flags.Bool("open", false, "let everyone use this node, without an access token")
 	if err := fromEnvironment(flags); err != nil {
 		return err
 	}
@@ -97,6 +98,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if *ownCert && *cert != "" {
 		return errors.New("-own-cert and -tls-cert exclude each other: add -own-cert=false to use yours")
+	}
+	if *open && *token != "" {
+		return errors.New("-open and -token exclude each other")
 	}
 	if *data == "" {
 		base, err := os.UserConfigDir()
@@ -176,7 +180,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{pair}}
-		if config.Token == "" {
+		if config.Token == "" && !*open {
 			if config.Token, err = ownToken(*data); err != nil {
 				return err
 			}

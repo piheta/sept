@@ -80,7 +80,6 @@ function updating(change: Partial<UpdateStatus>) {
 
 function nodesChanged() {
   state.onlyOwn &&= state.nodes.length > 0;
-  state.canCreate = state.nodes.length > 0;
   changed();
 }
 

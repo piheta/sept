@@ -60,11 +60,12 @@ hand.
 - **Notes to yourself** are at the top of the People tab, marked "you". What you
   write there, files included, stays on your device and goes to nobody, not even
   a node.
-- **A node** connects the members of a server. It is one small program that anyone
-  can host. You add yours once, under Settings → Connection, and from then on
-  create servers by name. Invites carry the rest, so nobody else has to know about
-  it. You can move a server to another of your nodes later. Members follow by
-  themselves, or with a new invite if the old node is gone.
+- **A node** connects the members of a server. New servers go on Sept's own node in
+  Sweden, which is open to everyone. It is one small program that anyone can host:
+  add yours once, under Settings → Connection, and new servers go there instead.
+  Invites carry the rest, so nobody else has to know about it. You can move a server
+  to another of your nodes later. Members follow by themselves, or with a new invite
+  if the old node is gone.
 - **What a node does** is keep encrypted messages and files for up to 30 days for
   people who are offline, and forward calls. It can't read any of them, but it
   does see IP addresses, public keys and when people are online. If it loses its
@@ -100,6 +101,9 @@ hand.
   from earlier in the same voice channel to someone who just joined. It can't
   make up messages. But if whoever runs it is also a member of the server, they
   could pass their own sound or video off as someone else's in a call.
+- Sept's own node is a single server, run by the maintainer of Sept, and sees what
+  any node sees. When it's full, the oldest messages and files on it make room for
+  new ones. If that matters to you, run your own.
 - If a node is down, so are the servers on it, until it returns or their owner
   moves them. Only people who are connected directly can carry on.
 - Every few hours the app asks GitHub for a new version, so GitHub sees your IP
@@ -148,6 +152,7 @@ Without Docker, get the `sept-node` file for your system from the
 
 - **With a name** instead of an IP address, as in `-host sept.example.com`, add
   `-public-ip 203.0.113.7`, or calls won't get through NAT.
+- **For everyone**, add `-open`. The address then has no access token in it.
 - **With your own certificate**, use `-tls-cert` and `-tls-key` instead of
   `-own-cert`.
 - **Behind a reverse proxy** that has a certificate and passes WebSockets on, leave

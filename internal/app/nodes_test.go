@@ -15,6 +15,21 @@ import (
 	"github.com/piheta/sept/internal/store"
 )
 
+// Tests stay off the real ones.
+var realNodes = publicNodes
+
+func init() { publicNodes = nil }
+
+func TestPublicNodes(t *testing.T) {
+	for _, address := range realNodes {
+		token, _ := invite.SplitToken(address)
+		access, pin := invite.SplitPin(token)
+		if got, err := invite.NormalizeNode(address); got != address || err != nil || access != "" || pin == "" {
+			t.Errorf("%s: spelled %s (%v), token %q, pin %q", address, got, err, access, pin)
+		}
+	}
+}
+
 func (a *testApp) nodes() State {
 	a.t.Helper()
 	return must(a.GetState())(a.t)
@@ -54,7 +69,7 @@ func TestChoosingNodes(t *testing.T) {
 	one, two, public := startNode(t, ""), startNode(t, "s3cret"), startNode(t, "")
 	t.Cleanup(func() { publicNodes = nil }) // once the app has stopped
 	alice := startApp(t, "Alice")
-	if s := alice.nodes(); s.CanCreate || s.Nodes == nil || len(s.Nodes) > 0 {
+	if s := alice.nodes(); s.Nodes == nil || len(s.Nodes) > 0 {
 		t.Errorf("at first: %+v", s)
 	}
 	if _, err := alice.App.CreateServer("Den"); err == nil || !strings.Contains(err.Error(), "settings") {
@@ -80,7 +95,7 @@ func TestChoosingNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s := alice.nodes(); !s.CanCreate || !slices.Equal(s.Nodes, []string{one.addr, two.addr}) {
+	if s := alice.nodes(); !slices.Equal(s.Nodes, []string{one.addr, two.addr}) {
 		t.Errorf("shown without tokens and in order: %+v", s)
 	}
 	on(one)

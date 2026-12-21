@@ -282,7 +282,7 @@ func (a *App) GetState() (State, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	state.Direct = a.socket != nil
-	state.OnlyOwn, state.CanCreate = own.Only, len(own.List) > 0 || (len(publicNodes) > 0 && !own.Only)
+	state.OnlyOwn = own.Only
 	for _, address := range own.List {
 		state.Nodes = append(state.Nodes, hostOf(address))
 	}

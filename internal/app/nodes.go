@@ -20,8 +20,10 @@ import (
 // own if they have any, and otherwise on a public one. Everyone in a server uses
 // the same node, so only its owner can move it. See package store for how.
 
-// publicNodes are for everyone, as [token@]host[:port].
-var publicNodes []string
+// publicNodes are for everyone, and ours to run. Servers keep the address of the node
+// they are on, so one that was in a release has to stay reachable by the same name and
+// with the same key.
+var publicNodes = []string{"~CCS0NmChQGoPGCdsymh37LUysPIF--ZjQMjsrBCOHDY@node-se-1.sept.chat:7378"}
 
 // tellEvery is how often we try to reach the nodes that servers of ours left, at
 // first and at most.

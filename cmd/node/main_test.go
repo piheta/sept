@@ -213,6 +213,28 @@ func TestOwnCertificate(t *testing.T) {
 	}
 }
 
+// A node that had a token can let everyone in, and keeps its key.
+func TestOpenNode(t *testing.T) {
+	dir, port := t.TempDir(), freePort(t)
+	out, stop := start(t, port, "-data", dir, "-own-cert", "-host", "127.0.0.1")
+	token, host := invite.SplitToken(out.address())
+	_, pin := invite.SplitPin(token)
+	stop()
+	out, _ = start(t, port, "-data", dir, "-own-cert", "-host", "127.0.0.1", "-open")
+	out.waitFor("sept-node -address")
+	address := "~" + pin + "@" + host
+	if got := shown(t, dir); got != address {
+		t.Errorf("the address is %q, want %q", got, address)
+	}
+	if err := client.Check(t.Context(), address, newIdentity(t)); err != nil {
+		t.Error(err)
+	}
+	other := "~" + strings.Repeat("A", len(pin)) + "@" + host
+	if err := client.Check(t.Context(), other, newIdentity(t)); err == nil {
+		t.Error("took a node with another key for ours")
+	}
+}
+
 // Without -own-cert, nothing is new.
 // Someone can send many files at once. The pieces that wait for their turn must not
 // hold up the others, also with TLS, where HTTP/2 would send them together.
@@ -291,6 +313,7 @@ func TestOptions(t *testing.T) {
 		{map[string]string{"SEPT_NODE_PORT": "tcp://192.0.2.1:7378"}, nil, "SEPT_NODE_PORT"},
 		{map[string]string{"SEPT_NODE_PORT": ""}, []string{"-own-cert"}, "needs -host"},
 		{nil, []string{"-own-cert", "-host", "a/b"}, "-host a/b"},
+		{nil, []string{"-own-cert", "-host", "127.0.0.1", "-open", "-token", "a"}, "exclude each other"},
 		{nil, []string{"start"}, "start"},
 	} {
 		for name, value := range c.env {
