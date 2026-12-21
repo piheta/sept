@@ -107,6 +107,11 @@
 
   function onpointerdown(e: PointerEvent & { currentTarget: HTMLElement }) {
     if (e.button !== 0 || e.target !== e.currentTarget) return;
+    // A press would also start selecting text, which the drag then extends across
+    // both sides. Stop that, and turn selection off until the drag ends.
+    e.preventDefault();
+    e.currentTarget.focus({ preventScroll: true });
+    document.documentElement.classList.add("select-none");
     e.currentTarget.setPointerCapture(e.pointerId);
     resizing = true;
   }
@@ -118,6 +123,7 @@
   }
 
   function end() {
+    document.documentElement.classList.remove("select-none");
     resizing = false;
     split.resize(split.ratio, true);
   }
@@ -207,6 +213,7 @@
         style:transition={resizing ? "none" : `left ${MS}ms ${EASE}, background-color 150ms`}
         {onpointerdown}
         {onpointermove}
+        {@attach () => () => document.documentElement.classList.remove("select-none")}
         onpointerup={end}
         onpointercancel={end}
         ondblclick={(e) => e.target === e.currentTarget && split.resize(0.5, true)}

@@ -19,7 +19,7 @@
       : ''}"
   aria-haspopup="menu"
   class="card relative flex size-full items-center justify-center bg-panel transition-shadow duration-100 hover:bg-lift {speaking
-    ? 'shadow-[inset_0_0_0_2px_var(--color-ok),0_0_0_4px_rgb(52_211_153/0.2)]'
+    ? 'shadow-[inset_0_0_0_2px_var(--color-ok),inset_0_0_16px_rgb(52_211_153/0.28)]'
     : ''}"
   onclick={(e) => personMenu(e, person.key, app.callServer)}
   oncontextmenu={(e) => personMenu(e, person.key, app.callServer)}
