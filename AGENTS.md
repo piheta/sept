@@ -6,7 +6,7 @@ released, and what to keep in mind while doing it.
 
 ## Ground rules
 
-- **Branch.** Work happens on `remake`, and releases are tagged there. `main` still
+- **Branch.** Work happens on `redesign`, and releases are tagged there. `main` still
   holds the earlier peer-to-peer version, and `legacy` and `legacy-2` are archives.
 - **Commit and push only when the maintainer asks.** Commit titles are one plain
   sentence in the imperative, such as "Add private messages" or "Move the window
@@ -58,7 +58,7 @@ released, and what to keep in mind while doing it.
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
 | `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
-| `docs/` | The website, which GitHub Pages serves from this folder on `remake`. `docs/images` holds the README's pictures |
+| `docs/` | The website, which GitHub Pages serves from this folder on `redesign`. `docs/images` holds the README's pictures |
 
 ## How it works, briefly
 
@@ -230,7 +230,7 @@ ask the maintainer to try it by hand instead of moving their pointer:
 ## The website
 
 `docs/index.html` is the site at https://sept.chat. It is one file with no build
-step. GitHub Pages publishes it whenever `remake` is pushed, and `docs/CNAME`
+step. GitHub Pages publishes it whenever `redesign` is pushed, and `docs/CNAME`
 gives it its domain. Preview it with `python3 -m http.server -d docs 9335`.
 
 The domain is registered at Cloudflare. Its records point at `piheta.github.io`
@@ -250,7 +250,7 @@ A version only exists in a release. Builds without `VERSION` never offer
 updates. A tag with a suffix, such as `v1.2.3-rc.1`, becomes a prerelease that
 apps don't offer.
 
-1. **Check that everything passes** on `remake`: CI, the full Go tests and the
+1. **Check that everything passes** on `redesign`: CI, the full Go tests and the
    page's checks. Then push.
 2. **Tag and push:**
 
