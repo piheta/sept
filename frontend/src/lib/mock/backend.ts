@@ -182,7 +182,7 @@ export const backend: Backend = {
       asks: "",
       latest: 0,
       icon: "",
-      node: state.nodes[0] ?? "localhost:7378",
+      node: state.nodes[0] ?? state.official[0],
       owner: true,
       online: true,
       nodeUp: true,

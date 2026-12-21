@@ -100,6 +100,8 @@ export interface State {
   direct: boolean;
   /** Addresses of our own nodes, without access tokens. New servers go on the first that works. */
   nodes: string[];
+  /** Sept's nodes, for everyone. New servers go there if none of ours works. */
+  official: string[];
   /** Whether new servers may only go on our own nodes. */
   onlyOwn: boolean;
 }

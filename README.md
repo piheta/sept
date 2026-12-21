@@ -64,7 +64,7 @@ hand.
   Sweden, which is open to everyone. It is one small program that anyone can host:
   add yours once, under Settings → Connection, and new servers go there instead.
   Invites carry the rest, so nobody else has to know about it. You can move a server
-  to another of your nodes later. Members follow by themselves, or with a new invite
+  to another node later. Members follow by themselves, or with a new invite
   if the old node is gone.
 - **What a node does** is keep encrypted messages and files for up to 30 days for
   people who are offline, and forward calls. It can't read any of them, but it

@@ -261,7 +261,7 @@ func (a *App) publishState() {
 }
 
 func (a *App) GetState() (State, error) {
-	state := State{Servers: []Server{}, Nodes: []string{}}
+	state := State{Servers: []Server{}, Nodes: []string{}, Official: []string{}}
 	name, err := a.store.Name()
 	if err != nil || name == "" {
 		return state, err
@@ -285,6 +285,11 @@ func (a *App) GetState() (State, error) {
 	state.OnlyOwn = own.Only
 	for _, address := range own.List {
 		state.Nodes = append(state.Nodes, hostOf(address))
+	}
+	for _, address := range publicNodes {
+		if host := hostOf(address); !slices.Contains(state.Nodes, host) {
+			state.Official = append(state.Official, host)
+		}
 	}
 	icons, err := a.store.Icons()
 	if err != nil {

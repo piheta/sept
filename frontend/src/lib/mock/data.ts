@@ -505,6 +505,7 @@ export const state: State = {
   direct: mode === "direct",
   nodes:
     mode === "welcome" || mode === "empty" ? [] : ["localhost:7378", "node.thelab.example:7378"],
+  official: ["node-se-1.sept.chat:7378"],
   onlyOwn: false,
 };
 if (mode === "direct") servers[1].nodeUp = false;

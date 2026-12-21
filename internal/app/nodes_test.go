@@ -129,6 +129,39 @@ func TestChoosingNodes(t *testing.T) {
 	on(public)
 }
 
+func TestMovingToPublicNode(t *testing.T) {
+	own, public := startNode(t, ""), startNode(t, "")
+	publicNodes = []string{public.addr}
+	t.Cleanup(func() { publicNodes = nil }) // once the apps have stopped
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", own.addr))(t)
+	joinBy(t, alice, bob, server)
+	if s := alice.nodes(); !slices.Equal(s.Nodes, []string{own.addr}) || !slices.Equal(s.Official, []string{public.addr}) {
+		t.Errorf("shown apart: %+v", s)
+	}
+	if err := alice.OnlyOwnNodes(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.MoveServer(server, public.addr); err == nil {
+		t.Error("moved to someone else's node")
+	}
+	if err := alice.OnlyOwnNodes(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []*testNode{public, own} { // there and back
+		if err := alice.MoveServer(server, n.addr); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "both are on the other node", func() bool { return alice.isOn(server, n) && bob.isOn(server, n) })
+	}
+	if err := alice.AddNode(public.addr); err != nil {
+		t.Fatal(err)
+	}
+	if s := alice.nodes(); len(s.Nodes) != 2 || len(s.Official) > 0 {
+		t.Errorf("shown twice: %+v", s)
+	}
+}
+
 // The server moves while one member is online, one is offline, and then the old
 // node goes away.
 func TestMovingServer(t *testing.T) {

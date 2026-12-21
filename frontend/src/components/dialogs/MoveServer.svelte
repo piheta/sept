@@ -9,7 +9,10 @@
 
   let { server, onclose }: { server: Server; onclose: () => void } = $props();
 
-  const nodes = $derived(app.snapshot?.nodes.filter((n) => n !== server.node) ?? []);
+  const nodes = $derived.by(() => {
+    const { nodes = [], official = [], onlyOwn } = app.snapshot ?? {};
+    return [...nodes, ...(onlyOwn ? [] : official)].filter((n) => n !== server.node);
+  });
   // svelte-ignore state_referenced_locally
   let node = $state(nodes[0] ?? "");
   let busy = $state(false);
@@ -49,7 +52,10 @@
               : 'bg-field text-gray-400 hover:text-white'}"
           >
             <input type="radio" name="node" value={option} bind:group={node} class="sr-only" />
-            <span class="truncate">{option}</span>
+            <span class="mr-auto truncate">{option}</span>
+            {#if app.snapshot?.official.includes(option)}
+              <span class="ml-2 shrink-0 text-[0.8rem] font-normal text-gray-400">Sept's node</span>
+            {/if}
           </label>
         {/each}
       </div>

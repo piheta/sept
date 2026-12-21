@@ -101,6 +101,14 @@ func (a *App) changeNodes(change func(n *store.Nodes) error) error {
 	return a.store.SetNodes(n)
 }
 
+// others are the public nodes that servers of ours may go on.
+func others(own store.Nodes) []string {
+	if own.Only {
+		return nil
+	}
+	return publicNodes
+}
+
 // pick finds a node for a server: the first of ours that works, or else whichever
 // public one answers first.
 func (a *App) pick() (string, error) {
@@ -108,10 +116,7 @@ func (a *App) pick() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ours, public := own.List, publicNodes
-	if own.Only {
-		public = nil
-	}
+	ours, public := own.List, others(own)
 	if len(ours)+len(public) == 0 {
 		return "", errors.New("there is no node to put it on: add one in the settings")
 	}
@@ -154,7 +159,7 @@ func (a *App) pick() (string, error) {
 	return "", errors.New("no node can be reached right now")
 }
 
-// MoveServer puts a server of ours on another one of our nodes. Everyone who can
+// MoveServer puts a server of ours on another one of our nodes, or on a public one. Everyone who can
 // still be reached comes along. The others need a new invite.
 func (a *App) MoveServer(id, host string) error {
 	if err := a.requireOwner(id); err != nil {
@@ -168,11 +173,12 @@ func (a *App) MoveServer(id, host string) error {
 	if err != nil {
 		return err
 	}
-	at := indexOf(own.List, host)
+	nodes := slices.Concat(own.List, others(own))
+	at := indexOf(nodes, host)
 	if at < 0 {
 		return errors.New("that node is gone")
 	}
-	address := own.List[at]
+	address := nodes[at]
 	if address == old {
 		return errors.New("the server is on that node already")
 	}

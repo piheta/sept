@@ -83,9 +83,11 @@ type State struct {
 	Servers []Server `json:"servers"`
 	Direct  bool     `json:"direct"`
 	// Nodes are our own, without access tokens and the preferred one first.
-	// OnlyOwn keeps new servers off other people's.
-	Nodes   []string `json:"nodes"`
-	OnlyOwn bool     `json:"onlyOwn"`
+	// Official are the public ones, unless we added them as ours. OnlyOwn keeps
+	// new servers off those.
+	Nodes    []string `json:"nodes"`
+	Official []string `json:"official"`
+	OnlyOwn  bool     `json:"onlyOwn"`
 }
 
 type Reaction struct {

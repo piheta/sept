@@ -8,14 +8,8 @@
   import Toggle from "../ui/Toggle.svelte";
 
   const nodes = $derived(app.snapshot?.nodes ?? []);
-
-  const goes = $derived(
-    !nodes.length
-      ? "New servers go on Sept's own node. Add yours to use that instead."
-      : app.snapshot?.onlyOwn
-        ? "New servers go on the first one that works."
-        : "New servers go on the first one that works, or else on Sept's own.",
-  );
+  const official = $derived(app.snapshot?.official ?? []);
+  const onlyOwn = $derived(app.snapshot?.onlyOwn ?? false);
 
   let address = $state("");
   let busy = $state(false);
@@ -40,10 +34,10 @@
 </script>
 
 <div class="mt-2 border-t border-line pt-3">
-  <h2 class="text-[0.92rem]">Your nodes</h2>
-  <p class="text-[0.8rem] text-gray-400">{goes}</p>
+  <h2 class="text-[0.92rem]">Nodes</h2>
+  <p class="text-[0.8rem] text-gray-400">New servers go on the first one that works.</p>
 
-  {#if nodes.length}
+  {#if nodes.length || official.length}
     <ul class="mt-2 space-y-1">
       {#each nodes as node, i (node)}
         <li class="flex h-9 items-center gap-1 rounded-md bg-field pr-1.5 pl-2.5 text-[0.92rem]">
@@ -64,6 +58,18 @@
           />
         </li>
       {/each}
+      {#each official as node (node)}
+        <li
+          class="flex h-9 items-center gap-2 rounded-md bg-field px-2.5 text-[0.92rem] {onlyOwn
+            ? 'opacity-50'
+            : ''}"
+        >
+          <span class="selectable mr-auto truncate">{node}</span>
+          <span class="shrink-0 text-[0.8rem] text-gray-400">
+            {onlyOwn ? "Not used" : "Sept's node"}
+          </span>
+        </li>
+      {/each}
     </ul>
   {/if}
 
@@ -82,7 +88,7 @@
       <Toggle
         label="Only use my nodes"
         hint="New servers never go on someone else's, even if yours are down"
-        checked={app.snapshot?.onlyOwn ?? false}
+        checked={onlyOwn}
         onchange={(on) => change(() => backend.onlyOwnNodes(on))}
       />
     </div>

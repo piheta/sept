@@ -177,6 +177,7 @@ class Call implements CallEngine {
     servers: [],
     direct: false,
     nodes: [],
+    official: [],
     onlyOwn: false,
   };
   #volumes = $state(load<Record<string, number>>("sept.volumes", {}));
