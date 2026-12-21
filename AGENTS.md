@@ -6,9 +6,8 @@ released, and what to keep in mind while doing it.
 
 ## Ground rules
 
-- **Branch.** Work happens on `redesign`, and releases are tagged there. `main` is
-  fast-forwarded to it, so GitHub's front page shows the current version.
-  `legacy-2` holds the earlier peer-to-peer version, and `legacy` the C++ proof of
+- **Branch.** Work happens on `main`, and releases are tagged there. `legacy-2`
+  holds the earlier peer-to-peer version, and `legacy` the C++ proof of
   concept.
 - **Commit and push only when the maintainer asks.** Commit titles are one plain
   sentence in the imperative, such as "Add private messages" or "Move the window
@@ -58,9 +57,9 @@ released, and what to keep in mind while doing it.
 | `internal/invite` | Invites, and every key derived from a server's secret |
 | `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
-| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them |
+| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them. `appicon.svg` is the icon: render it in a browser to the 1024 px `appicon.png` (ImageMagick draws it wrong), and the build makes the macOS and Windows icons from that |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
-| `docs/` | The website, which GitHub Pages serves from this folder on `redesign`. `preview.jpg` is also the README's picture |
+| `docs/` | The website, which GitHub Pages serves from this folder on `main`. `preview.jpg` is also the README's picture |
 
 ## How it works, briefly
 
@@ -232,7 +231,7 @@ ask the maintainer to try it by hand instead of moving their pointer:
 ## The website
 
 `docs/index.html` is the site at https://sept.chat. It is one file with no build
-step. GitHub Pages publishes it whenever `redesign` is pushed, and `docs/CNAME`
+step. GitHub Pages publishes it whenever `main` is pushed, and `docs/CNAME`
 gives it its domain. Preview it with `python3 -m http.server -d docs 9335`.
 
 The domain is registered at Cloudflare. Its records point at `piheta.github.io`
@@ -252,7 +251,7 @@ A version only exists in a release. Builds without `VERSION` never offer
 updates. A tag with a suffix, such as `v1.2.3-rc.1`, becomes a prerelease that
 apps don't offer.
 
-1. **Check that everything passes** on `redesign`: CI, the full Go tests and the
+1. **Check that everything passes** on `main`: CI, the full Go tests and the
    page's checks. Then push.
 2. **Tag and push:**
 
