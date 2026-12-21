@@ -5,7 +5,6 @@
   import { inPane } from "../lib/pane";
   import { call } from "../lib/services";
   import type { Channel, Server } from "../lib/types";
-  import JoinButton from "./call/JoinButton.svelte";
   import Avatar from "./ui/Avatar.svelte";
   import ChannelTile from "./ui/ChannelTile.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -54,10 +53,6 @@
     </h1>
     {#if live}<span class="pl-1.5 @max-sm:hidden"><LiveBadge count={live} /></span>{/if}
     <div class="mr-2 ml-auto flex shrink-0 items-center gap-1 {atRight ? 'pr-(--pill)' : ''}">
-      <!-- Calls start in voice channels. The call we're in has its pill in the top right. -->
-      {#if server && channel?.kind === "voice" && call.status === "idle"}
-        <JoinButton {server} {channel} />
-      {/if}
       {@render children?.()}
     </div>
   </div>

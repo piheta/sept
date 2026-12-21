@@ -92,7 +92,7 @@
            with a faint light edge below, so it looks pressed into the sidebar. -->
       <span
         aria-hidden="true"
-        class="pointer-events-none absolute top-0 left-19 flex h-9.5 items-center font-mono text-[0.8125rem] leading-none font-bold tracking-[-0.02em] text-black/50 [text-shadow:0_1px_0_rgb(255_255_255/0.09)] select-none"
+        class="pointer-events-none absolute top-0 left-19 flex h-9.5 items-center font-mono text-[0.8125rem] leading-none font-bold tracking-[-0.02em] text-black/62 [text-shadow:0_1px_0_rgb(255_255_255/0.15)] select-none"
       >
         // sept
       </span>
