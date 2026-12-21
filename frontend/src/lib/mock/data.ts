@@ -349,7 +349,7 @@ messages.set("off-general", [
 ]);
 messages.set("fresh-general", []);
 
-type Plain = Omit<Server, "peer" | "request" | "latest" | "icon"> & { icon?: string };
+type Plain = Omit<Server, "peer" | "request" | "asks" | "latest" | "icon"> & { icon?: string };
 
 const servers: Server[] = (<Plain[]>[
   {
@@ -438,7 +438,7 @@ const servers: Server[] = (<Plain[]>[
     members: [member("piheta", true, true)],
     calls: [],
   },
-]).map((s) => ({ ...s, icon: s.icon ?? "", peer: "", request: false, latest: 0 }));
+]).map((s) => ({ ...s, icon: s.icon ?? "", peer: "", request: false, asks: "", latest: 0 }));
 
 /** A private chat with someone, with messages in a channel of the same id. */
 export function chat(id: string, who: string, request = false, unread = 0): Server {
@@ -447,6 +447,7 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     name: "",
     peer: people[who].key,
     request,
+    asks: "",
     latest: messages.get(id)?.at(-1)?.sentAt ?? 0,
     icon: "",
     node: "node.thelab.example:7378",

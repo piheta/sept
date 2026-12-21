@@ -2,12 +2,14 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/piheta/sept/internal/identity"
 )
@@ -232,6 +234,133 @@ func TestGIFsFromBeforeUpdating(t *testing.T) {
 		before := count(t, s)
 		if err := s.ShowProfile(server); err != nil || count(t, s) != before {
 			t.Errorf("updating wrote the profile again: %v", err)
+		}
+		s.Close()
+	}
+}
+
+// signedBy signs an entry as someone else, the way a changed app could, without
+// checking it.
+func signedBy(t *testing.T, id *identity.Identity, e Entry) Signed {
+	t.Helper()
+	e.Author, e.SentAt = id.Key(), time.Now().UnixMilli()
+	signed, err := sign(id, server, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+// Only pictures carry a picture or a file. In any other part, one could stand in
+// for someone else's picture, or for a GIF that nothing checked.
+func TestDataOnlyInPictures(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	mallory, err := identity.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	still, icon := picture(t, 64, 64), picture(t, 32, 32)
+	receive(t, alice, add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartPicture, Data: still}))
+	add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: icon})
+	id, iconID := pictureID(still, nil), pictureID(icon, nil)
+
+	short := *gifFile("a.gif", 3*PieceSize)
+	short.Hashes = short.Hashes[:hashSize]
+	for name, e := range map[string]Entry{
+		"about with a picture":        {Type: PartAbout, Text: id, Data: picture(t, 8, 8)},
+		"about with a file":           {Type: PartAbout, Files: []File{*gifFile("a.gif", 10)}},
+		"a later part with a picture": {Type: "banner", Text: iconID, Data: picture(t, 8, 8)},
+		"a later part with a file":    {Type: "banner", Data: still, Files: []File{short}},
+	} {
+		e.Kind, e.Name = KindProfile, "Mallory"
+		if _, _, err := alice.Receive(server, signedBy(t, mallory, e)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+
+	// Text is fine, also in a part that only a later version knows. That one stays
+	// in the log for them.
+	later := signedBy(t, mallory, Entry{Kind: KindProfile, Name: "Mallory", Type: "banner", Text: iconID})
+	receive(t, alice, signedBy(t, mallory, Entry{Kind: KindProfile, Name: "Mallory", Type: PartAbout, Text: id}), later)
+	if lacking, err := alice.Lacking(server, []string{later.ID(server)}); err != nil || len(lacking) != 0 {
+		t.Errorf("a later part isn't kept: %v", err)
+	}
+	var applied int
+	if err := alice.db.QueryRow(`SELECT count(*) FROM profiles WHERE part = 'banner'`).Scan(&applied); err != nil || applied != 0 {
+		t.Errorf("a part we don't know was applied: %d, %v", applied, err)
+	}
+	if got, err := alice.Picture(id); err != nil || !bytes.Equal(got, still) {
+		t.Errorf("Bob's picture is %d bytes, %v", len(got), err)
+	}
+	if got, err := alice.Picture(iconID); err != nil || !bytes.Equal(got, icon) {
+		t.Errorf("the icon is %d bytes, %v", len(got), err)
+	}
+	if list, err := alice.Moving(); err != nil || len(list) != 0 {
+		t.Errorf("GIFs: %+v %v", list, err)
+	}
+}
+
+// Before 5, profiles kept any part and data next to the about text. Updating
+// forgets those, and a picture is only ever served under its own id.
+func TestProfilesCheckedAfterUpdating(t *testing.T) {
+	dir := t.TempDir()
+	id, err := identity.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddServer(Server{ID: server, Name: "Test", Node: "localhost", Owner: id.Key(), Secret: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	bob := newStore(t, "Bob", id.Key())
+	still := picture(t, 64, 64)
+	receive(t, s, add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartPicture, Data: still}))
+	shown, nobodys := pictureID(still, nil), pictureID(picture(t, 8, 8), nil)
+	short := *gifFile("a.gif", 3*PieceSize)
+	short.Hashes = short.Hashes[:hashSize]
+	file, err := json.Marshal(short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		part, value string
+		file        []byte
+	}{
+		{PartAbout, shown, file},
+		{"banner", shown + "." + short.ID(), file},
+		{PartPicture, nobodys, nil}, // a row whose data isn't the picture it names
+	} {
+		if _, err := s.db.Exec(`INSERT INTO profiles (server, key, part, ord, value, data, file) VALUES (?, 'mallory', ?, '1', ?, ?, ?)`,
+			server, row.part, row.value, []byte("anything at all"), row.file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version = 4`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	for range 2 {
+		if s, err = Open(dir, id); err != nil {
+			t.Fatal(err)
+		}
+		var left int
+		if err := s.db.QueryRow(`SELECT count(*) FROM profiles
+			WHERE part NOT IN ('picture', 'background', 'about') OR (part = 'about' AND (data IS NOT NULL OR file IS NOT NULL))`).Scan(&left); err != nil || left != 0 {
+			t.Errorf("%d rows are left, %v", left, err)
+		}
+		if list, err := s.Moving(); err != nil || len(list) != 0 {
+			t.Errorf("GIFs: %+v %v", list, err)
+		}
+		if got, err := s.Picture(shown); err != nil || !bytes.Equal(got, still) {
+			t.Errorf("Bob's picture is %d bytes, %v", len(got), err)
+		}
+		if got, err := s.Picture(nobodys); err != nil || got != nil {
+			t.Errorf("served %q under the id of another picture, %v", got, err)
 		}
 		s.Close()
 	}

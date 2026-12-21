@@ -48,7 +48,9 @@ func Open(dir string, id *identity.Identity) (*Store, error) {
 // of the app. That one kept entries it didn't understand, so they are applied
 // now.
 func (s *Store) prepare() error {
-	const current = 4 // 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of servers
+	// 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of
+	// servers, 5 only known parts of profiles
+	const current = 5
 	return s.tx(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
@@ -65,6 +67,7 @@ func (s *Store) prepare() error {
 			"request INTEGER NOT NULL DEFAULT 0",
 			"knock TEXT NOT NULL DEFAULT ''",
 			"knocked INTEGER NOT NULL DEFAULT 0",
+			"offer TEXT NOT NULL DEFAULT ''",
 		} {
 			var missing bool
 			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('servers'))
@@ -79,6 +82,12 @@ func (s *Store) prepare() error {
 			}
 		}
 		if _, err := tx.Exec(schema); err != nil || version >= current {
+			return err
+		}
+		// Before 5, profiles kept parts that nothing checked, and data next to the
+		// about text. Either could stand in for someone's picture.
+		if _, err := tx.Exec(`DELETE FROM profiles WHERE part NOT IN ('picture', 'background', 'about');
+			UPDATE profiles SET data = NULL, file = NULL WHERE part = 'about'`); err != nil {
 			return err
 		}
 		rows, err := tx.Query(`SELECT server, id, body FROM entries
@@ -168,10 +177,11 @@ type Server struct {
 	Request bool
 	Knock   string
 	Knocked bool
+	Offer   string
 }
 
 func (s *Store) Servers() ([]Server, error) {
-	rows, err := s.db.Query(`SELECT id, name, node, owner, secret, storage, cursor, peer, request, knock, knocked
+	rows, err := s.db.Query(`SELECT id, name, node, owner, secret, storage, cursor, peer, request, knock, knocked, offer
 		FROM servers ORDER BY joined_at, id`)
 	if err != nil {
 		return nil, err
@@ -181,7 +191,7 @@ func (s *Store) Servers() ([]Server, error) {
 	for rows.Next() {
 		var v Server
 		if err := rows.Scan(&v.ID, &v.Name, &v.Node, &v.Owner, &v.Secret, &v.Storage, &v.Cursor,
-			&v.Peer, &v.Request, &v.Knock, &v.Knocked); err != nil {
+			&v.Peer, &v.Request, &v.Knock, &v.Knocked, &v.Offer); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -418,9 +428,12 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 	case KindPart:
 		err = applyPart(tx, server, e)
 	case KindProfile:
-		value := e.Text
-		var file []byte
-		if e.Type != PartAbout {
+		var value string
+		var data, file []byte
+		switch e.Type {
+		case PartAbout:
+			value = e.Text
+		case PartPicture, PartBackground:
 			var moving *File
 			if len(e.Files) > 0 {
 				moving = &e.Files[0]
@@ -428,11 +441,13 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 					return err
 				}
 			}
-			value = pictureID(e.Data, moving)
+			value, data = pictureID(e.Data, moving), e.Data
+		default:
+			return meet(tx, server, e) // a part of a later version, which stays in the log
 		}
 		if _, err = tx.Exec(`INSERT INTO profiles (server, key, part, ord, value, data, file) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
 			ON CONFLICT DO UPDATE SET ord = ?4, value = ?5, data = ?6, file = ?7 WHERE ord < ?4`,
-			server, e.Author, e.Type, e.order(), value, e.Data, file); err != nil {
+			server, e.Author, e.Type, e.order(), value, data, file); err != nil {
 			return err
 		}
 		err = meet(tx, server, e)
@@ -659,38 +674,40 @@ func (s *Store) query(query string, args ...any) ([]Message, error) {
 }
 
 func (s *Store) addReactions(server string, messages []Message) error {
-	stmt, err := s.db.Prepare(`SELECT emote, author FROM reactions WHERE server = ? AND message = ? AND active ORDER BY ord, author`)
+	if len(messages) == 0 {
+		return nil // json_each would read the null that nil becomes as one id
+	}
+	at := make(map[string]int, len(messages))
+	ids := make([]string, len(messages))
+	for i, m := range messages {
+		at[m.ID], ids[i] = i, m.ID
+	}
+	list, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
-	for i := range messages {
-		if err := func() error {
-			rows, err := stmt.Query(server, messages[i].ID)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			index := map[string]int{}
-			for rows.Next() {
-				var emote, author string
-				if err := rows.Scan(&emote, &author); err != nil {
-					return err
-				}
-				n, ok := index[emote]
-				if !ok {
-					n = len(messages[i].Reactions)
-					index[emote] = n
-					messages[i].Reactions = append(messages[i].Reactions, Reaction{Emote: emote})
-				}
-				messages[i].Reactions[n].Keys = append(messages[i].Reactions[n].Keys, author)
-			}
-			return rows.Err()
-		}(); err != nil {
+	rows, err := s.db.Query(`SELECT message, emote, author FROM reactions
+		WHERE server = ? AND message IN (SELECT value FROM json_each(?)) AND active ORDER BY ord, author`, server, string(list))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	index := map[[2]string]int{} // of each emote in the reactions of a message
+	for rows.Next() {
+		var message, emote, author string
+		if err := rows.Scan(&message, &emote, &author); err != nil {
 			return err
 		}
+		m := &messages[at[message]]
+		n, ok := index[[2]string{message, emote}]
+		if !ok {
+			n = len(m.Reactions)
+			index[[2]string{message, emote}] = n
+			m.Reactions = append(m.Reactions, Reaction{Emote: emote})
+		}
+		m.Reactions[n].Keys = append(m.Reactions[n].Keys, author)
 	}
-	return nil
+	return rows.Err()
 }
 
 // ChannelOf returns the channel and author of a message.

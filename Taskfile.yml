@@ -59,9 +59,16 @@ tasks:
     cmds:
       - defer: rm -rf "{{.DIR}}"
       - gh release download "{{.TAG}}" --dir "{{.DIR}}"
-      # Only what our own workflow built from this very tag gets a signature.
-      - for f in "{{.DIR}}"/sept-*; do gh attestation verify "$f" --repo piheta/sept --signer-workflow piheta/sept/.github/workflows/release.yml --source-ref "refs/tags/{{.TAG}}" > /dev/null || exit 1; done
-      - SEPT_UPDATE_KEY="$(cat {{.KEY}})" go run ./cmd/release -dir "{{.DIR}}" -version "{{.TAG | default "" | trimPrefix "v"}}"
+      # Only what our own workflow built from the commit that this computer tagged
+      # gets a signature. The tag on GitHub could have been moved since.
+      - |
+        commit=$(git rev-parse --verify "refs/tags/{{.TAG}}^{commit}") || { echo "tag {{.TAG}} isn't here" >&2; exit 1; }
+        for f in "{{.DIR}}"/SHA256SUMS "{{.DIR}}"/sept-*; do
+          gh attestation verify "$f" --repo piheta/sept --signer-workflow piheta/sept/.github/workflows/release.yml --source-ref "refs/tags/{{.TAG}}" --source-digest "$commit" > /dev/null || exit 1
+        done
+      # Each file also has to be the one the workflow built under that name.
+      - cd "{{.DIR}}" && shasum -a 256 -c SHA256SUMS > /dev/null
+      - go run ./cmd/release -key {{.KEY}} -dir "{{.DIR}}" -version "{{.TAG | default "" | trimPrefix "v"}}"
       - gh release upload "{{.TAG}}" "{{.DIR}}/update.json" --clobber
       - gh release edit "{{.TAG}}" --draft=false {{if contains "-" (.TAG | default "")}}--prerelease{{else}}--latest{{end}}
 

@@ -108,6 +108,14 @@ func (a *testApp) start() {
 	}
 }
 
+// notified tells whether there was a notification like that.
+func (a *testApp) notified(like func(NotifyEvent) bool) bool {
+	return a.saw(func(event any) bool {
+		e, ok := event.(NotifyEvent)
+		return ok && like(e)
+	})
+}
+
 func (a *testApp) shutdown() {
 	a.t.Helper()
 	if err := a.App.Close(); err != nil {

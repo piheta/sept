@@ -101,7 +101,11 @@ func (u *Updates) Start(engine *updater.Updater) error {
 //
 //wails:ignore
 func (u *Updates) Close() {
+	// Under the lock, so that begin either counts its work before this waits,
+	// or sees that we are closing.
+	u.mu.Lock()
 	u.stop()
+	u.mu.Unlock()
 	u.running.Wait()
 	u.mu.Lock()
 	defer u.mu.Unlock()

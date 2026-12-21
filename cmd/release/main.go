@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/piheta/sept/internal/update"
 )
@@ -36,6 +37,7 @@ func main() {
 
 func run() error {
 	newKey := flag.String("new-key", "", "make a key, write it to this file and print its public half")
+	keyFile := flag.String("key", "", "the file that -new-key wrote")
 	dir := flag.String("dir", "", "directory with the files of the release")
 	version := flag.String("version", "", "version of the release, such as 1.2.3")
 	flag.Parse()
@@ -43,11 +45,10 @@ func run() error {
 		return makeKey(*newKey)
 	}
 
-	seed, err := base64.StdEncoding.DecodeString(os.Getenv("SEPT_UPDATE_KEY"))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return fmt.Errorf("SEPT_UPDATE_KEY has to hold the key that -new-key wrote")
+	key, err := readKey(*keyFile)
+	if err != nil {
+		return err
 	}
-	key := ed25519.NewKeyFromSeed(seed)
 	if !update.Trusted().Equal(key.Public()) {
 		return fmt.Errorf("apps don't trust this key, see internal/update/source.go")
 	}
@@ -62,6 +63,29 @@ func run() error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(*dir, update.ManifestName), data, 0o644)
+}
+
+// readKey reads the key that makeKey wrote. A path may start with ~/.
+func readKey(path string) (ed25519.PrivateKey, error) {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(home, rest)
+	}
+	if path == "" {
+		return nil, fmt.Errorf("-key has to name the file that -new-key wrote")
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(text)))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, fmt.Errorf("%s doesn't hold a key that -new-key wrote", path)
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 func describe(dir, name string) (update.File, error) {

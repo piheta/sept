@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS servers (
     peer      TEXT NOT NULL DEFAULT '',
     request   INTEGER NOT NULL DEFAULT 0, -- they wrote first, and we haven't answered
     knock     TEXT NOT NULL DEFAULT '',   -- the server to tell them about it in, until they know
-    knocked   INTEGER NOT NULL DEFAULT 0  -- the knock is on its node
+    knocked   INTEGER NOT NULL DEFAULT 0, -- the knock is on its node
+    offer     TEXT NOT NULL DEFAULT ''    -- the node they use for it, until we agree to that
 );
 CREATE UNIQUE INDEX IF NOT EXISTS chats_by_peer ON servers (peer) WHERE peer <> '';
 

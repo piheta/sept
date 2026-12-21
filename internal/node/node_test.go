@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,7 +210,7 @@ func TestSlowReader(t *testing.T) {
 	n, addr := start(t, Config{})
 	const count = 100
 	for range count {
-		if _, err := n.backlog.add("room", make([]byte, 400<<10), ""); err != nil {
+		if _, err := n.backlog.add("room", make([]byte, 400<<10), "", new(allowance)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -267,7 +270,7 @@ func TestStorage(t *testing.T) {
 		t.Error("the id should belong to the database")
 	}
 	for i := range 40 {
-		if _, err := b.add([]string{"a", "b"}[i%2], make([]byte, 1000), ""); err != nil {
+		if _, err := b.add([]string{"a", "b"}[i%2], make([]byte, 1000), "", new(allowance)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -275,7 +278,7 @@ func TestStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := shrink(tx, "payloads", "a", 5000, maxBytes); err != nil {
+	if err := b.shrink(tx, "a", 5000); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -317,11 +320,11 @@ func TestForget(t *testing.T) {
 	}
 	defer b.db.Close()
 	for _, once := range []string{"alice", "", "bob", "alice"} {
-		if _, err := b.add("room", []byte(once+" says hi"), once); err != nil {
+		if _, err := b.add("room", []byte(once+" says hi"), once, new(allowance)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := b.add("other", []byte("elsewhere"), "alice"); err != nil {
+	if _, err := b.add("other", []byte("elsewhere"), "alice", new(allowance)); err != nil {
 		t.Fatal(err)
 	}
 	left := func(room string) (out []string) {
@@ -350,7 +353,7 @@ func TestForget(t *testing.T) {
 		t.Error("another room lost something")
 	}
 	var bytes int64
-	if err := b.db.QueryRow(`SELECT bytes FROM sizes WHERE room = 'room'`).Scan(&bytes); err != nil || bytes != int64(len(" says hi")+len("alice says hi")) {
+	if err := b.db.QueryRow(`SELECT bytes FROM sizes WHERE room = 'room'`).Scan(&bytes); err != nil || bytes != int64(len(" says hi")+len("alice says hi")+2*payloadCost) {
 		t.Errorf("room counted as %d bytes (%v)", bytes, err)
 	}
 }
@@ -369,10 +372,343 @@ func TestOldBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.db.Close()
-	if _, err := b.add("room", []byte("new"), "alice"); err != nil {
+	if _, err := b.add("room", []byte("new"), "alice", new(allowance)); err != nil {
 		t.Fatal(err)
 	}
 	if items, err := b.after("room", 0); err != nil || len(items) != 2 || string(items[0].Data) != "kept" {
 		t.Errorf("got %v (%v)", items, err)
 	}
+}
+
+// Older nodes counted only the data of what they store.
+func TestOldSizes(t *testing.T) {
+	dir := t.TempDir()
+	old, err := openDB(dir, "node.db", backlogSchema+`
+		CREATE TABLE sizes (room TEXT PRIMARY KEY, bytes INTEGER NOT NULL) WITHOUT ROWID;
+		CREATE TRIGGER payload_added AFTER INSERT ON payloads BEGIN
+			INSERT INTO sizes VALUES (new.room, length(new.data)), ('', length(new.data))
+				ON CONFLICT DO UPDATE SET bytes = bytes + excluded.bytes;
+		END;
+		CREATE TRIGGER payload_removed AFTER DELETE ON payloads BEGIN
+			UPDATE sizes SET bytes = bytes - length(old.data) WHERE room IN (old.room, '');
+		END;
+		INSERT INTO payloads (room, at, data) VALUES ('a', 1, 'one'), ('a', 1, 'two'), ('b', 1, 'three')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	b, err := openBacklog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.db.Close()
+	for room, want := range map[string]int{"a": 6 + 2*payloadCost, "b": 5 + payloadCost, "": 11 + 3*payloadCost} {
+		var bytes int
+		if err := b.db.QueryRow(`SELECT bytes FROM sizes WHERE room = ?`, room).Scan(&bytes); err != nil || bytes != want {
+			t.Errorf("room %q counted as %d bytes, want %d (%v)", room, bytes, want, err)
+		}
+	}
+	if err := b.prune(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var left int64
+	if err := b.db.QueryRow(`SELECT sum(bytes) FROM sizes`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d bytes counted after everything expired (%v)", left, err)
+	}
+
+	// What no longer fits goes when the database is opened.
+	for i := range 100 {
+		if _, err := b.add("room", []byte{byte(i)}, "", new(allowance)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.db.Exec(`PRAGMA user_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	b.inAll = 50 * (1 + payloadCost)
+	if err := b.recount(); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := b.after("room", 0); err != nil || len(items) == 0 || len(items) > 50 || items[len(items)-1].Data[0] != 99 {
+		t.Errorf("%d payloads are left, want the newest 50 or fewer (%v)", len(items), err)
+	}
+}
+
+// Many tiny payloads count for what they take on disk, and still come back in
+// frames that apps can read.
+func TestTinyPayloads(t *testing.T) {
+	n, addr := start(t, Config{})
+	const count = 50_000 // more than fit in one frame
+	if _, err := n.backlog.db.Exec(`WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < ?)
+		INSERT INTO payloads (room, at, data) SELECT 'room', ?, x'01' FROM i`, count, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	var bytes int
+	if err := n.backlog.db.QueryRow(`SELECT bytes FROM sizes WHERE room = 'room'`).Scan(&bytes); err != nil || bytes != count*(1+payloadCost) {
+		t.Errorf("counted as %d bytes (%v)", bytes, err)
+	}
+	// Bob's read limit would end his connection if a frame were too large.
+	if stored := connect(t, addr, newIdentity(t), "").catchUp("room"); len(stored) != count {
+		t.Errorf("Bob got %d payloads, want %d", len(stored), count)
+	}
+}
+
+// Nobody can push out what others stored by filling many rooms of their own, but
+// a full room that keeps going costs nothing.
+func TestStoringALot(t *testing.T) {
+	b, err := openBacklog(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.db.Close()
+	b.perRoom, b.inAll = 200<<10, 1<<20
+	count := func(room string) (n int) {
+		if err := b.db.QueryRow(`SELECT count(*) FROM payloads WHERE room = ?`, room).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	alice, mallory := new(allowance), new(allowance)
+	for i := range 500 {
+		if _, err := b.add("den", make([]byte, 1000), "", alice); err != nil {
+			t.Fatalf("Alice's message %d: %v", i, err)
+		}
+	}
+	before, refused := count("den"), 0
+	for i := range 2000 {
+		_, err := b.add(fmt.Sprint("made up ", i), make([]byte, 1000), "", mallory)
+		if errors.Is(err, errTooMuch) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left := count("den"); refused == 0 || left != before {
+		t.Errorf("%d of %d messages are left, after refusing %d", left, before, refused)
+	}
+
+	// Others fill the node, and the oldest go. What was just stored stays.
+	for i := range 4 {
+		by := new(allowance)
+		for range 200 {
+			n, err := b.add(fmt.Sprint("room ", i), make([]byte, 1000), "", by)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if items, err := b.after(fmt.Sprint("room ", i), n-1); err != nil || len(items) != 1 {
+				t.Fatalf("payload %d is gone already (%v)", n, err)
+			}
+		}
+	}
+
+	// What couldn't be stored doesn't count for anyone.
+	if _, err := b.db.Exec(`UPDATE sizes SET bytes = 1 << 40 WHERE room = ''`); err != nil {
+		t.Fatal(err)
+	}
+	carol := new(allowance)
+	if _, err := b.add("den", make([]byte, 1000), "", carol); err == nil || !carol.unused(time.Now()) {
+		t.Errorf("storing: %v, and it counts for Carol: %v", err, !carol.unused(time.Now()))
+	}
+}
+
+// What the node won't store for someone still reaches those who are online. It
+// isn't confirmed, so that the app tries again.
+func TestRefusedPayload(t *testing.T) {
+	n, addr := start(t, Config{})
+	alice, bob := connect(t, addr, newIdentity(t), ""), connect(t, addr, newIdentity(t), "")
+	alice.catchUp("room")
+	bob.catchUp("room")
+	limit := func(bytes int64) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.backlog.inAll = bytes
+	}
+	limit(0)
+	alice.send(proto.TSend, proto.Send{Room: "room", Data: []byte("one"), Keep: true, Ref: 1})
+	if m := next[proto.Message](bob, proto.TMessage); string(m.Data) != "one" || m.N != 0 {
+		t.Errorf("Bob got %q, stored as %d", m.Data, m.N)
+	}
+	limit(1 << 20)
+	alice.send(proto.TSend, proto.Send{Room: "room", Data: []byte("two"), Keep: true, Ref: 2})
+	if a := next[proto.Ack](alice, proto.TAck); a.Ref != 2 {
+		t.Errorf("payload %d was confirmed", a.Ref)
+	}
+	if m := next[proto.Message](bob, proto.TMessage); string(m.Data) != "two" || m.N == 0 {
+		t.Errorf("Bob got %q, stored as %d", m.Data, m.N)
+	}
+}
+
+// Someone with many sessions can't make the node hold much more than with a few.
+func TestQueuesOfOneSource(t *testing.T) {
+	from, kicked, frame := &source{}, 0, make([]byte, 1<<20)
+	var all []*session
+	for range 100 {
+		s := &session{source: from, out: make(chan []byte, maxQueuedFrames), kick: func(error) { kicked++ }}
+		s.sendRaw(frame)
+		all = append(all, s)
+	}
+	held := 0
+	for _, s := range all {
+		held += len(s.out) * len(frame)
+	}
+	if held > maxQueuedPerSource || kicked == 0 {
+		t.Errorf("%d MB are waiting, and %d sessions were ended", held>>20, kicked)
+	}
+	for _, s := range all {
+		s.end()
+		s.sendRaw(frame) // too late to count
+	}
+	if left := from.queued.Load(); left != 0 {
+		t.Errorf("%d bytes still count", left)
+	}
+}
+
+func TestAllowance(t *testing.T) {
+	var a allowance
+	now := time.Now()
+	for _, v := range []struct {
+		after time.Duration
+		n     int64
+		ok    bool
+	}{
+		{0, 80, true}, {0, 21, false}, {0, 20, true}, {0, 1, false},
+		{keepFor / 2, 51, false}, {0, 50, true}, // half came back
+		{0, -30, true}, {0, 30, true}, {0, 1, false}, // so does what makes room
+		{keepFor * 2, 101, false}, {0, 100, true},
+	} {
+		now = now.Add(v.after)
+		if ok := a.take(v.n, 100, now); ok != v.ok {
+			t.Errorf("%d after %v: %v", v.n, v.after, ok)
+		}
+	}
+	if a.unused(now) || !a.unused(now.Add(keepFor+time.Minute)) {
+		t.Error("it should be unused after a while")
+	}
+}
+
+func TestSources(t *testing.T) {
+	n, _ := start(t, Config{})
+	n.mu.Lock()
+	same := func(a, b string) bool { return n.sourceOf(a, "alice") == n.sourceOf(b, "bob") }
+	for _, v := range []struct {
+		a, b string
+		same bool
+	}{
+		{"203.0.113.7:1", "203.0.113.7:2", true},
+		{"203.0.113.7:1", "203.0.113.8:1", false},
+		{"[2001:db8:1:2::3]:1", "[2001:db8:1:2:ffff::4]:1", true},
+		{"[2001:db8:1:2::3]:1", "[2001:db8:1:3::3]:1", false},
+		{"127.0.0.1:1", "127.0.0.1:1", false}, // a proxy, so their keys count
+		{"192.168.1.2:1", "192.168.1.2:1", false},
+	} {
+		if same(v.a, v.b) != v.same {
+			t.Errorf("%s and %s: same source %v", v.a, v.b, !v.same)
+		}
+	}
+	kept := n.sourceOf("203.0.113.7:1", "")
+	n.mu.Unlock()
+	kept.messages.take(1<<20, maxBytes/4, time.Now())
+	n.forgetSources(time.Now())
+	if len(n.sources) != 1 {
+		t.Errorf("%d sources are left, want the one that stored something", len(n.sources))
+	}
+}
+
+// An app that is in many large servers enters all of them at once, and the node
+// still answers it meanwhile.
+func TestEnteringManyRooms(t *testing.T) {
+	n, addr := start(t, Config{})
+	const rooms = 8
+	n.mu.Lock()
+	for i := range rooms {
+		r := &room{members: map[*session][]byte{}, calls: map[string]*call{}}
+		for range maxSessionsPerRoom - 1 {
+			r.members[&session{source: &source{}, out: make(chan []byte, 1), kick: func(error) {}}] = make([]byte, maxProfile)
+		}
+		n.rooms[fmt.Sprint("room ", i)] = r
+	}
+	n.mu.Unlock()
+	bob := connect(t, addr, newIdentity(t), "")
+	began := time.Now()
+	for i := range rooms {
+		bob.join(fmt.Sprint("room ", i))
+	}
+	bob.send(proto.TSend, proto.Send{Room: "room 0", Data: []byte("hi"), Keep: true, Ref: 1})
+	next[proto.Ack](bob, proto.TAck)
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("entering %d rooms took %v", rooms, took)
+	}
+}
+
+// Someone who enters a room again and again, which changes their profile,
+// pays for the list of members that everyone gets each time.
+func TestRejoining(t *testing.T) {
+	_, addr := start(t, Config{})
+	profile := make([]byte, maxProfile)
+	for range 20 {
+		connect(t, addr, newIdentity(t), "").send(proto.TJoin, proto.Join{Room: "room", Profile: profile})
+	}
+	mallory := connect(t, addr, newIdentity(t), "")
+	mallory.catchUp("room")
+	began := time.Now()
+	const times = 16 // each sends about 30 KB to 21 members
+	for range times {
+		mallory.send(proto.TJoin, proto.Join{Room: "room", Profile: profile})
+	}
+	mallory.send(proto.TSend, proto.Send{Room: "room", Data: []byte("hi"), Keep: true, Ref: 1})
+	next[proto.Ack](mallory, proto.TAck)
+	if took := time.Since(began); took < time.Second {
+		t.Errorf("entering %d times took %v", times, took)
+	}
+}
+
+// Nobody can get others disconnected who read at a normal pace, by sending a
+// lot. What isn't stored is left out for someone who falls far behind.
+func TestFlood(t *testing.T) {
+	_, addr := start(t, Config{})
+	bob, hello := dial(t, addr)
+	id := newIdentity(t)
+	bob.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	target := next[proto.Ready](bob, proto.TReady).Session
+	bob.catchUp("room")
+
+	// Mallory connects many times, and sends Bob as much as the node lets her,
+	// while Bob doesn't read.
+	mallory, big := newIdentity(t), make([]byte, proto.MaxPayload)
+	until := time.Now().Add(2 * time.Second)
+	var flood sync.WaitGroup
+	for i := range 8 {
+		a := connect(t, addr, mallory, fmt.Sprint(i))
+		a.catchUp("room")
+		drain(a)
+		frame := encode(proto.TSend, proto.Send{Room: "room", To: target, Data: big})
+		flood.Go(func() {
+			for time.Now().Before(until) && a.ws.Write(t.Context(), websocket.MessageText, frame) == nil {
+			}
+		})
+	}
+	flood.Wait()
+	alice := connect(t, addr, newIdentity(t), "")
+	alice.catchUp("room")
+	alice.send(proto.TSend, proto.Send{Room: "room", Data: []byte("still there?"), Keep: true})
+	got := 0
+	for {
+		m := next[proto.Message](bob, proto.TMessage)
+		if m.N != 0 {
+			break
+		}
+		got++
+	}
+	t.Logf("Bob got %d of Mallory's messages", got)
+}
+
+// drain reads and forgets what an app gets.
+func drain(a *app) {
+	go func() {
+		for {
+			if _, _, err := a.ws.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
 }

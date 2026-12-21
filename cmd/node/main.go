@@ -137,16 +137,20 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	config.Hosts = append(config.Hosts, cfg.PublicIPs...)
+	var listener net.Listener
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
 	if err != nil {
 		return err
 	}
+	listener = limit(listener, maxConns, maxConnsPerIP)
 	defer func() { listener.Close() }()
 	if *mediaTCP == 0 || *mediaTCP == *port {
 		both := share(listener)
 		listener, cfg.Listener = both.apps, both.calls
-	} else if cfg.Listener, err = net.Listen("tcp", fmt.Sprintf(":%d", *mediaTCP)); err != nil {
+	} else if calls, err := net.Listen("tcp", fmt.Sprintf(":%d", *mediaTCP)); err != nil {
 		return err
+	} else {
+		cfg.Listener = limit(calls, maxConns, maxConnsPerIP)
 	}
 	media, err := sfu.New(cfg)
 	if err != nil {
@@ -155,10 +159,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer media.Close()
 	config.SFU = media
 
-	server := &http.Server{ReadHeaderTimeout: 10 * time.Second}
+	// Pieces of files and the WebSocket have time limits of their own.
+	// No HTTP/2: there, pieces of files share a connection. Those that wait for
+	// their turn would hold up the ones that have it, and fill the node's memory.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, Protocols: protocols}
 	var address string
+	fresh := false // whether the node made the key in its address just now
 	switch {
 	case *ownCert:
+		_, err := os.Stat(filepath.Join(*data, keyFile))
+		fresh = errors.Is(err, fs.ErrNotExist)
 		pair, err := ownCertificate(*data)
 		if err != nil {
 			return err
@@ -203,9 +215,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}()
 	slog.Info("node is up", "version", version, "port", *port, "tls", secure, "token", config.Token != "", "data", *data)
-	if address != "" {
-		// Not in the log, which may end up in more places: it contains the token.
+	// The address contains the token, so it isn't in the log, and only shows the
+	// first time: under Docker and systemd, what is printed ends up in the log too.
+	switch {
+	case fresh:
 		fmt.Fprintf(out, "\nEnter this address in Sept, under Settings > Connection:\n\n%s\n\n", address)
+	case address != "":
+		fmt.Fprintf(out, "\nTo see the address to enter in Sept, run: sept-node -address -data %s\n\n", *data)
 	}
 
 	select {

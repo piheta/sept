@@ -120,12 +120,55 @@ func TestPinOnResumedSession(t *testing.T) {
 	}
 }
 
+// Whoever answers at an address can't send us on elsewhere, where we would
+// bring the token or ticket.
+func TestNoRedirects(t *testing.T) {
+	var requests atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer elsewhere.Close()
+	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer away.Close()
+	address := "s3cret@" + away.Listener.Addr().String()
+	if err := Check(t.Context(), address, newIdentity(t)); err == nil || !strings.Contains(err.Error(), "HTTP 307") {
+		t.Errorf("connecting: %v", err)
+	}
+	c := &Conn{Address: address, out: make(chan outgoing), ticket: "ticket"}
+	for _, method := range []string{http.MethodPut, http.MethodGet, http.MethodDelete} {
+		if _, err := c.request(t.Context(), method, "room", "piece", []byte("data")); err == nil {
+			t.Errorf("%s worked", method)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests went elsewhere", n)
+	}
+}
+
+// A node that stores nothing more for us says so once, and not after half a minute
+// of trying.
+func TestRefusedPiece(t *testing.T) {
+	var requests atomic.Int32
+	full := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "the node has stored a lot for you lately", http.StatusTooManyRequests)
+	}))
+	defer full.Close()
+	c := &Conn{Address: full.Listener.Addr().String(), out: make(chan outgoing), ticket: "ticket"}
+	if err := c.Put(t.Context(), "room", []byte("data")); err == nil || !strings.Contains(err.Error(), "a lot for you lately") {
+		t.Error(err)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+}
+
 func TestPinnedClientsAreKept(t *testing.T) {
 	a, b := invite.Pin(&x509.Certificate{}), invite.Pin(&x509.Certificate{RawSubjectPublicKeyInfo: []byte("b")})
 	if pinnedTo(a) != pinnedTo(a) || pinnedTo(a) == pinnedTo(b) {
 		t.Error("every pin should have one client of its own")
 	}
-	if token, host, base, web := route("t@203.0.113.7:7378"); token != "t" || host != "203.0.113.7:7378" || base != "https://203.0.113.7:7378" || web != http.DefaultClient {
+	if token, host, base, web := route("t@203.0.113.7:7378"); token != "t" || host != "203.0.113.7:7378" || base != "https://203.0.113.7:7378" || web != plain {
 		t.Errorf("without a pin: %q %q %q", token, host, base)
 	}
 	if _, _, base, _ := route("t@192.168.1.5:7378"); base != "http://192.168.1.5:7378" {

@@ -318,6 +318,86 @@ func TestUnreadAndUnsent(t *testing.T) {
 	}
 }
 
+// Every message gets its own reactions, each emote once, with everyone who chose
+// it and still does.
+func TestReactions(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	var ids []string
+	for _, text := range []string{"one", "two", "three"} {
+		ids = append(ids, add(t, alice, Entry{Kind: KindText, Channel: "general", Text: text}).ID(server))
+	}
+	react := func(s *Store, message int, emote string, on bool) Signed {
+		return add(t, s, Entry{Kind: KindReact, Target: ids[message], Emote: emote, Off: !on})
+	}
+	receive(t, alice, react(bob, 0, "👍", true), react(bob, 1, "🎉", true), react(bob, 1, "👍", true))
+	react(alice, 1, "🎉", true)
+	react(alice, 0, "👍", true)
+	react(alice, 0, "👍", false)
+
+	keys := func(stores ...*Store) []string {
+		var out []string
+		for _, s := range stores {
+			out = append(out, s.id.Key())
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []map[string][]string{
+		{"👍": keys(bob)},
+		{"🎉": keys(alice, bob), "👍": keys(bob)},
+		{},
+	}
+	messages := page(t, alice)
+	if len(messages) != len(want) {
+		t.Fatalf("%d messages", len(messages))
+	}
+	for i, m := range messages {
+		got := map[string][]string{}
+		for _, r := range m.Reactions {
+			if _, twice := got[r.Emote]; twice {
+				t.Errorf("%s twice on %q", r.Emote, m.Text)
+			}
+			got[r.Emote] = slices.Sorted(slices.Values(r.Keys))
+		}
+		if !reflect.DeepEqual(got, want[i]) {
+			t.Errorf("%q has %v, want %v", m.Text, got, want[i])
+		}
+	}
+}
+
+// Anyone can put someone else's file in a message of their own. The file is in
+// use as long as one of those messages is there.
+func TestFileInUse(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	mallory := newStore(t, "Mallory", alice.id.Key())
+	photo := File{Name: "photo.jpg", Type: "image/jpeg", Size: 10, Key: make([]byte, 32), Hashes: bytes.Repeat([]byte{7}, 32)}
+	other := photo
+	other.Hashes = bytes.Repeat([]byte{8}, 32)
+	original := add(t, alice, Entry{Kind: KindText, Channel: "general", Files: []File{photo}})
+	copied := photo
+	copied.Name = "mine.jpg"
+	theirs := add(t, mallory, Entry{Kind: KindText, Channel: "elsewhere", Files: []File{other, copied}})
+	receive(t, alice, theirs)
+
+	inUse := func(f File) bool {
+		t.Helper()
+		used, err := alice.InUse(server, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return used
+	}
+	receive(t, alice, add(t, mallory, Entry{Kind: KindDelete, Target: theirs.ID(server)}))
+	if !inUse(photo) || inUse(other) {
+		t.Error("after deleting the copy")
+	}
+	add(t, alice, Entry{Kind: KindDelete, Target: original.ID(server)})
+	if inUse(photo) {
+		t.Error("after deleting both")
+	}
+}
+
 func TestPagingAndSearch(t *testing.T) {
 	s := newStore(t, "Alice", "")
 	add(t, s, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"})

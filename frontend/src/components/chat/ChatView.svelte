@@ -107,6 +107,6 @@
 </div>
 <div class="shrink-0" {@attach measureBelow}>
   <div class="h-2"></div>
-  {#if server.request}<RequestBar chat={server} name={title} />{/if}
+  {#if server.request || server.asks}<RequestBar chat={server} name={title} />{/if}
   <Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
 </div>

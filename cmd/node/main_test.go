@@ -53,6 +53,31 @@ func (o *output) address() string {
 	return ""
 }
 
+// waitFor returns what was printed once it contains text.
+func (o *output) waitFor(text string) string {
+	for range 100 {
+		if printed := o.String(); strings.Contains(printed, text) {
+			return printed
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return o.String()
+}
+
+// shown is what -address prints.
+func shown(t *testing.T, dir string) string {
+	t.Helper()
+	var out output
+	if err := run(t.Context(), []string{"-address", "-data", dir}, &out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.HasSuffix(text, "\n") || strings.Count(text, "\n") != 1 {
+		t.Errorf("-address printed %q", text)
+	}
+	return strings.TrimSpace(text)
+}
+
 // start runs a node on this machine until the test ends or stop is called.
 func start(t *testing.T, port int, args ...string) (out *output, stop func()) {
 	t.Helper()
@@ -157,25 +182,30 @@ func TestOwnCertificate(t *testing.T) {
 			t.Errorf("%s: %v (%v)", name, info, err)
 		}
 	}
-	var shown output
-	if err := run(t.Context(), []string{"-address", "-data", dir}, &shown); err != nil || shown.String() != address+"\n" {
-		t.Errorf("-address prints %q (%v), want %q", shown.String(), err, address)
+	if got := shown(t, dir); got != address {
+		t.Errorf("-address prints %q, want %q", got, address)
 	}
 
 	stop()
+	// What it prints may end up in a log, so the token only shows the first time.
 	out, stop = start(t, port, "-data", dir, "-own-cert", "-host", "127.0.0.1")
-	if again := out.address(); again != address {
-		t.Errorf("after a restart the address is %q, was %q", again, address)
+	hint := "sept-node -address -data " + dir
+	if text, secret := out.waitFor(hint), strings.Split(token, "~")[0]; strings.Contains(text, secret) || !strings.Contains(text, hint) {
+		t.Errorf("after a restart it printed %q", text)
 	}
 	if err := client.Check(t.Context(), address, newIdentity(t)); err != nil {
 		t.Error(err)
+	}
+	if again := shown(t, dir); again != address {
+		t.Errorf("after a restart the address is %q, was %q", again, address)
 	}
 	stop()
 
 	// With another token and place it's still the same key.
 	out, _ = start(t, port, "-data", dir, "-own-cert", "-host", "localhost:443, 127.0.0.1", "-token", "mine")
+	out.waitFor(hint)
 	_, pin := invite.SplitPin(token)
-	if got, want := out.address(), "mine~"+pin+"@localhost:443"; got != want {
+	if got, want := shown(t, dir), "mine~"+pin+"@localhost:443"; got != want {
 		t.Errorf("the address is %q, want %q", got, want)
 	}
 	if err := client.Check(t.Context(), fmt.Sprintf("mine~%s@127.0.0.1:%d", pin, port), newIdentity(t)); err != nil {
@@ -184,6 +214,29 @@ func TestOwnCertificate(t *testing.T) {
 }
 
 // Without -own-cert, nothing is new.
+// Someone can send many files at once. The pieces that wait for their turn must not
+// hold up the others, also with TLS, where HTTP/2 would send them together.
+func TestManyPieces(t *testing.T) {
+	port := freePort(t)
+	out, _ := start(t, port, "-data", t.TempDir(), "-own-cert", "-host", "127.0.0.1")
+	c := online(t, out.address())
+	if err := c.Send(proto.TJoin, proto.Join{Room: "room"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var sending sync.WaitGroup
+	for i := range 32 {
+		sending.Go(func() {
+			piece := bytes.Repeat([]byte{byte(i)}, 1<<20)
+			if err := c.Put(ctx, "room", piece); err != nil {
+				t.Errorf("piece %d: %v", i, err)
+			}
+		})
+	}
+	sending.Wait()
+}
+
 func TestOtherNodes(t *testing.T) {
 	id := newIdentity(t)
 	dir, port := t.TempDir(), freePort(t)

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -13,12 +14,17 @@ import (
 )
 
 const (
-	// Like payloads, files wait for members who are offline, and the oldest make
-	// room for new ones.
+	// Files wait like payloads do, see there.
 	maxRoomFiles = 1 << 30
 	maxFiles     = 8 << 30
-	// pieceTimeout is how long an app may take to send one piece.
+	pieceCost    = 256
+	// pieceTimeout is how long an app may take to send or fetch one piece, or
+	// wait for its turn.
 	pieceTimeout = 2 * time.Minute
+	// Pieces on their way at the same time, for one source and for all of them.
+	// Each holds up to proto.MaxPiece in memory. More wait for their turn.
+	piecesPerSource = 8
+	piecesAtOnce    = 128
 )
 
 const filesSchema = `
@@ -35,36 +41,24 @@ const filesSchema = `
 
 // files stores sealed pieces of files. It has its own database, so that large
 // writes don't hold up messages.
-type files struct{ db *sql.DB }
+type files struct {
+	*shelf
+	turns chan struct{} // for pieces on their way
+}
 
 func openFiles(dir string) (*files, error) {
-	db, err := openDB(dir, "files.db", filesSchema+counted("piece"))
+	s, err := openShelf(dir, "files.db", filesSchema, shelf{table: "pieces", cost: pieceCost, perRoom: maxRoomFiles, inAll: maxFiles})
 	if err != nil {
 		return nil, err
 	}
-	return &files{db}, nil
-}
-
-func (f *files) add(room, id, owner string, data []byte) error {
-	tx, err := f.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO pieces (room, id, owner, at, data) VALUES (?, ?, ?, ?, ?)`,
-		room, id, owner, time.Now().UnixMilli(), data); err != nil {
-		return err
-	}
-	if err := shrink(tx, "pieces", room, maxRoomFiles, maxFiles); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return &files{s, make(chan struct{}, piecesAtOnce)}, nil
 }
 
 // withFiles finds out who is asking, and whether the room is any of their
 // business. The ticket also stands for the node's access token, which they
-// needed to get it.
-func (n *Node) withFiles(handle func(w http.ResponseWriter, r *http.Request, room, piece, key string)) http.HandlerFunc {
+// needed to get it. Then it waits for a turn, so that pieces don't fill up the
+// node's memory, and gives the request a time limit.
+func (n *Node) withFiles(handle func(w http.ResponseWriter, r *http.Request, room, piece string, s *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		room := r.PathValue("room")
 		n.mu.Lock()
@@ -75,12 +69,29 @@ func (n *Node) withFiles(handle func(w http.ResponseWriter, r *http.Request, roo
 			http.Error(w, "not in that room", http.StatusForbidden)
 			return
 		}
-		handle(w, r, room, r.PathValue("piece"), s.key)
+		ctx, cancel := context.WithTimeout(r.Context(), pieceTimeout)
+		defer cancel()
+		for _, turns := range []chan struct{}{s.source.turns, n.files.turns} {
+			select {
+			case turns <- struct{}{}:
+				defer func() { <-turns }()
+			case <-ctx.Done():
+				http.Error(w, "the node is busy, try again later", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		if r.Context().Err() != nil {
+			return // gone while waiting
+		}
+		// Its time starts when its turn comes.
+		limit := http.NewResponseController(w)
+		_ = limit.SetReadDeadline(time.Now().Add(pieceTimeout))
+		_ = limit.SetWriteDeadline(time.Now().Add(pieceTimeout))
+		handle(w, r, room, r.PathValue("piece"), s)
 	}
 }
 
-func (n *Node) putPiece(w http.ResponseWriter, r *http.Request, room, piece, key string) {
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(pieceTimeout))
+func (n *Node) putPiece(w http.ResponseWriter, r *http.Request, room, piece string, s *session) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, proto.MaxPiece))
 	if err != nil {
 		http.Error(w, "piece too large or incomplete", http.StatusBadRequest)
@@ -90,13 +101,18 @@ func (n *Node) putPiece(w http.ResponseWriter, r *http.Request, room, piece, key
 		http.Error(w, "the piece was damaged on the way", http.StatusBadRequest)
 		return
 	}
-	if err := n.files.add(room, piece, key, data); err != nil {
+	_, err = n.files.add(&s.source.files, room, `INSERT OR IGNORE INTO pieces (room, id, owner, at, data) VALUES (?, ?, ?, ?, ?)`,
+		room, piece, s.key, time.Now().UnixMilli(), data)
+	switch {
+	case errors.Is(err, errTooMuch):
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
+	case err != nil:
 		slog.Error("store piece", "error", err)
 		http.Error(w, "the node could not store the piece", http.StatusInternalServerError)
 	}
 }
 
-func (n *Node) getPiece(w http.ResponseWriter, _ *http.Request, room, piece, _ string) {
+func (n *Node) getPiece(w http.ResponseWriter, r *http.Request, room, piece string, s *session) {
 	var data []byte
 	err := n.files.db.QueryRow(`SELECT data FROM pieces WHERE room = ? AND id = ?`, room, piece).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -112,8 +128,8 @@ func (n *Node) getPiece(w http.ResponseWriter, _ *http.Request, room, piece, _ s
 	_, _ = w.Write(data)
 }
 
-func (n *Node) deletePiece(w http.ResponseWriter, _ *http.Request, room, piece, key string) {
-	if _, err := n.files.db.Exec(`DELETE FROM pieces WHERE room = ? AND id = ? AND owner = ?`, room, piece, key); err != nil {
+func (n *Node) deletePiece(w http.ResponseWriter, _ *http.Request, room, piece string, s *session) {
+	if _, err := n.files.db.Exec(`DELETE FROM pieces WHERE room = ? AND id = ? AND owner = ?`, room, piece, s.key); err != nil {
 		slog.Error("delete piece", "error", err)
 		http.Error(w, "the node could not delete the piece", http.StatusInternalServerError)
 	}

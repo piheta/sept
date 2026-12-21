@@ -2,28 +2,59 @@ package node
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/proto"
 )
 
+// enter connects to a node, enters a room and returns the ticket for its files.
+func enter(t *testing.T, addr string, id *identity.Identity, room string) (*app, string) {
+	t.Helper()
+	return enterAs(t, addr, id, "", room)
+}
+
+func enterAs(t *testing.T, addr string, id *identity.Identity, instance, room string) (*app, string) {
+	t.Helper()
+	a, hello := dial(t, addr)
+	a.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	ticket := next[proto.Ready](a, proto.TReady).Files
+	a.catchUp(room)
+	return a, ticket
+}
+
+// move moves a piece of a file and returns the answer.
+func move(t *testing.T, method, url, ticket string, body []byte) (status int, got []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+ticket)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	got, err = io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, got
+}
+
 func TestFiles(t *testing.T) {
 	_, addr := start(t, Config{Token: ""})
-	enter := func(id *identity.Identity, room string) (*app, string) {
-		a, hello := dial(t, addr)
-		a.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
-		ticket := next[proto.Ready](a, proto.TReady).Files
-		a.join(room)
-		a.catchUp(room)
-		return a, ticket
-	}
 	alice := newIdentity(t)
-	laptop, ticket := enter(alice, "den")
-	_, bob := enter(newIdentity(t), "den")
-	_, eve := enter(newIdentity(t), "elsewhere")
+	laptop, ticket := enter(t, addr, alice, "den")
+	_, bob := enter(t, addr, newIdentity(t), "den")
+	_, eve := enter(t, addr, newIdentity(t), "elsewhere")
 
 	piece := []byte("sealed")
 	path := "den/" + proto.PieceID(piece)
@@ -74,5 +105,55 @@ func TestFiles(t *testing.T) {
 		}
 		res.Body.Close()
 		status = res.StatusCode
+	}
+}
+
+// Someone who asks for a piece many times over, on many connections, and doesn't
+// read the answers can't fill up the node's memory or keep others from their files.
+func TestUnreadPieces(t *testing.T) {
+	_, addr := start(t, Config{})
+	id := newIdentity(t)
+	_, mallory := enter(t, addr, id, "den")
+	tickets := []string{mallory}
+	for i := range 19 {
+		_, ticket := enterAs(t, addr, id, fmt.Sprint(i), "den")
+		tickets = append(tickets, ticket)
+	}
+	_, bob := enter(t, addr, newIdentity(t), "den")
+	big := make([]byte, proto.MaxPiece)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	url := "http://" + addr + "/files/den/" + proto.PieceID(big)
+	if status, _ := move(t, "PUT", url, mallory, big); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapInuse
+	}
+	before := heap()
+	for i := range 400 {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.(*net.TCPConn).SetReadBuffer(1024)
+		fmt.Fprintf(c, "GET /files/den/%s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n\r\n", proto.PieceID(big), tickets[i%len(tickets)])
+	}
+	time.Sleep(time.Second)
+	grew := (int64(heap()) - int64(before)) >> 20
+	if grew > 3*piecesPerSource {
+		t.Errorf("the node took %d MB more memory", grew)
+	}
+	began := time.Now()
+	if status, got := move(t, "GET", url, bob, nil); status != http.StatusOK || !bytes.Equal(got, big) {
+		t.Errorf("Bob got status %d and %d bytes", status, len(got))
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("Bob waited %v", took)
 	}
 }

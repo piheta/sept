@@ -179,7 +179,7 @@ func (a *App) attach(s store.Server) error {
 		return err
 	}
 	v := &server{
-		Server: s, keys: keys, link: a.linkTo(s.Node),
+		Server: s, keys: keys, link: a.linkTo(a.addressFor(s)),
 		present: map[string]string{}, willing: map[string]bool{}, near: map[string]*near{}, passed: map[string]bool{},
 		told: map[string]bool{},
 	}
@@ -306,7 +306,7 @@ func (a *App) GetState() (State, error) {
 		}
 		out := Server{
 			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s), NodeUp: s.caughtUp,
-			Peer: v.Peer, Request: v.Peer != "" && s.Request, Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
+			Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
 		}
 		if v.Peer != "" {
 			if out.Latest, err = a.store.Latest(v.ID); err != nil {
@@ -502,28 +502,34 @@ func (a *App) LeaveServer(id string) error {
 	if err != nil {
 		return err
 	}
-	if a.part.server == id {
-		a.call, a.part = "", part{}
-		a.emit(EventCall, CallEvent{Type: "failed", Reason: "You left the server."})
-	}
-	a.send(s, proto.TLeave, proto.Leave{Room: id})
-	for key, n := range s.near {
-		a.over(s, n.link, packet{Bye: true})
-		if p := a.peers[key]; p != nil {
-			delete(p.greeted, id) // in case we come back
-		}
-	}
 	if err := a.store.RemoveServer(id); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(filepath.Join(a.files.dir, id)); err != nil {
+	a.drop(s)
+	return nil
+}
+
+// drop lets go of a server that is gone from the store: it tells the node and
+// everyone near, and removes its files. Expects a.mu.
+func (a *App) drop(s *server) {
+	if a.part.server == s.ID {
+		a.call, a.part = "", part{}
+		a.emit(EventCall, CallEvent{Type: "failed", Reason: "You left the server."})
+	}
+	a.send(s, proto.TLeave, proto.Leave{Room: s.ID})
+	for _, n := range s.near {
+		a.over(s, n.link, packet{Bye: true})
+	}
+	for _, p := range a.peers {
+		delete(p.greeted, s.ID) // in case we come back
+	}
+	if err := os.RemoveAll(filepath.Join(a.files.dir, s.ID)); err != nil {
 		slog.Error("remove files", "error", err)
 	}
+	delete(a.servers, s.ID)
 	a.tidy()
-	delete(a.servers, id)
 	a.touch()
 	a.release(s.link)
-	return nil
 }
 
 func (a *App) RenameServer(id, name string) error {
@@ -743,10 +749,9 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 		return err
 	}
 	if s.Request && e.Kind == store.KindText {
-		if err := a.store.Accept(id); err != nil {
+		if err := a.admit(s); err != nil {
 			return err
 		}
-		s.Request = false
 	}
 	a.spread(s, []store.Signed{signed}, "")
 	pass(s)

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
@@ -21,6 +19,10 @@ import (
 // other knock over their direct connection, so this works without a node too.
 //
 // The node keeps what we write in a chat only until the other person has it.
+//
+// A knock names the node, so anyone we share a server with could make our app
+// connect anywhere, and show their node where we are. So a chat that someone
+// else put on a node we don't use waits until we accept it, see addressFor.
 
 // chatKnock tells someone that we started a private chat with them. Tag tells them
 // which, and Data is a knockData sealed with the chat's keys.
@@ -148,16 +150,101 @@ func (a *App) openNotes() (string, error) {
 // notes tells whether s is our chat with ourselves.
 func (a *App) notes(s *server) bool { return s.Peer == a.id.Key() }
 
-// AcceptChat answers a chat that someone else started.
+// AcceptChat answers a chat that someone else started, or agrees to the node that
+// they use for it.
 func (a *App) AcceptChat(id string) error {
-	if err := a.store.Accept(id); err != nil {
-		return err
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if s := a.servers[id]; s != nil {
-		s.Request = false
+	s, err := a.server(id)
+	if err != nil {
+		return err
 	}
+	if s.Offer != "" {
+		return a.moveChat(s, s.Offer)
+	}
+	if err := a.admit(s); err != nil {
+		return err
+	}
+	a.touch()
+	return nil
+}
+
+// admit makes a request a chat like any other, and connects it if it waited for
+// that. Expects a.mu.
+func (a *App) admit(s *server) error {
+	if err := a.store.Accept(s.ID); err != nil {
+		return err
+	}
+	s.Request = false
+	if s.waits() {
+		s.link = a.linkTo(a.addressFor(s.Server))
+		a.enter(s)
+	}
+	return nil
+}
+
+// addressFor returns the address to connect to for a server or chat, or "" for a
+// request on a node that we don't use. A chat uses the address of a server that
+// the two share on its node, as only servers hear of a new token, or that of our
+// own node. That address is never stored in the chat: its Node goes into knocks,
+// and what we know about a node is nothing to tell others.
+func (a *App) addressFor(v store.Server) string {
+	if v.Peer == "" {
+		return v.Node
+	}
+	shared, err := a.store.Shared(v.Peer)
+	if err != nil {
+		slog.Error("read servers", "error", err)
+	}
+	for _, id := range shared {
+		if node, _, err := a.store.NodeOf(id); err == nil && hostOf(node) == hostOf(v.Node) {
+			return node
+		}
+	}
+	own, err := a.store.Nodes()
+	if err != nil {
+		slog.Error("read nodes", "error", err)
+	}
+	if i := indexOf(own.List, hostOf(v.Node)); i >= 0 {
+		return own.List[i]
+	}
+	if v.Request {
+		return ""
+	}
+	return v.Node
+}
+
+// waits tells whether a chat only connects once we accept it. It has a link that
+// never does, like our notes.
+func (s *server) waits() bool { return s.Node != "" && s.link.cancel == nil }
+
+// asks is the node that a chat connects to only if we accept that, or "".
+func (s *server) asks() string {
+	if s.waits() {
+		return hostOf(s.Node)
+	}
+	return hostOf(s.Offer)
+}
+
+// moveChat puts a chat on another node. Expects a.mu.
+func (a *App) moveChat(chat *server, node string) error {
+	if err := a.store.MoveChat(chat.ID, node); err != nil {
+		return err
+	}
+	chat.Offer = ""
+	a.running.Go(func() { a.follow(chat.ID) })
+	return nil
+}
+
+// setOffer notes the node that the other person uses for a chat. Expects a.mu.
+func (a *App) setOffer(chat *server, node string) error {
+	if chat.Offer == node {
+		return nil
+	}
+	if err := a.store.SetOffer(chat.ID, node); err != nil {
+		return err
+	}
+	chat.Offer = node
 	a.touch()
 	return nil
 }
@@ -177,17 +264,7 @@ func (a *App) DeclineChat(id string) error {
 	if err := a.store.Decline(id); err != nil {
 		return err
 	}
-	a.send(s, proto.TLeave, proto.Leave{Room: id})
-	if p := a.peers[s.Peer]; p != nil {
-		delete(p.greeted, id)
-	}
-	if err := os.RemoveAll(filepath.Join(a.files.dir, id)); err != nil {
-		slog.Error("remove files", "error", err)
-	}
-	delete(a.servers, id)
-	a.tidy()
-	a.touch()
-	a.release(s.link)
+	a.drop(s)
 	return nil
 }
 
@@ -306,8 +383,13 @@ func (a *App) knockedAt(s *server, k chatKnock) {
 	}
 }
 
-// answer joins a chat that someone knocked about. Expects a.mu.
+// answer joins a chat that someone knocked about. Until we accept that it is on a
+// node that we don't use, we don't get its messages, so the knock is what we hear
+// of. Expects a.mu.
 func (a *App) answer(v store.Server, name string) {
+	ask := func(text string, request bool) {
+		a.emit(EventNotify, NotifyEvent{Server: v.ID, Channel: store.ChatChannel, Name: name, Text: text, Chat: true, Request: request})
+	}
 	if declined, err := a.store.Declined(v.Peer); err != nil || declined {
 		return
 	}
@@ -315,23 +397,30 @@ func (a *App) answer(v store.Server, name string) {
 		a.heard(chat) // they knocked, so they have it
 		_, ours := invite.SplitToken(chat.Node)
 		_, theirs := invite.SplitToken(v.Node)
-		if ours == theirs {
-			return
+		// If we both started one, on different nodes, both keep the one on the node
+		// whose address comes first, and tell the other about it. If we don't use
+		// that node, ours stays as it is until we agree to move it.
+		var err error
+		switch {
+		case ours == theirs:
+			err = a.setOffer(chat, "")
+		case theirs > ours:
+			var shared []string
+			if shared, err = a.store.Shared(v.Peer); err == nil && len(shared) > 0 {
+				chat.Knock, chat.Knocked, chat.told = shared[0], false, map[string]bool{}
+				err = a.store.SetKnock(chat.ID, chat.Knock, false)
+				a.reachOut(chat)
+			}
+		case chat.Request || a.addressFor(v) != "":
+			err = a.moveChat(chat, v.Node)
+		default:
+			if chat.Offer == "" {
+				ask("Uses another node for your chat", false)
+			}
+			err = a.setOffer(chat, v.Node)
 		}
-		// We both started one, on different nodes. Both keep the one on the node
-		// whose address comes first, and tell the other about it.
-		if theirs < ours {
-			if err := a.store.MoveChat(chat.ID, v.Node); err != nil {
-				slog.Error("move chat", "error", err)
-				return
-			}
-			a.running.Go(func() { a.follow(chat.ID) })
-		} else if shared, err := a.store.Shared(v.Peer); err == nil && len(shared) > 0 {
-			chat.Knock, chat.Knocked, chat.told = shared[0], false, map[string]bool{}
-			if err := a.store.SetKnock(chat.ID, chat.Knock, false); err != nil {
-				slog.Error("save knock", "error", err)
-			}
-			a.reachOut(chat)
+		if err != nil {
+			slog.Error("agree on a chat's node", "error", err)
 		}
 		return
 	}
@@ -345,6 +434,9 @@ func (a *App) answer(v store.Server, name string) {
 	}
 	chat := a.servers[v.ID]
 	chat.fresh = true
+	if chat.waits() {
+		ask("On a node you don't use", true)
+	}
 	if p := a.peers[v.Peer]; p != nil {
 		a.greet(chat, p)
 	}

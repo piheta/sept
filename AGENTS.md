@@ -23,7 +23,9 @@ released, and what to keep in mind while doing it.
 - **Old and new versions meet.** Friends update at different times, so a new app
   talks to old apps and old nodes, and the reverse.
   - Keep old databases readable. `store.prepare` adds missing columns before
-    `schema.sql` runs, and the node's `openBacklog` does the same.
+    `schema.sql` runs, and the node's `openBacklog` does the same. Its `recount`
+    counts old databases again when the cost per row changes (`user_version`
+    holds it), and removes what no longer fits.
   - Make new protocol fields and frame types optional. Nodes from 0.1.3 on log
     frames they don't know at debug level and carry on, and `encoding/json`
     skips unknown fields.
@@ -75,6 +77,9 @@ released, and what to keep in mind while doing it.
   every member. Entries that change the server itself (channels, name, node,
   icon, channel order) count only when the owner wrote them. The icon and the
   order are `part` entries, which apps before 0.2.3 keep without showing.
+  Only pictures (a profile's picture and background, a server's icon) may carry
+  data or files, because only they are checked. Other parts are text, and apps
+  keep the ones they don't know without applying them.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
   are offline. They can't read them. When the node is missing something,
   members fill the gap from each other by comparing digests. A node uses one
@@ -89,6 +94,15 @@ released, and what to keep in mind while doing it.
     secret comes from both people's keys, so it needs no invite.
   - The first message "knocks" on the other person through a server they share.
     It arrives there as a request.
+  - A knock names the chat's node. The app connects by itself only to a node it
+    uses anyway: one of its own, or that of a server the two share. A request on
+    any other node connects only once it is accepted or answered.
+  - `addressFor` picks the address to connect to. Never store its result in the
+    chat: a chat's node goes into knocks, and an address can hold a token that
+    the other person doesn't have.
+  - If both start a chat on different nodes, it moves to the one whose address
+    comes first. For someone who doesn't use that node, the chat stays where it is
+    and `Offer` holds the other node, until they agree to it.
   - Chat entries go to the node with `Once` set. The receiver sends `TForget`
     once it has them, and the node deletes them.
   - A chat with yourself holds notes. It has no node (its link never connects),

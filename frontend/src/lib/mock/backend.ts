@@ -169,6 +169,7 @@ export const backend: Backend = {
       name,
       peer: "",
       request: false,
+      asks: "",
       latest: 0,
       icon: "",
       node: state.nodes[0] ?? "localhost:7378",
@@ -229,7 +230,7 @@ export const backend: Backend = {
   },
   async acceptChat(id) {
     await wait();
-    server(id).request = false;
+    Object.assign(server(id), { request: false, asks: "" });
     changed();
   },
   async declineChat(id) {

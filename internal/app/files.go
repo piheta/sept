@@ -60,6 +60,7 @@ type upload struct {
 	path   string
 	ctx    context.Context
 	cancel context.CancelFunc
+	taken  []atomic.Bool // pieces AddPiece had, which are sealed only once
 	sent   []atomic.Bool // pieces we are done with
 	missed atomic.Bool   // the node doesn't have all of them
 }
@@ -134,6 +135,9 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 	s, err := a.server(server)
 	var online bool
 	var conn *client.Conn // nil if the node is gone, see catchUp
+	if err == nil && s.waits() {
+		err = errors.New("accept the request before you send files")
+	}
 	if err == nil {
 		online = s.reachable() || a.notes(s) // notes keep their files here
 		if s.caughtUp {
@@ -183,7 +187,7 @@ func (a *App) newUpload(place string, conn *client.Conn, name, kind string, size
 	}
 	pieces := store.Pieces(size)
 	u := &upload{
-		server: place, conn: conn, out: out, path: out.Name(), sent: make([]atomic.Bool, pieces),
+		server: place, conn: conn, out: out, path: out.Name(), taken: make([]atomic.Bool, pieces), sent: make([]atomic.Bool, pieces),
 		file: store.File{
 			Name: store.CleanFileName(name), Type: kind, Size: size, Width: width, Height: height,
 			Key: key, Hashes: make([]byte, pieces*32),
@@ -219,6 +223,11 @@ func (a *App) AddPiece(id string, n int, data string) error {
 	plain, err := base64.StdEncoding.DecodeString(data)
 	if err != nil || len(plain) != u.file.PieceLen(n) {
 		return errors.New("the file changed while it was being sent")
+	}
+	// The number of a piece is its nonce, and two pieces sealed under the same
+	// one give each other away.
+	if !u.taken[n].CompareAndSwap(false, true) {
+		return errors.New("that piece was sent already")
 	}
 	if _, err := u.out.WriteAt(plain, int64(n)*store.PieceSize); err != nil {
 		return err
@@ -322,6 +331,9 @@ func (a *App) FetchFile(server, message string, n int) error {
 // fetch gets a file from someone in a server or its node, unless it is at path
 // already.
 func (a *App) fetch(server string, f store.File, path string) error {
+	if err := f.Check(); err != nil {
+		return err // such as fewer hashes than pieces, which nothing below expects
+	}
 	a.files.mu.Lock()
 	d := a.files.fetches[path]
 	if d != nil {
@@ -525,7 +537,8 @@ func (a *App) SaveFile(server, message string, n int) error {
 }
 
 // forget removes the files of a message that its author deleted, from this
-// device and, if they were ours, from the node.
+// device unless another message has them too, and, if they were ours, from the
+// node.
 func (a *App) forget(s *server, message, author string) {
 	list, sender, err := a.store.Files(s.ID, message)
 	if err != nil || sender != author {
@@ -533,8 +546,13 @@ func (a *App) forget(s *server, message, author string) {
 	}
 	conn := s.link.conn
 	for _, f := range list {
-		if err := os.Remove(a.files.path(s.ID, f.ID())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("remove file", "error", err)
+		switch used, err := a.store.InUse(s.ID, f); {
+		case err != nil:
+			slog.Error("find file", "error", err)
+		case !used:
+			if err := os.Remove(a.files.path(s.ID, f.ID())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				slog.Warn("remove file", "error", err)
+			}
 		}
 		if author != a.id.Key() {
 			continue

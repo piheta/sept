@@ -83,7 +83,9 @@ func CheckFile(size int64) error {
 	return nil
 }
 
-func (f File) validate() error {
+// Check tells what is wrong with a file that a message describes. Nothing about
+// its pieces can be relied on before.
+func (f File) Check() error {
 	if err := CheckFile(f.Size); err != nil {
 		return err
 	}
@@ -108,6 +110,36 @@ func (s *Store) Files(server, message string) (files []File, author string, err 
 		return nil, "", fmt.Errorf("find message: %w", err)
 	}
 	return filesOf(body), author, nil
+}
+
+// InUse tells whether a message in a server that isn't deleted has a file. Anyone
+// can put someone else's file in a message of their own, and the file stays as
+// long as one of them does.
+func (s *Store) InUse(server string, f File) (bool, error) {
+	hashes, err := json.Marshal(f.Hashes) // as entries have them, which narrows it down
+	if err != nil {
+		return false, err
+	}
+	rows, err := s.db.Query(`SELECT e.body FROM messages m JOIN entries e ON e.server = m.server AND e.id = m.id
+		WHERE m.server = ? AND instr(e.body, CAST(? AS BLOB))
+			AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
+				AND x.author = m.author AND x.text IS NULL)`, server, string(hashes))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var body []byte
+		if err := rows.Scan(&body); err != nil {
+			return false, err
+		}
+		for _, other := range filesOf(body) {
+			if other.ID() == f.ID() {
+				return true, nil
+			}
+		}
+	}
+	return false, rows.Err()
 }
 
 // UnsentFiles returns the files in our messages that no node has confirmed yet.

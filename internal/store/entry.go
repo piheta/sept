@@ -119,7 +119,7 @@ func (e Entry) validate() error {
 			return fmt.Errorf("a message can have at most %d files", MaxFiles)
 		}
 		for _, f := range e.Files {
-			if err := f.validate(); err != nil {
+			if err := f.Check(); err != nil {
 				return err
 			}
 		}
@@ -154,14 +154,19 @@ func (e Entry) validate() error {
 			}
 		}
 	case KindProfile:
-		if e.Type == PartAbout {
-			return validAbout(e.Text)
-		}
 		if e.Type == PartPicture || e.Type == PartBackground {
 			if err := validPicture(e.Data); err != nil {
 				return err
 			}
 			return validMoving(e.Data, e.Files)
+		}
+		// Only pictures are checked, so only they may carry a picture or a file.
+		// Later versions may add parts of text.
+		if len(e.Data) > 0 || len(e.Files) > 0 {
+			return errors.New("only pictures can carry data")
+		}
+		if e.Type == PartAbout {
+			return validAbout(e.Text)
 		}
 	case KindPart:
 		return validPart(e)

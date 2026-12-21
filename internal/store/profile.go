@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -62,7 +61,7 @@ func validMoving(still []byte, files []File) error {
 	if len(files) > 1 || len(still) == 0 || f.Type != "image/gif" || f.Size > MaxMoving {
 		return errors.New("bad moving picture")
 	}
-	return f.validate()
+	return f.Check()
 }
 
 // CheckGIF tells whether a GIF has a size worth showing.
@@ -159,8 +158,8 @@ type Moving struct {
 
 // Moving lists the GIFs in all profiles, and in the icons of servers.
 func (s *Store) Moving() ([]Moving, error) {
-	rows, err := s.db.Query(`SELECT '', substr(value, ?1), file, false FROM own_profile WHERE length(value) >= ?1 AND part <> 'about'
-		UNION ALL SELECT server, substr(value, ?1), file, false FROM profiles WHERE length(value) >= ?1 AND part <> 'about'
+	rows, err := s.db.Query(`SELECT '', substr(value, ?1), file, false FROM own_profile WHERE length(value) >= ?1 AND part IN ('picture', 'background')
+		UNION ALL SELECT server, substr(value, ?1), file, false FROM profiles WHERE length(value) >= ?1 AND part IN ('picture', 'background')
 		UNION ALL SELECT server, substr(value, ?1), file, true FROM server_parts WHERE length(value) >= ?1 AND part = 'icon'`, idSize+2)
 	if err != nil {
 		return nil, err
@@ -232,13 +231,22 @@ func (s *Store) ShowProfile(server string) error {
 // Picture returns the JPEG with the given id, without a part for a moving one, or
 // nil if nobody shows it (any more). It may be a profile's or a server's icon.
 func (s *Store) Picture(id string) ([]byte, error) {
-	var data []byte
-	err := s.db.QueryRow(`SELECT data FROM own_profile WHERE substr(value, 1, ?2) = ?1 AND data IS NOT NULL
-		UNION ALL SELECT data FROM profiles WHERE substr(value, 1, ?2) = ?1 AND data IS NOT NULL
-		UNION ALL SELECT data FROM server_parts WHERE part = 'icon' AND substr(value, 1, ?2) = ?1 AND data IS NOT NULL
-		LIMIT 1`, id, idSize).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+	rows, err := s.db.Query(`SELECT data FROM own_profile WHERE part IN ('picture', 'background') AND substr(value, 1, ?2) = ?1
+		UNION ALL SELECT data FROM profiles WHERE part IN ('picture', 'background') AND substr(value, 1, ?2) = ?1
+		UNION ALL SELECT data FROM server_parts WHERE part = 'icon' AND substr(value, 1, ?2) = ?1`, id, idSize)
+	if err != nil {
+		return nil, err
 	}
-	return data, err
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		// The id is made from the picture, so nobody can show theirs under another's.
+		if len(data) > 0 && pictureID(data, nil) == id {
+			return data, nil
+		}
+	}
+	return nil, rows.Err()
 }

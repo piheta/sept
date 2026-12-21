@@ -472,7 +472,7 @@ func (a *App) resync() {
 }
 
 func (a *App) message(s *server, d proto.Message) {
-	a.receive(s, d.From, d.Data, d.N > 0)
+	a.receive(s, d.From, d.Data, true) // also if the node couldn't store it
 	// Until we have caught up, older payloads are still on their way and the
 	// position must not jump past them.
 	if d.N > 0 && s.caughtUp {

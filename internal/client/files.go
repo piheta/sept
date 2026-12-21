@@ -17,6 +17,7 @@ var (
 	// ErrGone means the node doesn't have a piece, and asking again won't help.
 	ErrGone    = errors.New("the node doesn't have this file any more")
 	errTooOld  = errors.New("this server's node is too old for files and has to be updated")
+	errRefused = errors.New("the node won't take it")
 	retryAfter = time.Second
 )
 
@@ -50,7 +51,7 @@ func (c *Conn) Delete(ctx context.Context, room, id string) error {
 func (c *Conn) retry(ctx context.Context, method, room, id string, body []byte) (data []byte, err error) {
 	wait := retryAfter
 	for range tries {
-		if data, err = c.request(ctx, method, room, id, body); err == nil || errors.Is(err, ErrGone) || errors.Is(err, errTooOld) {
+		if data, err = c.request(ctx, method, room, id, body); err == nil || errors.Is(err, ErrGone) || errors.Is(err, errTooOld) || errors.Is(err, errRefused) {
 			return data, err
 		}
 		select {
@@ -92,6 +93,8 @@ func (c *Conn) request(ctx context.Context, method, room, id string, body []byte
 		return nil, fmt.Errorf("the connection broke: %s", cause(err))
 	case res.StatusCode == http.StatusNotFound:
 		return nil, ErrGone
+	case res.StatusCode == http.StatusTooManyRequests:
+		return nil, fmt.Errorf("%w: %.100s", errRefused, strings.TrimSpace(string(data)))
 	case res.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("the node answered: %.100s", strings.TrimSpace(string(data)))
 	}

@@ -177,6 +177,9 @@ func TestUnfinishedFiles(t *testing.T) {
 	if err := alice.AddPiece(id, 1, "AA=="); err != nil {
 		t.Error(err)
 	}
+	if err := alice.AddPiece(id, 1, "AQ=="); err == nil {
+		t.Error("a piece was sealed twice") // with the same nonce
+	}
 	if err := alice.AddPiece(id, 2, "AA=="); err == nil {
 		t.Error("a piece past the end was accepted")
 	}
@@ -241,6 +244,66 @@ func TestFilesFromBadNode(t *testing.T) {
 	if got := bob.kept(); len(got) != 0 {
 		t.Errorf("kept %v", got)
 	}
+}
+
+// A file whose pieces don't add up is refused before anything relies on them,
+// whatever let it through.
+func TestFileWithMissingPieces(t *testing.T) {
+	n := startNode(t, "")
+	alice := startApp(t, "Alice")
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	f := store.File{Name: "a.gif", Type: "image/gif", Size: 3 * store.PieceSize, Key: randomBytes(32), Hashes: randomBytes(32)}
+	if err := alice.fetch(server, f, alice.files.path(moving, f.ID())); err == nil {
+		t.Error("fetched a file that lacks the hashes of two pieces")
+	}
+}
+
+// Anyone can put someone else's file in a message of their own. Deleting that
+// message leaves the file to whoever has it from the original.
+func TestDeletingACopiedFile(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+	joinBy(t, alice, mallory, server)
+	if err := alice.Send(server, alice.general(server), "holiday", "", []string{alice.upload(server, "photo.jpg", "image/jpeg", randomBytes(1000))}); err != nil {
+		t.Fatal(err)
+	}
+	var photo Message
+	eventually(t, "Bob and Mallory see the photo", func() bool {
+		photo = bob.last(server)
+		return len(photo.Files) == 1 && len(mallory.last(server).Files) == 1
+	})
+	if err := bob.FetchFile(server, photo.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	files, _, err := mallory.store.Files(server, photo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := files[0]
+	copied.Name = "mine.jpg"
+	if err := mallory.App.write(server, store.Entry{Kind: store.KindText, Channel: mallory.general(server), Name: "Mallory", Files: []store.File{copied}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	mine := mallory.last(server).ID
+	eventually(t, "everyone has the copy", func() bool { return alice.last(server).ID == mine && bob.last(server).ID == mine })
+	if err := mallory.Remove(server, mine); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*testApp{alice, bob} {
+		eventually(t, "the copy is gone", func() bool { return a.last(server).ID == photo.ID })
+		a.locked(func() {}) // until it's done with the deletion
+		if len(a.kept()) != 1 {
+			t.Errorf("%s lost the photo", must(a.store.Name())(t))
+		}
+	}
+
+	if err := alice.Remove(server, photo.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "deleting the original still removes it", func() bool { return len(alice.kept())+len(bob.kept()) == 0 })
 }
 
 func TestExtensions(t *testing.T) {

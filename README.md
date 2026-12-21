@@ -55,7 +55,8 @@ hand.
   keys, so no invite is needed. Its messages go directly when you can, and
   otherwise through the node of a server you share, which deletes its copy once
   the other person has it. The first message arrives as a request, which they
-  can accept, answer or decline.
+  can accept, answer or decline. A request on a node they don't use waits until
+  they accept it, so nobody can make their app connect where they like.
 - **Notes to yourself** are at the top of the People tab, marked "you". What you
   write there, files included, stays on your device and goes to nobody, not even
   a node.
@@ -94,7 +95,8 @@ hand.
 - If you lose your device, you lose your identity. There is no recovery yet.
 - A malicious node could cut off messages or calls, and replay sound or video
   from earlier in the same voice channel to someone who just joined. It can't
-  make up anything new.
+  make up messages. But if whoever runs it is also a member of the server, they
+  could pass their own sound or video off as someone else's in a call.
 - If a node is down, so are the servers on it, until it returns or their owner
   moves them. Only people who are connected directly can carry on.
 - Every few hours the app asks GitHub for a new version, so GitHub sees your IP
@@ -148,6 +150,9 @@ Without Docker, get the `sept-node` file for your system from the
 - **Behind a reverse proxy** that has a certificate and passes WebSockets on, leave
   `-own-cert` out. Port 7378 still has to be reachable directly over UDP, for calls.
   For networks that block UDP, add `-media-tcp-port 7379` and open that port too.
+  Run the proxy on the same machine or local network. If it reaches the node from
+  an address on the internet, the node takes everyone for one person, and the
+  limits below hold for all of them together.
 
 In Docker, the last two need `-own-cert=false`. The address to enter is then
 `sept.example.com`, or `token@sept.example.com` if you use `-token` to decide who
@@ -158,7 +163,19 @@ nodes from passing on logins they received.
 
 Forwarding a screen takes about 5 Mbit/s of upload per viewer. Messages take up
 at most 4 GB of disk space and files 8 GB, of which a single server can use 64 MB
-and 1 GB. The oldest make room for new ones.
+and 1 GB. The oldest make room for new ones. Each app can send about 4 MB/s of
+messages.
+
+One person can add a quarter of that space at once, and as much again over 30
+days. The node tells people apart by their address on the internet, or by their
+key if they come from the local network or through a reverse proxy. Someone with
+many addresses, or with many keys behind a proxy, can still push out what others
+stored, or hold up their files. Use `-token` if you only want people you know.
+
+The node keeps up to 4096 connections open, and 256 from one address on the
+internet. Addresses on the local network, such as a reverse proxy's, only count
+towards the first. With `-own-cert`, it prints its address only the first time,
+when it makes its key. After that, `sept-node -address` prints it.
 
 Nobody needs to open ports for direct connections. If yours never work, your
 router may be strict about them: forwarding UDP port 7377 to your computer helps.

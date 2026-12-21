@@ -86,11 +86,18 @@ func (s *Store) SetKnock(chat, via string, knocked bool) error {
 	return err
 }
 
+// SetOffer records the node that the other person uses for a chat, while we haven't
+// agreed to it, or "" once that is settled.
+func (s *Store) SetOffer(chat, node string) error {
+	_, err := s.db.Exec(`UPDATE servers SET offer = ? WHERE id = ?`, node, chat)
+	return err
+}
+
 // MoveChat puts a chat on another node, which then gets our part of it. The two
 // people may have started it on different nodes at the same time.
 func (s *Store) MoveChat(chat, node string) error {
 	return s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE servers SET node = ?, storage = '', cursor = 0 WHERE id = ? AND peer <> ''`,
+		if _, err := tx.Exec(`UPDATE servers SET node = ?, storage = '', cursor = 0, offer = '' WHERE id = ? AND peer <> ''`,
 			node, chat); err != nil {
 			return err
 		}

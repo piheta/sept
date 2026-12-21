@@ -130,6 +130,15 @@ func TestChecking(t *testing.T) {
 		t.Errorf("can't try again: %+v", s)
 	}
 
+	// A prerelease at the latest link is only for people who run one.
+	data, _ = Sign(Manifest{Version: "1.11.0-rc.1", Files: map[string]File{"linux/amd64": fileOf("sept", []byte("rc"))}}, key)
+	publish(t, "1.11.0-rc.1", data, nil)
+	for current, want := range map[string]string{"1.10.0": "", "1.11.0-rc.0": "1.11.0-rc.1", "1.10.0-rc.1": "1.11.0-rc.1"} {
+		if got, err := find(current); got != want || err != nil {
+			t.Errorf("prerelease, %s: got %q, %v", current, got, err)
+		}
+	}
+
 	publish(t, "", []byte("not found"), nil)
 	home += "/nothing"
 	if got, err := find("1.0.0"); got != "" || err != nil {

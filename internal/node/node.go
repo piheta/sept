@@ -42,15 +42,21 @@ const (
 	maxProfile         = 1 << 10
 
 	// What may wait for an app that reads slowly. Payloads from the backlog wait
-	// until the app has taken in most of the ones before.
+	// until the app has taken in most of the ones before. Payloads that aren't
+	// stored only wait in the first half; past that the app misses them.
 	maxQueuedFrames = 1024
 	maxQueuedBytes  = 16 << 20
 	backlogWindow   = 1 << 20
+	// What can wait in all sessions of one source, as someone can open many.
+	maxQueuedPerSource = 4 * maxQueuedBytes
 
 	// What one app may send, in bytes per second and at once. Every frame counts
-	// as at least minFrameCost, since small ones can cause as much work.
+	// as at least minFrameCost, since small ones can cause as much work, or as
+	// what the node sends to others because of it, if that is more, up to
+	// sendBurst more. The burst stays well below maxQueuedBytes, so that one app
+	// can't fill the queues of others who read at a normal pace.
 	sendRate     = 4 << 20
-	sendBurst    = 32 << 20
+	sendBurst    = 4 << 20
 	minFrameCost = 16 << 10
 )
 
@@ -82,6 +88,7 @@ type Node struct {
 	rooms    map[string]*room
 	sessions map[string]*session // by public key and instance
 	tickets  map[string]*session // by what gives access to files
+	sources  map[string]*source  // by address or key, see sourceOf
 }
 
 type room struct {
@@ -97,12 +104,17 @@ type call struct {
 // session is one connected app. Its fields are guarded by Node.mu.
 type session struct {
 	id, key string
+	source  *source
 	out     chan []byte
-	queued  atomic.Int64  // bytes in out
+	queued  atomic.Int64  // bytes in out. Only count changes it.
+	ended   bool          // from then on nothing is counted
+	mu      sync.Mutex    // for ended, and for changing queued
 	drained chan struct{} // signals that queued went down
 	replays chan proto.Join
+	budget  *rate.Limiter
 	kick    context.CancelCauseFunc
 	rooms   map[string]bool
+	owed    int // bytes sent to others because of the last frame
 
 	room, call string // the call it is in, or ""
 	peer       *sfu.Peer
@@ -126,7 +138,7 @@ func New(cfg Config) (*Node, error) {
 	ctx, stop := context.WithCancel(context.Background())
 	n := &Node{
 		cfg: cfg, mux: http.NewServeMux(), backlog: b, files: f, stop: stop, done: make(chan struct{}),
-		rooms: map[string]*room{}, sessions: map[string]*session{}, tickets: map[string]*session{},
+		rooms: map[string]*room{}, sessions: map[string]*session{}, tickets: map[string]*session{}, sources: map[string]*source{},
 	}
 	n.mux.HandleFunc("/ws", n.connect)
 	n.mux.HandleFunc("PUT /files/{room}/{piece}", n.withFiles(n.putPiece))
@@ -153,9 +165,10 @@ func (n *Node) prune(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
-		if err := errors.Join(n.backlog.prune(time.Now()), prune(n.files.db, "pieces", time.Now())); err != nil {
+		if err := errors.Join(n.backlog.prune(time.Now()), n.files.prune(time.Now())); err != nil {
 			slog.Error("remove old payloads and files", "error", err)
 		}
+		n.forgetSources(time.Now())
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
@@ -194,9 +207,11 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 		id: rand.Text(), key: auth.Key, kick: kick, rooms: map[string]bool{},
 		out: make(chan []byte, maxQueuedFrames), drained: make(chan struct{}, 1),
 		replays: make(chan proto.Join, maxRoomsPerSession),
+		budget:  rate.NewLimiter(sendRate, sendBurst),
 	}
 	slot, ticket := auth.Key+" "+auth.Instance, rand.Text()
 	n.mu.Lock()
+	s.source = n.sourceOf(r.RemoteAddr, s.key)
 	n.tickets[ticket] = s
 	old := n.sessions[slot]
 	n.sessions[slot] = s
@@ -208,6 +223,7 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 	n.mu.Unlock()
 	slog.Info("connected", "session", s.id)
 	defer func() {
+		s.end()
 		n.mu.Lock()
 		delete(n.tickets, ticket)
 		n.drop(s)
@@ -225,11 +241,11 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 	s.send(proto.TReady, ready)
 	go s.write(ctx, ws, n.cfg.pingEvery)
 	go n.replay(ctx, s)
-	budget := rate.NewLimiter(sendRate, sendBurst)
 	for {
 		f, err := read(ctx, ws)
+		cost := max(len(f.Data), minFrameCost)
 		if err == nil {
-			err = budget.WaitN(ctx, max(len(f.Data), minFrameCost))
+			err = s.budget.WaitN(ctx, cost)
 		}
 		if err != nil {
 			kick(err)
@@ -237,6 +253,14 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := n.handle(s, f); err != nil {
 			slog.Debug("rejected frame", "type", f.Type, "error", err)
+		}
+		n.mu.Lock()
+		more := min(max(s.owed-cost, 0), sendBurst)
+		s.owed = 0
+		n.mu.Unlock()
+		if err := s.budget.WaitN(ctx, more); err != nil {
+			kick(err)
+			return
 		}
 	}
 }
@@ -310,7 +334,7 @@ func (s *session) send(kind string, data any) { s.sendRaw(encode(kind, data)) }
 // sendRaw never blocks. An app that cannot keep up is disconnected, and fetches
 // what it missed when it returns.
 func (s *session) sendRaw(frame []byte) {
-	if s.queued.Add(int64(len(frame))) <= maxQueuedBytes {
+	if s.count(len(frame)) {
 		select {
 		case s.out <- frame:
 			return
@@ -318,6 +342,37 @@ func (s *session) sendRaw(frame []byte) {
 		}
 	}
 	s.kick(errors.New("too slow"))
+}
+
+// count adds to the bytes in the queue, or takes some off, and tells whether that
+// is within the limits.
+func (s *session) count(bytes int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return false
+	}
+	n := int64(bytes)
+	mine, all := s.queued.Add(n), s.source.queued.Add(n)
+	return mine <= maxQueuedBytes && all <= maxQueuedPerSource
+}
+
+// end takes what is still in the queue off the source. Nobody will send it.
+func (s *session) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ended = true
+	s.source.queued.Add(-s.queued.Load())
+}
+
+// offer sends a frame that the app can do without, as nothing in it is stored.
+// An app that is far behind misses it, rather than being disconnected. Apps
+// already make up for what goes missing on the way, as on any network.
+func (s *session) offer(frame []byte) {
+	if s.queued.Load()+int64(len(frame)) <= maxQueuedBytes/2 && len(s.out) < maxQueuedFrames/2 &&
+		s.source.queued.Load() <= maxQueuedPerSource/2 {
+		s.sendRaw(frame)
+	}
 }
 
 func (s *session) write(ctx context.Context, ws *websocket.Conn, pingEvery time.Duration) {
@@ -334,7 +389,7 @@ func (s *session) write(ctx context.Context, ws *websocket.Conn, pingEvery time.
 		select {
 		case frame := <-s.out:
 			err = limit(func(ctx context.Context) error { return ws.Write(ctx, websocket.MessageText, frame) })
-			s.queued.Add(-int64(len(frame)))
+			s.count(-len(frame))
 			select {
 			case s.drained <- struct{}{}:
 			default:
@@ -397,7 +452,7 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 			n.mu.Lock()
 			defer n.mu.Unlock()
 			s.status = d
-			n.announceCalls(s.room)
+			s.owed += n.announceCalls(s.room)
 			return nil
 		})
 	case proto.TRTC:
@@ -442,10 +497,13 @@ func (n *Node) join(s *session, d proto.Join) error {
 	}
 	r.members[s] = d.Profile
 	s.rooms[d.Room] = true
-	n.announceMembers(d.Room)
+	sent := n.announceMembers(d.Room)
 	if rejoining {
-		return nil // only to change the profile
+		s.owed += sent // only to change the profile
+		return nil
 	}
+	// Entering costs no more than the frame. Apps enter all their rooms at once
+	// when they connect, and while they pay the node doesn't hear their pings.
 	s.send(proto.TCalls, r.describeCalls(d.Room))
 	select {
 	case s.replays <- d:
@@ -506,7 +564,7 @@ func (n *Node) leave(s *session, name string) {
 	}
 	delete(r.members, s)
 	delete(s.rooms, name)
-	n.announceMembers(name)
+	s.owed += n.announceMembers(name)
 	n.tidy(name)
 }
 
@@ -540,8 +598,12 @@ func (n *Node) relay(s *session, d proto.Send) error {
 		if d.Once {
 			once = s.key
 		}
-		if msg.N, err = n.backlog.add(d.Room, d.Data, once); err != nil {
-			// Without a confirmation the app tries again later.
+		msg.N, err = n.backlog.add(d.Room, d.Data, once, &s.source.messages)
+		if errors.Is(err, errTooMuch) {
+			// Those who are online still get it. Without a confirmation the app
+			// tries again later.
+			d.Keep = false
+		} else if err != nil {
 			slog.Error("store payload", "error", err)
 			return err
 		}
@@ -549,7 +611,12 @@ func (n *Node) relay(s *session, d proto.Send) error {
 	frame := encode(proto.TMessage, msg)
 	for member := range n.rooms[d.Room].members {
 		if member != s && (d.To == "" || d.To == member.id) {
-			member.sendRaw(frame)
+			if d.Keep {
+				member.sendRaw(frame)
+			} else {
+				member.offer(frame)
+			}
+			s.owed += len(frame)
 		}
 	}
 	if d.Keep {
@@ -558,10 +625,12 @@ func (n *Node) relay(s *session, d proto.Send) error {
 	return nil
 }
 
-func (n *Node) announceMembers(name string) {
+// announceMembers and announceCalls return how many bytes they sent, which is
+// owed by whoever caused it.
+func (n *Node) announceMembers(name string) int {
 	r := n.rooms[name]
 	if r == nil {
-		return
+		return 0
 	}
 	list := proto.Members{Room: name, Members: make([]proto.Member, 0, len(r.members))}
 	for s, profile := range r.members {
@@ -571,6 +640,7 @@ func (n *Node) announceMembers(name string) {
 	for s := range r.members {
 		s.sendRaw(frame)
 	}
+	return len(frame) * len(r.members)
 }
 
 func (r *room) describeCalls(name string) proto.Calls {
@@ -588,15 +658,16 @@ func (r *room) describeCalls(name string) proto.Calls {
 	return out
 }
 
-func (n *Node) announceCalls(name string) {
+func (n *Node) announceCalls(name string) int {
 	r := n.rooms[name]
 	if r == nil {
-		return
+		return 0
 	}
 	frame := encode(proto.TCalls, r.describeCalls(name))
 	for s := range r.members {
 		s.sendRaw(frame)
 	}
+	return len(frame) * len(r.members)
 }
 
 func (n *Node) joinCall(s *session, d proto.CallJoin) error {
@@ -629,7 +700,7 @@ func (n *Node) joinCall(s *session, d proto.CallJoin) error {
 	c.participants = append(c.participants, s)
 	r.calls[d.Call] = c
 	s.send(proto.TJoined, struct{}{})
-	n.announceCalls(d.Room)
+	s.owed += n.announceCalls(d.Room)
 	return nil
 }
 
@@ -645,7 +716,7 @@ func (n *Node) leaveCall(s *session) {
 		delete(r.calls, s.call)
 	}
 	s.room, s.call, s.peer, s.shares = "", "", nil, nil
-	n.announceCalls(name)
+	s.owed += n.announceCalls(name)
 }
 
 func (n *Node) peer(s *session) (*sfu.Peer, error) {
@@ -673,7 +744,7 @@ func (n *Node) publish(s *session, d proto.Share) error {
 	known := slices.ContainsFunc(s.shares, func(v proto.Share) bool { return v.ID == d.ID })
 	if s.peer == peer && !known {
 		s.shares = append(s.shares, d)
-		n.announceCalls(s.room)
+		s.owed += n.announceCalls(s.room)
 	}
 	return nil
 }
@@ -687,7 +758,7 @@ func (n *Node) unpublish(s *session, id string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s.shares = slices.DeleteFunc(s.shares, func(v proto.Share) bool { return v.ID == id })
-	n.announceCalls(s.room)
+	s.owed += n.announceCalls(s.room)
 	return nil
 }
 

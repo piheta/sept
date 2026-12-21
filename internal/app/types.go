@@ -58,10 +58,12 @@ type Server struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	// Peer is the other person of a private chat, and empty for a server. Request
-	// means they started it and we haven't answered, and Latest is when its newest
+	// means they started it and we haven't answered. Asks is the node they use for
+	// it, if we don't and haven't accepted that, and Latest is when its newest
 	// message was sent.
 	Peer    string `json:"peer"`
 	Request bool   `json:"request"`
+	Asks    string `json:"asks"`
 	Latest  int64  `json:"latest"`
 	Node    string `json:"node"`
 	// Icon is the id of the server's picture, as in a Profile, or empty.

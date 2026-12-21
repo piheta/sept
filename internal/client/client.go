@@ -276,7 +276,7 @@ func route(address string) (token, host, base string, web *http.Client) {
 	if pin != "" {
 		return token, host, "https://" + host, pinnedTo(pin)
 	}
-	return token, host, scheme(host) + "://" + host, http.DefaultClient
+	return token, host, scheme(host) + "://" + host, plain
 }
 
 // scheme insists on TLS except for addresses that stay on this machine or
@@ -298,7 +298,14 @@ func scheme(hostport string) string {
 var (
 	errOtherKey = errors.New("its key isn't the one this address was made for, so it may not be your node")
 	pinned      sync.Map // the *http.Client for each pin, as it keeps connections open
+	// plain is the client for addresses without a pin.
+	plain = &http.Client{CheckRedirect: stay}
 )
+
+// stay keeps clients from following redirects. A node never sends us elsewhere,
+// and whoever does could lead us anywhere, also into the local network, and Go
+// passes the token or ticket on to the same host.
+func stay(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // pinnedTo returns a client that only talks to the node with this key. The
 // handshake fails for any other, so nothing is sent to it, and no token either.
@@ -308,11 +315,7 @@ func pinnedTo(pin string) *http.Client {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = pinnedTLS(pin)
-	web, _ := pinned.LoadOrStore(pin, &http.Client{
-		Transport: transport,
-		// A node never sends us elsewhere.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	})
+	web, _ := pinned.LoadOrStore(pin, &http.Client{Transport: transport, CheckRedirect: stay})
 	return web.(*http.Client)
 }
 

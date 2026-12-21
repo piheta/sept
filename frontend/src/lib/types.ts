@@ -69,6 +69,8 @@ export interface Server {
   peer: string;
   /** A private chat that the other person started, and we haven't answered. */
   request: boolean;
+  /** The node they use for a private chat, if we don't and haven't accepted that, or "". */
+  asks: string;
   /** When the newest message of a private chat was sent, or 0. */
   latest: number;
   /** Address of the node this server is on, without its access token. Only owners care. */

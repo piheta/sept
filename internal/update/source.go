@@ -54,6 +54,11 @@ func (s *source) Check(ctx context.Context, req updater.CheckRequest) (*updater.
 	if err != nil || semver.Compare("v"+m.Version, "v"+req.CurrentVersion) <= 0 {
 		return nil, err
 	}
+	// GitHub never lists a prerelease as the latest, but whoever can change
+	// releases could put one there. A stable version only updates to another.
+	if semver.Prerelease("v"+m.Version) != "" && semver.Prerelease("v"+req.CurrentVersion) == "" {
+		return nil, nil
+	}
 	f, ok := m.Files[req.Platform+"/"+req.Arch]
 	if !ok {
 		return nil, nil // not for this kind of computer

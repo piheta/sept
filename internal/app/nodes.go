@@ -208,7 +208,8 @@ func (a *App) follow(id string) {
 	a.send(s, proto.TLeave, proto.Leave{Room: id})
 	a.away(s)
 	old := s.link
-	s.Node, s.Storage, s.link = node, storage, a.linkTo(node)
+	s.Node, s.Storage = node, storage
+	s.link = a.linkTo(a.addressFor(s.Server))
 	a.release(old)
 	a.enter(s)
 	a.touch()
@@ -218,7 +219,7 @@ func (a *App) follow(id string) {
 // a.mu, like release.
 func (a *App) linkTo(node string) *link {
 	if node == "" {
-		return &link{conn: &client.Conn{}} // notes, which never connect
+		return &link{conn: &client.Conn{}} // never connects: notes, and chats that wait
 	}
 	if l := a.links[node]; l != nil {
 		return l
