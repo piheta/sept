@@ -6,8 +6,10 @@ released, and what to keep in mind while doing it.
 
 ## Ground rules
 
-- **Branch.** Work happens on `redesign`, and releases are tagged there. `main` still
-  holds the earlier peer-to-peer version, and `legacy` and `legacy-2` are archives.
+- **Branch.** Work happens on `redesign`, and releases are tagged there. `main` is
+  fast-forwarded to it, so GitHub's front page shows the current version.
+  `legacy-2` holds the earlier peer-to-peer version, and `legacy` the C++ proof of
+  concept.
 - **Commit and push only when the maintainer asks.** Commit titles are one plain
   sentence in the imperative, such as "Add private messages" or "Move the window
   ourselves on macOS 27". The body says why, and what changes for the people who
@@ -58,7 +60,7 @@ released, and what to keep in mind while doing it.
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
 | `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
-| `docs/` | The website, which GitHub Pages serves from this folder on `redesign`. `docs/images` holds the README's pictures |
+| `docs/` | The website, which GitHub Pages serves from this folder on `redesign`. `preview.jpg` is also the README's picture |
 
 ## How it works, briefly
 

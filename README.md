@@ -2,13 +2,19 @@
 [![Tests](https://img.shields.io/github/actions/workflow/status/piheta/sept/go.yml?logo=github&label=tests)](https://github.com/piheta/sept/actions/workflows/go.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
-Chat and calls for small groups, similar to Discord, but without a central
-service. Your history lives on your own devices, and several people can share
-their screens in the same call.
+A more private messenger for a group of friends: servers with text and voice
+channels, calls where several people can share their screens, and private
+messages. There are no accounts, your messages are kept on your own devices, and
+the node that relays them can't read them.
+
+Website and download: [sept.chat](https://sept.chat)
+
+![Sept, with a chat and a call side by side](docs/preview.jpg)
 
 ## Install
 
-Get the newest version from the [releases](https://github.com/piheta/sept/releases/latest):
+Get the newest version from [sept.chat](https://sept.chat), which picks the file for
+your system, or from the [releases](https://github.com/piheta/sept/releases/latest):
 
 | System | File |
 |--------|------|
@@ -197,10 +203,11 @@ Anyone can check that a file was built here, with
 | `internal/invite`, `internal/identity` | keys and encryption |
 | `frontend/src/lib/call.svelte.ts` | capturing, sending and receiving calls |
 | `frontend/src/lib/direct.ts` | calls without the node |
+| `docs` | the website at [sept.chat](https://sept.chat) |
 
 ## Earlier versions
 
-- [before the remake](https://github.com/piheta/sept/tree/c545503): peer-to-peer, with a login server
+- [`legacy-2`](https://github.com/piheta/sept/tree/legacy-2): peer-to-peer, with a login server
 - [`legacy`](https://github.com/piheta/sept/tree/legacy): the C++ proof of concept
 
 ## License
