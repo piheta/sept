@@ -45,7 +45,7 @@
       <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Channel type">
         {#each [["text", "hash", "Text"], ["voice", "volume", "Voice"]] as const as [value, icon, label] (value)}
           <label
-            class="flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[0.92rem] has-focus-visible:outline-2 has-focus-visible:outline-sky-200/75 {kind ===
+            class="flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[0.92rem] has-focus-visible:outline-2 has-focus-visible:outline-accent/85 {kind ===
             value
               ? 'bg-white/15 font-semibold'
               : 'bg-field text-gray-400 hover:text-white'}"

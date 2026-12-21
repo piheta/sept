@@ -24,7 +24,7 @@
   <div
     popover="manual"
     role="tooltip"
-    class="pointer-events-none fixed inset-auto m-0 max-w-64 rounded-md border border-line bg-raised px-2 py-1 text-[0.8rem] text-gray-100 shadow-xl"
+    class="floating pointer-events-none fixed inset-auto m-0 max-w-64 rounded-md px-2 py-1 text-[0.8rem] text-gray-100"
     {@attach place}
   >
     {overlay.tip.text}

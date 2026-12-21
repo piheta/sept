@@ -8,7 +8,7 @@
 
 <!-- Channels have no picture, so this stands where a person's would. -->
 <span
-  class="flex size-10 shrink-0 flex-col items-center justify-center rounded-md bg-gray-900/60 shadow-xl {joined
+  class="flex size-10 shrink-0 flex-col items-center justify-center {joined
     ? 'text-ok'
     : 'text-gray-300'}"
 >

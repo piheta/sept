@@ -80,7 +80,7 @@
             <!-- While dragged, the row is lifted above the others. See arrange.svelte.ts. -->
             <li
               data-channel={channel.id}
-              class="rounded-md transition-[background-color,box-shadow] duration-150 data-lifted:relative data-lifted:z-10 data-lifted:bg-raised data-lifted:shadow-lg data-lifted:ring-1 data-lifted:shadow-black/40 data-lifted:ring-white/10"
+              class="rounded-md transition-[background-color,box-shadow] duration-150 data-lifted:floating data-lifted:relative data-lifted:z-10"
             >
               <Row
                 {selected}

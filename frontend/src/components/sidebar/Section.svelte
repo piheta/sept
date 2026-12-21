@@ -38,9 +38,9 @@
     <button
       type="button"
       data-row
-      class="flex min-w-0 flex-1 items-center rounded-md text-left leading-6 {dim
+      class="flex min-w-0 flex-1 items-center rounded-md text-left text-[0.84rem] leading-6 font-semibold [&>svg]:opacity-55 {dim
         ? 'text-gray-400'
-        : ''}"
+        : 'text-gray-300'}"
       aria-expanded={open}
       onclick={toggle}
       {oncontextmenu}

@@ -49,6 +49,10 @@
       ? fit(main.length, width, height, GAP, 16 / 9)
       : fit(people.length, width, height, GAP, 4 / 3),
   );
+  /** How wide the first row of big tiles is, which the strip below lines up with. */
+  const gridWidth = $derived(
+    Math.min(width, grid.columns * grid.width + (grid.columns - 1) * GAP) || width,
+  );
 
   function toggleFocus(id: string) {
     picked = picked === id ? "" : id;
@@ -81,7 +85,7 @@
   onkeydown={(e) => e.key === "Escape" && !e.defaultPrevented && fullscreen && leaveFullscreen()}
 />
 
-<div class="flex min-h-0 flex-1 flex-col rounded-md bg-panel">
+<div class="surface flex min-h-0 flex-1 flex-col">
   <Header title={channel.name} {server} {channel} live={screens.length} />
 
   {#if joined && people.length}
@@ -133,7 +137,8 @@
 
       {#if screens.length && !fullscreen && (strip.length || showPeople)}
         <ul
-          class="scroll-hidden flex shrink-0 gap-2 overflow-x-auto [justify-content:safe_center] p-px short:hidden"
+          class="scroll-hidden flex w-full shrink-0 gap-2 self-center overflow-x-auto [justify-content:safe_center] p-px short:hidden"
+          style:max-width="{gridWidth}px"
         >
           {#each strip as screen (screen.id)}
             <li class="h-18 w-32 shrink-0">
@@ -156,7 +161,7 @@
             </Button>
           {/if}
           {#if unwatched.length > 1}
-            <Button small icon="eye" onclick={watchAll}>Watch all</Button>
+            <Button small look="main" icon="eye" onclick={watchAll}>Watch all</Button>
           {/if}
           {#if screens.length}
             <IconButton

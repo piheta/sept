@@ -18,8 +18,8 @@
       ? ', muted'
       : ''}"
   aria-haspopup="menu"
-  class="relative flex size-full items-center justify-center rounded-md bg-panel transition-shadow duration-100 hover:bg-gray-900/70 {speaking
-    ? 'shadow-[inset_0_0_0_2px_var(--color-ok)]'
+  class="card relative flex size-full items-center justify-center bg-panel transition-shadow duration-100 hover:bg-lift {speaking
+    ? 'shadow-[inset_0_0_0_2px_var(--color-ok),0_0_0_4px_rgb(52_211_153/0.2)]'
     : ''}"
   onclick={(e) => personMenu(e, person.key, app.callServer)}
   oncontextmenu={(e) => personMenu(e, person.key, app.callServer)}
@@ -30,7 +30,7 @@
     class={small ? "mb-4" : "!h-auto"}
   />
   <span
-    class="absolute bottom-1 left-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1 rounded bg-black/35 px-1.5 text-[0.78rem] leading-5"
+    class="absolute bottom-1 left-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1 rounded-md bg-black/35 px-1.5 text-[0.78rem] leading-5"
   >
     {#if person.deafened}<Icon name="headphones-off" class="text-bad" />
     {:else if person.muted}<Icon name="mic-off" class="text-bad" />{/if}

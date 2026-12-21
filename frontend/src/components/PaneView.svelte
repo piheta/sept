@@ -24,7 +24,7 @@
       <CallStage server={pane.server} channel={pane.channel} />
     {/if}
   {:else}
-    <div class="flex flex-1 rounded-md bg-panel">
+    <div class="surface flex flex-1">
       {#if pane.server}
         <p class="m-auto p-4 text-gray-300">This server has no channels yet.</p>
       {:else}

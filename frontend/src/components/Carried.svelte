@@ -13,7 +13,7 @@
     aria-hidden="true"
   >
     <div
-      class="flex max-w-56 animate-appear items-center gap-2 rounded-md bg-raised py-1 pr-2.5 pl-1.5 text-[0.9rem] shadow-xl ring-1 shadow-black/40 ring-white/10"
+      class="floating flex max-w-56 animate-appear items-center gap-2 rounded-md py-1 pr-2.5 pl-1.5 text-[0.9rem]"
     >
       {#if look.person}
         <Avatar id={look.person} size="1.5rem" />

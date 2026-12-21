@@ -24,6 +24,6 @@
         ></span>
       {/each}
     </span>
-    <span class="rounded bg-raised px-1.5">{text}</span>
+    <span class="rounded-sm bg-raised px-1.5">{text}</span>
   {/if}
 </p>

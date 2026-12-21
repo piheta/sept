@@ -49,7 +49,7 @@
         <Avatar id={person} />
       </button>
     {/if}
-    <h1 class="ml-2 truncate px-1 text-[1.25rem] font-medium @max-sm:px-0 @max-sm:text-[1.05rem]">
+    <h1 class="ml-2 truncate px-1 text-[1.15rem] font-semibold @max-sm:px-0 @max-sm:text-[1.05rem]">
       {title}
     </h1>
     {#if live}<span class="pl-1.5 @max-sm:hidden"><LiveBadge count={live} /></span>{/if}
@@ -61,7 +61,6 @@
       {@render children?.()}
     </div>
   </div>
-  <div class="mx-2 h-px bg-line"></div>
 </header>
 {#if call.error && errorHere}
   <p

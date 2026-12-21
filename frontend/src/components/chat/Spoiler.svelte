@@ -7,11 +7,11 @@
 </script>
 
 {#if shown}
-  <span class="rounded bg-white/10 px-0.5"><Inlines {nodes} /></span>
+  <span class="rounded-sm bg-white/10 px-0.5"><Inlines {nodes} /></span>
 {:else}
   <button
     type="button"
-    class="rounded bg-gray-500/70 px-0.5 align-baseline text-transparent hover:bg-gray-500"
+    class="rounded-sm bg-gray-500/70 px-0.5 align-baseline text-transparent hover:bg-gray-500"
     aria-label="Show spoiler"
     onclick={() => (shown = true)}
   >

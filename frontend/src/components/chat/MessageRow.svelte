@@ -115,9 +115,9 @@
   id="message-{message.id}"
   tabindex={active ? 0 : -1}
   aria-label="{message.name}, {fullDate(message.sentAt)}"
-  class="group relative flex rounded-md outline-none {compact ? '' : 'mt-4 first:mt-0'} {aboutMe
-    ? 'bg-warn/5'
-    : ''} {flash ? 'animate-flash' : ''}"
+  class="group relative flex rounded-md outline-none hover:bg-[linear-gradient(rgb(255_255_255/0.035),rgb(255_255_255/0.035))] {compact
+    ? ''
+    : 'mt-4 first:mt-0'} {aboutMe ? 'bg-warn/5' : ''} {flash ? 'animate-flash' : ''}"
   onpointerenter={() => onactive(message.id)}
   onfocusin={() => onactive(message.id)}
   onpointerdown={() => (hadSelection = !!getSelection()?.toString())}
@@ -126,7 +126,7 @@
 >
   {#if compact}
     <time
-      class="absolute left-1 mt-[0.25rem] text-[0.7rem] text-gray-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
+      class="absolute left-1 mt-[0.25rem] text-[0.75rem] text-gray-400 tabular-nums opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
       datetime={new Date(message.sentAt).toISOString()}
     >
       {shortTimeOf(message.sentAt)}
@@ -150,13 +150,13 @@
         <button
           type="button"
           tabindex="-1"
-          class="truncate pb-0.5 font-semibold hover:underline"
+          class="truncate pb-0.5 text-[0.906rem] font-semibold hover:underline"
           onclick={(e) => personMenu(e, message.key, pane.server, pane)}
         >
           {message.name}
         </button>
         <time
-          class="ml-2 shrink-0 text-[0.7rem] text-gray-400"
+          class="ml-2 shrink-0 text-[0.75rem] text-gray-400 tabular-nums"
           datetime={new Date(message.sentAt).toISOString()}
           title={fullDate(message.sentAt)}
         >
@@ -185,7 +185,7 @@
     {:else}
       {#if message.text}
         <div
-          class="selectable text-[0.95rem] [overflow-wrap:anywhere] text-gray-200 {message.pending
+          class="selectable text-[0.9375rem] leading-[1.45] [overflow-wrap:anywhere] text-gray-200 {message.pending
             ? 'opacity-55'
             : ''}"
         >
@@ -230,7 +230,7 @@
 
   {#if (active || picking) && !editing}
     <div
-      class="absolute -top-3.5 right-2 z-10 flex rounded-md border border-line bg-raised p-0.5 shadow-lg {picking
+      class="floating absolute -top-3.5 right-2 z-10 flex rounded-lg p-0.5 {picking
         ? ''
         : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}"
     >

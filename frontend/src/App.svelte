@@ -92,7 +92,7 @@
       ></button>
       <aside
         aria-label="Sidebar"
-        class="fixed inset-y-0 left-0 z-20 w-60 animate-appear bg-[rgb(28_39_56)] pr-2 shadow-2xl"
+        class="floating fixed inset-y-0 left-0 z-20 w-60 animate-appear pr-2"
       >
         <Sidebar />
       </aside>

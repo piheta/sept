@@ -60,14 +60,14 @@
     id={me.key}
     name={name.trim() || me.name}
     {about}
-    class="w-72 max-w-full overflow-hidden rounded-md border border-line bg-raised"
+    class="card w-72 max-w-full overflow-hidden bg-raised"
   />
   <div class="space-y-3">
     {#each parts as { part, label } (part)}
       <div>
         <h2 class="mb-1 text-[0.85rem] text-gray-300">{label}</h2>
         <label
-          class="inline-flex h-8 cursor-pointer items-center rounded-md bg-gray-700 px-3.5 text-[0.9rem] transition-colors hover:bg-gray-600 has-focus-visible:outline-2 has-focus-visible:outline-sky-200/75"
+          class="inline-flex h-8 cursor-pointer items-center rounded-md bg-white/12 px-3.5 text-[0.9rem] shadow-[var(--edge)] transition-colors hover:bg-white/18 has-focus-visible:outline-2 has-focus-visible:outline-accent/85"
         >
           Choose
           <input

@@ -41,14 +41,17 @@
 </script>
 
 <Modal title="Add a server" {onclose}>
-  <div class="mb-4 flex gap-1 rounded-md bg-field p-1" role="tablist">
+  <div
+    class="mb-4 flex gap-1 rounded-lg bg-black/16 p-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]"
+    role="tablist"
+  >
     {#each [["create", "Create"], ["join", "Join"]] as const as [id, label] (id)}
       <button
         type="button"
         role="tab"
         aria-selected={tab === id}
-        class="h-7 flex-1 rounded text-[0.9rem] {tab === id
-          ? 'bg-white/12 font-semibold'
+        class="h-7 flex-1 rounded-md text-[0.9rem] {tab === id
+          ? 'bg-white/12 font-semibold shadow-[var(--edge)]'
           : 'text-gray-400 hover:text-white'}"
         onclick={() => {
           tab = id;

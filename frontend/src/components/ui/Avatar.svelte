@@ -22,7 +22,7 @@
     class="block aspect-square overflow-hidden transition-shadow duration-100 {speaking
       ? 'bg-ok shadow-[0_0_0_2px_var(--color-ok)]'
       : ''}"
-    style:border-radius="max(3px, 14%)"
+    style:border-radius="max(3px, 26%)"
   >
     {#if picture}
       <ProfilePicture id={picture} />

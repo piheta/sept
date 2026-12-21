@@ -135,7 +135,7 @@
     </span>
   </figure>
 {:else}
-  <div class="w-80 max-w-full rounded-md bg-field p-2 text-[0.88rem]">
+  <div class="card w-80 max-w-full bg-field p-2 text-[0.88rem]">
     <div class="flex items-center gap-2.5">
       <Icon name="file" size="1.5rem" class="ml-0.5 text-gray-400" />
       <div class="min-w-0 flex-1 leading-snug">

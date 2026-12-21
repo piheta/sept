@@ -38,7 +38,7 @@
 </script>
 
 <div
-  class="group relative flex size-full items-center justify-center overflow-hidden rounded-md bg-black/45 [container-type:size]"
+  class="group card relative flex size-full items-center justify-center overflow-hidden bg-black/45 [container-type:size]"
 >
   {#if own || watching}
     {#if stream}
@@ -120,12 +120,12 @@
         size="clamp(2rem, 30cqh, 5rem)"
         class="[@container_(max-height:8.5rem)]:hidden"
       />
-      <Button look="main" icon="eye" onclick={() => call.watch(id)}>Watch</Button>
+      <Button look="glass" icon="eye" onclick={() => call.watch(id)}>Watch</Button>
     </div>
   {/if}
 
   <span
-    class="pointer-events-none absolute bottom-1 left-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded bg-black/55 px-1.5 text-[0.78rem] leading-5 {filled
+    class="pointer-events-none absolute bottom-1 left-1 flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md bg-black/55 px-1.5 text-[0.78rem] leading-5 {filled
       ? 'opacity-0 group-hover:opacity-100'
       : ''}"
   >

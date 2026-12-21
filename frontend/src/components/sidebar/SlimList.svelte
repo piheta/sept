@@ -15,6 +15,8 @@
 
   const item =
     "relative flex w-full items-center justify-center rounded-lg p-1 hover:bg-hover focus-visible:bg-hover";
+  /** The open channel or chat. */
+  const lit = "bg-white/12 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]";
 </script>
 
 {#snippet line()}<div class="mb-2 ml-2 h-px bg-line"></div>{/snippet}
@@ -36,7 +38,7 @@
               ? `${person.name}, message request`
               : person.name}
           aria-current={selected ? "page" : undefined}
-          class="{item} {selected ? 'bg-panel' : shown ? 'bg-panel/45' : ''}"
+          class="{item} {selected ? lit : shown ? 'bg-white/6' : ''}"
           {@attach tip(
             person.me
               ? `${person.name} (you)`
@@ -80,7 +82,7 @@
             data-row
             aria-label={channel.name}
             aria-current={selected ? "page" : undefined}
-            class="{item} {selected ? 'bg-panel' : shown ? 'bg-panel/45' : ''} {server.online
+            class="{item} {selected ? lit : shown ? 'bg-white/6' : ''} {server.online
               ? ''
               : 'opacity-60'}"
             {@attach tip(`${channel.name}, ${server.name}${count ? `, ${count} in the call` : ""}`)}

@@ -146,13 +146,13 @@
       {const box = $derived(boxes[at] ?? boxes[0])}
       {#if pane}
         <!-- Of two, the one the sidebar opens things in has a soft glow behind it. It is
-             cut off halfway across each gap, so it never reaches what's beside it. -->
+             cut off halfway across each gap, so it never reaches what's beside it, and
+             follows the corners of the panel, and of the composer below a chat. -->
         <div
           aria-hidden="true"
-          class="pointer-events-none absolute inset-y-0 rounded-md shadow-[0_0_6px_1px_rgb(186_230_253/0.35)] {two &&
-          pane === app.pane
-            ? 'opacity-100'
-            : 'opacity-0'}"
+          class="pointer-events-none absolute inset-y-0 rounded-panel shadow-[0_0_6px_1px_color-mix(in_oklab,var(--color-accent)_35%,transparent)] {pane.chat
+            ? 'rounded-b-lg'
+            : ''} {two && pane === app.pane ? 'opacity-100' : 'opacity-0'}"
           style:left="{box.left}px"
           style:width="{box.width}px"
           style:transition={snapping ? "none" : resizing ? fade : `${slide}, ${fade}`}
@@ -175,13 +175,13 @@
           {#if split.target && "pane" in split.target && split.target.pane === pane}
             <!-- The pane a drop replaces. What replaces it is under the pointer. -->
             <div
-              class="pointer-events-none absolute inset-0 z-20 animate-appear rounded-md bg-gray-950/50 ring-1 ring-sky-200/35 ring-inset"
+              class="pointer-events-none absolute inset-0 z-20 animate-appear rounded-panel bg-gray-950/50 ring-1 ring-accent/35 ring-inset"
             ></div>
           {/if}
         {:else}
           <!-- Where the dragged channel or chat will open. -->
           <div
-            class="flex flex-1 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-sky-200/30 bg-panel px-4 text-gray-300"
+            class="flex flex-1 flex-col items-center justify-center gap-2 rounded-panel border border-dashed border-accent/35 bg-panel px-4 text-gray-300"
             style:min-width="{MIN}px"
           >
             {@render looks(split.look)}
@@ -216,7 +216,7 @@
           <button
             type="button"
             aria-label="Close {otherName}"
-            class="absolute top-[1.75rem] left-1/2 flex size-5 -translate-1/2 cursor-pointer items-center justify-center rounded-full bg-raised text-[0.75rem] text-gray-400 ring-1 ring-white/10 hover:bg-gray-800 hover:text-white short:top-[1.375rem]"
+            class="floating absolute top-[1.75rem] left-1/2 flex size-5 -translate-1/2 cursor-pointer items-center justify-center rounded-full text-[0.75rem] text-gray-400 hover:bg-gray-800 hover:text-white short:top-[1.375rem]"
             {@attach tip(`Close ${otherName}`)}
             onclick={() => app.closePane(other)}
           >

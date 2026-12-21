@@ -54,7 +54,7 @@
     {#if error}<p class="text-[0.9rem] text-bad" role="alert">{error}</p>{/if}
     <button
       type="submit"
-      class="no-drag mt-2 h-8 rounded-md bg-gray-700 transition-colors hover:bg-gray-600"
+      class="no-drag mt-2 h-8 rounded-md bg-white text-gray-900 transition-colors hover:bg-gray-200"
       disabled={busy}
     >
       Continue

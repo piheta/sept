@@ -19,7 +19,7 @@
     bind:offsetWidth={width}
     role="toolbar"
     aria-label="Call controls"
-    class="absolute top-2.5 right-2 z-20 flex h-9 animate-appear items-center gap-0.5 rounded-full bg-raised/90 px-0.5 shadow-lg ring-1 shadow-black/30 ring-white/10 backdrop-blur short:top-1"
+    class="floating absolute top-2.5 right-2 z-20 flex h-9 animate-appear items-center gap-0.5 rounded-full px-0.5 short:top-1"
   >
     <button
       type="button"

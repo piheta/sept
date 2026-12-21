@@ -100,7 +100,9 @@
   </div>
 
   <div
-    class="drag ml-2 flex shrink-0 items-center justify-center {slim ? 'flex-col' : 'gap-4'}"
+    class="drag ml-2 flex shrink-0 items-center justify-center {slim
+      ? 'flex-col'
+      : 'mt-1 gap-1 rounded-lg bg-black/16 p-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]'}"
     data-tip-side={slim ? "right" : undefined}
   >
     {#each tabs as { id, icon, label } (id)}
@@ -110,9 +112,9 @@
           type="button"
           aria-label={label}
           aria-pressed={on}
-          class="no-drag relative flex h-12 w-full items-center justify-center rounded-md transition-opacity short:h-9 {on
-            ? ''
-            : 'opacity-65 hover:opacity-100'}"
+          class="no-drag relative flex w-full items-center justify-center rounded-md transition-opacity short:h-9 {slim
+            ? 'h-12'
+            : 'h-10'} {on ? 'bg-white/12 shadow-[var(--edge)]' : 'opacity-65 hover:opacity-100'}"
           {@attach tip(label)}
           onclick={() => app.showTab(id)}
         >
@@ -138,10 +140,7 @@
   </div>
 
   {#if !slim}
-    <form
-      class="field relative mt-1.5 mb-2 ml-2 flex h-8 shrink-0 items-center shadow-xl"
-      onsubmit={submit}
-    >
+    <form class="field relative mt-1.5 mb-2 ml-2 flex h-8 shrink-0 items-center" onsubmit={submit}>
       <Icon name="search" class="absolute left-2 text-gray-400" />
       <input
         data-row

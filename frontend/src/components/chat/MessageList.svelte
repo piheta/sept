@@ -133,7 +133,7 @@
     bind:this={scroller}
     role="log"
     aria-label="Messages in {name}"
-    class="scroll-thin h-full overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
+    class="scroll-thin h-full [mask-image:linear-gradient(transparent,#000_12px,#000_calc(100%-12px),transparent)] overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
     {onscroll}
     {onkeydown}
   >
@@ -198,7 +198,7 @@
   {#if !pane.atPresent && !chat.loading}
     <button
       type="button"
-      class="absolute right-3 bottom-2 flex h-8 animate-appear items-center gap-1.5 rounded-md border border-line bg-raised px-3 text-[0.85rem] shadow-xl hover:bg-gray-800"
+      class="floating absolute right-3 bottom-2 flex h-8 animate-appear items-center gap-1.5 rounded-full px-3 text-[0.85rem] hover:bg-gray-800"
       onclick={() => {
         chat.firstUnread = "";
         toBottom();

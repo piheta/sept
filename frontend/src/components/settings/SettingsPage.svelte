@@ -24,7 +24,7 @@
 
 <svelte:window {onkeydown} />
 
-<section class="flex min-h-0 flex-1 flex-col rounded-md bg-panel" aria-label="Settings">
+<section class="surface flex min-h-0 flex-1 flex-col" aria-label="Settings">
   <Header title={settingsPages.find((p) => p.id === app.section)?.label ?? ""}>
     <IconButton icon="x" label="Close settings" size="lg" onclick={close} />
   </Header>
@@ -63,7 +63,7 @@
                 <dt>{label}</dt>
                 <dd>
                   <kbd
-                    class="rounded bg-white/8 px-1.5 py-0.5 font-sans text-[0.82rem] text-gray-300"
+                    class="rounded-sm bg-white/8 px-1.5 py-0.5 font-sans text-[0.82rem] text-gray-300"
                   >
                     {keyLabel(keys)}
                   </kbd>

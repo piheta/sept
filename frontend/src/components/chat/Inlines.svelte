@@ -24,13 +24,13 @@
     </s>{:else if node.type === "spoiler"}<Spoiler
       nodes={node.children}
     />{:else if node.type === "code"}<code
-      class="rounded bg-black/30 px-1 py-0.5 font-mono text-[0.85em]"
+      class="rounded-sm bg-black/30 px-1 py-0.5 font-mono text-[0.85em]"
     >
       {node.text}
     </code>{:else if node.type === "link"}<a
       href={node.href}
       title={node.href}
-      class="rounded-sm text-sky-300 hover:underline"
+      class="rounded-sm text-accent hover:underline"
       onclick={(e) => {
         e.preventDefault();
         void app.attempt("Couldn't open the link", () => openLink(node.href));
@@ -44,9 +44,9 @@
       class="inline-block align-middle {jumbo ? 'h-12' : 'h-6'}"
     />{:else if node.type === "mention"}{const mine = $derived(node.key === app.me?.key)}<button
       type="button"
-      class="rounded px-0.5 font-semibold {mine
+      class="rounded-sm px-0.5 font-semibold {mine
         ? 'bg-warn/20 text-amber-200 hover:bg-warn/30'
-        : 'bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'}"
+        : 'bg-accent/15 text-accent hover:bg-accent/25'}"
       onclick={(e) => personMenu(e, node.key, pane.server, pane)}
     >
       @{pane.server?.members.find((m) => m.key === node.key)?.name ?? node.name}

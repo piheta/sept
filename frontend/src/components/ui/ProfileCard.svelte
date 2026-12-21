@@ -28,7 +28,7 @@
     {/if}
   </div>
   <div class="px-3 pb-2">
-    <Avatar {id} size="4rem" class="-mt-8 rounded-[14%] ring-4 ring-raised" />
+    <Avatar {id} size="4rem" class="-mt-8 ring-4 ring-raised" />
     <p class="mt-1.5 text-[1.05rem] leading-snug font-semibold [overflow-wrap:anywhere]">{name}</p>
     {#if text}
       <div

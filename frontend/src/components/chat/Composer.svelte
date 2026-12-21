@@ -93,7 +93,11 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="relative shrink-0 rounded-md bg-panel p-2 shadow-xl" {onkeydown} {onpaste}>
+<div
+  class="field relative shrink-0 rounded-lg px-2.5 py-2 [--field-shadow:var(--float)]"
+  {onkeydown}
+  {onpaste}
+>
   <Typing />
   {#each draft.outgoing as out (out)}
     {const percent = $derived(Math.floor((100 * out.done) / out.total))}

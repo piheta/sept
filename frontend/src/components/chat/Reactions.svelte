@@ -30,7 +30,7 @@
         aria-pressed={mine}
         aria-label="{describe(reaction.emote).name}, {reaction.keys.length}"
         class="flex h-6 items-center gap-1 rounded-md border px-1.5 text-[0.8rem] tabular-nums transition-colors {mine
-          ? 'border-sky-300/40 bg-sky-400/15 text-sky-100'
+          ? 'border-accent/40 bg-accent/15 text-white'
           : 'border-transparent bg-white/6 text-gray-300 hover:border-white/15'}"
         {@attach tip(who(reaction))}
         onclick={() => onreact(reaction.emote, !mine)}

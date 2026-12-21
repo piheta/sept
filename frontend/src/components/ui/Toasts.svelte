@@ -19,7 +19,7 @@
   {@attach raise}
 >
   {#each app.toasts as toast (toast.id)}
-    <div class="flex animate-appear gap-2 rounded-md border border-line bg-raised p-2.5 shadow-2xl">
+    <div class="floating flex animate-appear gap-2 rounded-lg p-2.5">
       <Icon
         name={toast.tone === "error" ? "alert" : "bell"}
         class="mt-0.5 {toast.tone === 'error' ? 'text-bad' : 'text-gray-400'}"

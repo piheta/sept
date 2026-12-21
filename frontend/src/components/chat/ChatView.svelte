@@ -65,7 +65,7 @@
 
 <svelte:window {ondragover} {ondrop} />
 
-<div bind:this={panel} class="relative flex min-h-0 flex-1 flex-col rounded-md bg-panel">
+<div bind:this={panel} class="surface relative flex min-h-0 flex-1 flex-col">
   <Header
     {title}
     {server}
@@ -88,7 +88,7 @@
   {#if app.miniPane === pane}<MiniPlayer />{/if}
   {#if dropping}
     <div
-      class="pointer-events-none absolute inset-0 z-20 flex animate-appear flex-col items-center justify-center gap-2 rounded-md border border-dashed border-white/30 bg-raised/90"
+      class="pointer-events-none absolute inset-0 z-20 flex animate-appear flex-col items-center justify-center gap-2 rounded-panel border border-dashed border-white/30 bg-raised/90 backdrop-blur"
     >
       <Icon name="paperclip" size="1.6rem" />
       <p>Drop to add to {title}</p>

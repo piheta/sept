@@ -12,7 +12,7 @@
 </script>
 
 <div
-  class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-panel px-3 py-2"
+  class="card mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 bg-panel px-3 py-2"
   role="region"
   aria-label="Message request"
 >

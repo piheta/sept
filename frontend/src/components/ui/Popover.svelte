@@ -67,7 +67,7 @@
   popover={mode}
   {role}
   aria-label={label}
-  class="fixed inset-auto m-0 max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] animate-appear overflow-hidden rounded-md border border-line bg-raised text-white shadow-2xl {className}"
+  class="fixed inset-auto m-0 max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] floating animate-appear overflow-hidden rounded-lg text-white {className}"
   {@attach open}
   onbeforetoggle={(e) => e.newState === "closed" && noteClosed()}
   ontoggle={(e) => e.newState === "closed" && onclose()}

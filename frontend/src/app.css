@@ -1,23 +1,29 @@
 @import "tailwindcss";
 
-@font-face {
-  font-family: "Nunito";
-  font-weight: 200 1000;
-  font-display: block;
-  src: url("./assets/fonts/nunito_variable.ttf") format("truetype");
-}
-
 @custom-variant short (@media (max-height: 360px));
 
 @theme {
-  --font-sans: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, Ubuntu,
+    sans-serif;
 
-  --color-panel: rgb(17 24 39 / 0.5);
-  --color-field: rgb(17 24 39 / 0.6);
-  --color-raised: rgb(19 27 42);
-  --color-line: rgb(229 231 235 / 0.05);
-  --color-hover: rgb(0 0 0 / 0.125);
-  --color-lift: rgb(229 231 235 / 0.05);
+  /* One scale of corners: chips, then rows, buttons and fields, then cards, tiles and
+     menus, then panels and dialogs. */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-panel: 1.125rem;
+
+  --color-accent: oklch(76% 0.11 255);
+  --color-gray-400: oklch(78% 0.02 260);
+  --color-gray-500: oklch(68% 0.02 260);
+  --color-panel: rgb(255 255 255 / 0.05);
+  --color-field: rgb(255 255 255 / 0.06);
+  --color-raised: rgb(28 36 52 / 0.94);
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-hover: rgb(255 255 255 / 0.05);
+  --color-lift: rgb(255 255 255 / 0.08);
+  --color-mention: #f43f5e;
 
   --color-ok: #34d399;
   --color-warn: #fbbf24;
@@ -41,18 +47,25 @@
 }
 
 @layer base {
+  :root {
+    /* A hairline around a surface, lit a little more at the top. */
+    --edge: inset 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.06);
+    /* The shadow of what floats above the rest. */
+    --float: 0 16px 40px -16px rgb(0 0 0 / 0.6);
+  }
+
   html {
     height: 100%;
     overflow: hidden;
     color-scheme: dark;
     color: white;
-    background-color: rgb(22 33 49 / 0.55);
+    background-color: rgb(14 20 32 / 0.55);
     -webkit-font-smoothing: antialiased;
   }
 
   /* What shows through is a lot lighter there than on a Mac. */
   html.windows {
-    background-color: rgb(15 22 32 / 0.85);
+    background-color: rgb(14 20 32 / 0.82);
   }
 
   body,
@@ -72,7 +85,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid rgb(186 230 253 / 0.75);
+    outline: 2px solid color-mix(in oklab, var(--color-accent) 85%, transparent);
     outline-offset: 1px;
   }
 
@@ -140,12 +153,37 @@
   }
 }
 
-/* A composer, dialog or search input: the wrapper shows focus, not the input. */
+/* A panel: a chat, a call, settings. */
+@utility surface {
+  border-radius: var(--radius-panel);
+  background: linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.035));
+  box-shadow: var(--edge), var(--float);
+}
+
+/* A card within a panel: a file, a request, a call's tile. */
+@utility card {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge);
+}
+
+/* What floats over the page: menus, tips, dialogs, the call pill. */
+@utility floating {
+  background: var(--color-raised);
+  box-shadow: var(--edge), var(--float);
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+
+/* A composer, dialog or search input: the wrapper shows focus, not the input.
+   --field-shadow adds a shadow below, for one that floats. */
 @utility field {
   border-radius: var(--radius-md);
   background: var(--color-field);
+  box-shadow: var(--edge), var(--field-shadow, 0 0 #0000);
   transition: box-shadow 120ms;
   &:focus-within {
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.18),
+      0 0 0 4px rgb(255 255 255 / 0.04),
+      var(--field-shadow, 0 0 #0000);
   }
 }

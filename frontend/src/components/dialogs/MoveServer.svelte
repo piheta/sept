@@ -43,7 +43,7 @@
       <div class="space-y-1.5" role="radiogroup" aria-label="Node">
         {#each nodes as option (option)}
           <label
-            class="flex h-9 cursor-pointer items-center rounded-md px-2.5 text-[0.92rem] has-focus-visible:outline-2 has-focus-visible:outline-sky-200/75 {node ===
+            class="flex h-9 cursor-pointer items-center rounded-md px-2.5 text-[0.92rem] has-focus-visible:outline-2 has-focus-visible:outline-accent/85 {node ===
             option
               ? 'bg-white/15 font-semibold'
               : 'bg-field text-gray-400 hover:text-white'}"
