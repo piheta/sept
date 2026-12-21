@@ -229,9 +229,13 @@ ask the maintainer to try it by hand instead of moving their pointer:
 
 ## The website
 
-`docs/index.html` is the site at https://piheta.github.io/sept/. It is one file
-with no build step. GitHub Pages publishes it whenever `remake` is pushed.
-Preview it with `python3 -m http.server -d docs 9335`.
+`docs/index.html` is the site at https://sept.chat. It is one file with no build
+step. GitHub Pages publishes it whenever `remake` is pushed, and `docs/CNAME`
+gives it its domain. Preview it with `python3 -m http.server -d docs 9335`.
+
+The domain is registered at Cloudflare. Its records point at `piheta.github.io`
+and stay DNS only (grey cloud): proxied, Cloudflare would rewrite the page's
+scripts and GitHub couldn't renew its certificate.
 
 - The download button links to `releases/latest/download/<file>`, so release
   files have to keep their names.
