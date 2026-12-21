@@ -58,6 +58,7 @@ released, and what to keep in mind while doing it.
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
 | `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
+| `docs/` | The website, which GitHub Pages serves from this folder on `remake`. `docs/images` holds the README's pictures |
 
 ## How it works, briefly
 
@@ -225,6 +226,19 @@ ask the maintainer to try it by hand instead of moving their pointer:
 2. Make the thing to test visible in that copy, for example with coloured
    strips.
 3. Ask the maintainer to try it.
+
+## The website
+
+`docs/index.html` is the site at https://piheta.github.io/sept/. It is one file
+with no build step. GitHub Pages publishes it whenever `remake` is pushed.
+Preview it with `python3 -m http.server -d docs 9335`.
+
+- The download button links to `releases/latest/download/<file>`, so release
+  files have to keep their names.
+- `app.webp` and `app-1280.webp` are the demo page (`?mock`) at 1280×800, taken
+  with a transparent background so the window shows the scene behind it.
+- Keep its tone plain: say what Sept does and what it doesn't do yet, without
+  comparing it to other apps by name.
 
 ## Releases
 

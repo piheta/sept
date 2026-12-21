@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sept: a more private messenger</title>
+<meta name="description" content="A more private messenger for groups: servers, channels, voice calls and screen sharing. There are no accounts, messages are kept on your own devices, and the node that relays them can't read them. For macOS, Windows and Linux.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0f19">
+<meta property="og:title" content="Sept">
+<meta property="og:description" content="A more private messenger for groups. No accounts, and the node that relays your messages can't read them.">
+<meta property="og:image" content="https://piheta.github.io/sept/preview.jpg">
+<meta property="og:url" content="https://piheta.github.io/sept/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root {
+  --bg: #0a0f19;
+  --band: #0d1422;
+  --ink: #eef0f5;
+  --mute: #a2a9b9;
+  --faint: #6b7386;
+  --line: rgb(255 255 255 / 0.09);
+  --accent: oklch(78% 0.11 255);
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Ubuntu, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { background: var(--bg); scroll-behavior: smooth; scroll-padding-top: 24px; }
+body { margin: 0; color: var(--ink); font: 18px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 85%, transparent); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: 1320px; margin: 0 auto; padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right)); }
+code { font: 0.86em var(--mono); padding: 0.12em 0.4em; border-radius: 6px; background: rgb(255 255 255 / 0.07); color: var(--ink); white-space: nowrap; }
+h2 { margin: 0 0 16px; font-size: clamp(34px, 4.4vw, 56px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 640; text-wrap: balance; }
+.intro { margin: 0 0 clamp(32px, 5vh, 56px); color: var(--mute); font-size: 20px; max-width: 58ch; }
+
+/* The scene at the top: dusk over hills, with the app's window in front */
+.scene {
+  position: relative; isolation: isolate; overflow: hidden; padding-bottom: clamp(48px, 9vh, 112px);
+  background: linear-gradient(180deg, #0a0f19 0%, #0e1527 22%, #182039 42%, #2a2b4b 55%, #4a3a58 64%, #6c4f61 71%, #7d5a64 76%);
+}
+.stars { position: absolute; z-index: -2; top: 0; left: 0; width: 100%; height: 60%; fill: #fff; }
+.stars .tw { animation: tw 5s ease-in-out infinite; }
+@keyframes tw { 50% { opacity: 0.08; } }
+.land { position: absolute; z-index: -1; left: 0; bottom: 0; width: 100%; height: 64%; }
+
+nav { display: flex; align-items: center; justify-content: space-between; height: 80px; }
+.mark { font: 700 16px/1 var(--mono); letter-spacing: -0.02em; text-decoration: none; display: inline-flex; align-items: baseline; }
+.mark .sl { color: var(--faint); margin-right: 0.6ch; }
+.mark .type { display: inline-block; overflow: hidden; white-space: nowrap; width: 4ch; border-right: 2px solid transparent; }
+nav ul { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
+nav ul a { display: block; padding: 9px 13px; border-radius: 9px; color: var(--mute); text-decoration: none; font-size: 16px; transition: color 0.2s, background-color 0.2s; }
+nav ul a:hover { color: var(--ink); background: rgb(255 255 255 / 0.06); }
+@media (max-width: 700px) { nav .wide { display: none; } }
+
+.hero { padding-block: clamp(40px, 9vh, 104px) clamp(40px, 7vh, 80px); }
+h1 { margin: 0 0 clamp(28px, 4vh, 44px); font-weight: 650; font-size: clamp(50px, 8vw, 116px); line-height: 0.95; letter-spacing: -0.045em; text-wrap: balance; max-width: 13.5em; }
+.under { display: grid; gap: 28px 64px; align-items: start; }
+@media (min-width: 920px) { .under { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.lead { margin: 0; color: var(--mute); font-size: clamp(19px, 1.6vw, 22px); line-height: 1.55; max-width: 40ch; }
+
+/* The download button and its menu */
+.get { position: relative; z-index: 20; }
+.split { display: inline-flex; align-items: stretch; border-radius: 14px; background: #fff; color: #0a0f19; box-shadow: 0 1px 0 rgb(255 255 255 / 0.5) inset, 0 18px 40px -18px rgb(220 225 255 / 0.5); transition: transform 0.2s var(--ease); }
+.split:active { transform: scale(0.985); }
+.dl { display: inline-flex; align-items: center; gap: 11px; padding: 0 26px 0 22px; height: 60px; font-weight: 620; font-size: 18.5px; text-decoration: none; border-radius: 14px 0 0 14px; }
+.dl svg { transition: transform 0.25s var(--ease); }
+.dl:hover svg { transform: translateY(2px); }
+.dl:hover, .more:hover { background: #eceef3; }
+.more { width: 54px; border: 0; border-left: 1px solid rgb(0 0 0 / 0.12); background: none; color: inherit; border-radius: 0 14px 14px 0; cursor: pointer; display: grid; place-items: center; }
+.more svg { transition: transform 0.25s var(--ease); }
+.more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.meta { margin: 16px 0 0; font-size: 15.5px; color: var(--mute); }
+.meta a { color: var(--accent); text-decoration: none; }
+.meta a:hover { text-decoration: underline; }
+
+.menu {
+  position: absolute; z-index: 10; top: 70px; left: 0; width: min(420px, calc(100vw - 48px)); padding: 8px; border-radius: 18px;
+  background: rgb(34 38 52 / 0.95); backdrop-filter: blur(28px) saturate(1.6); -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px 0 rgb(255 255 255 / 0.14), 0 28px 70px -20px rgb(0 0 0 / 0.85);
+  opacity: 0; transform: translateY(-6px) scale(0.98); transform-origin: 24px 0; transition: opacity 0.16s, transform 0.2s var(--ease);
+}
+.menu.open { opacity: 1; transform: none; }
+.menu h2 { margin: 6px 10px 4px; font-size: 13.5px; letter-spacing: 0; font-weight: 600; color: var(--faint); }
+.menu hr { border: 0; height: 1px; background: var(--line); margin: 8px 6px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 6px 5px 10px; border-radius: 10px; font-size: 15.5px; }
+.row > span { white-space: nowrap; }
+.row > span small { color: var(--mute); font-size: 13.5px; margin-left: 6px; }
+.chips { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.chip { font: 500 13.5px/1 var(--mono); padding: 9px 10px; border-radius: 8px; color: var(--ink); text-decoration: none; background: rgb(255 255 255 / 0.07); border: 0; cursor: pointer; transition: background-color 0.15s; white-space: nowrap; }
+.chip:hover, .chip:focus-visible { background: rgb(255 255 255 / 0.15); }
+.chip.you { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 75%, transparent); }
+.menu .link { display: block; padding: 9px 10px; border-radius: 10px; font-size: 15px; color: var(--mute); text-decoration: none; }
+.menu .link:hover, .menu .link:focus-visible { color: var(--ink); background: rgb(255 255 255 / 0.07); }
+
+/* The app's window, translucent like on a desktop */
+.window { margin: 0 auto; max-width: 1320px; padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right)); }
+.frame {
+  position: relative; border-radius: 18px; overflow: hidden;
+  background: rgb(20 24 36 / 0.5); backdrop-filter: blur(34px) saturate(1.5); -webkit-backdrop-filter: blur(34px) saturate(1.5);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 0 0 1px rgb(0 0 0 / 0.55), 0 60px 140px -30px rgb(0 0 0 / 0.85);
+}
+.frame img, .frame .lights { display: block; width: 100%; height: auto; }
+.frame .lights { position: absolute; inset: 0; }
+
+/* Who can see what */
+section { padding-block: clamp(64px, 12vh, 136px); }
+.compare table { width: 100%; border-collapse: collapse; font-size: 17.5px; }
+.compare th, .compare td { text-align: left; vertical-align: top; padding: 20px 24px 20px 0; border-top: 1px solid var(--line); }
+.compare thead th { border-top: 0; padding-bottom: 14px; font-size: 16px; color: var(--mute); font-weight: 600; }
+.compare tbody th { width: 28%; font-weight: 600; }
+.compare td.d { width: 34%; }
+.compare .s { padding-left: 24px; background: rgb(255 255 255 / 0.035); }
+.compare thead .s { color: var(--ink); border-radius: 14px 14px 0 0; }
+.compare tbody tr:last-child .s { border-radius: 0 0 14px 14px; }
+@media (max-width: 760px) {
+  .compare thead { display: none; }
+  .compare tr { display: block; padding: 18px 0; border-top: 1px solid var(--line); }
+  .compare th, .compare td { display: block; width: auto !important; border: 0; padding: 6px 0; }
+  .compare .s { padding: 10px 14px; border-radius: 12px !important; margin-top: 6px; }
+  .compare td::before { content: attr(data-l); display: block; font-size: 13.5px; font-weight: 600; color: var(--faint); }
+}
+
+/* How a message travels */
+.how { background: var(--band); }
+.flow { margin: 0 0 clamp(48px, 8vh, 88px); overflow-x: auto; }
+.flow svg { display: block; width: 100%; min-width: 760px; height: auto; font-family: var(--sans); }
+.flow figcaption { margin-top: 14px; font-size: 15px; color: var(--faint); max-width: 80ch; }
+.specs { display: grid; gap: 0 48px; margin: 0; }
+@media (min-width: 720px) { .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .specs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.specs div { padding: 22px 0 26px; border-top: 1px solid var(--line); }
+.specs dt { font-weight: 620; font-size: 19px; margin-bottom: 6px; letter-spacing: -0.01em; }
+.specs dd { margin: 0; color: var(--mute); }
+.yet { margin-top: clamp(40px, 7vh, 72px); padding: clamp(22px, 3vw, 34px); border-radius: 18px; background: rgb(255 255 255 / 0.03); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: 8px 48px; }
+@media (min-width: 920px) { .yet { grid-template-columns: minmax(0, 0.8fr) minmax(0, 2fr); } }
+.yet h3 { margin: 0; font-size: 21px; letter-spacing: -0.015em; }
+.yet h3 + p { margin: 8px 0 0; color: var(--mute); font-size: 16px; }
+.yet p a { color: var(--accent); text-decoration: none; }
+.yet p a:hover { text-decoration: underline; }
+.yet ul { margin: 0; padding: 0 0 0 1.1em; color: var(--mute); }
+.yet li { padding: 3px 0; }
+.yet li::marker { color: var(--faint); }
+
+/* Run a node */
+.node .wrap { display: grid; gap: 32px 64px; align-items: start; }
+@media (min-width: 920px) { .node .wrap { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); } }
+.node p { margin: 0 0 16px; color: var(--mute); max-width: 52ch; }
+.node p a { color: var(--accent); text-decoration: none; }
+.node p a:hover { text-decoration: underline; }
+.code { border-radius: 16px; background: #0f1522; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.code .bar { display: flex; align-items: center; justify-content: space-between; padding: 9px 9px 9px 20px; border-bottom: 1px solid var(--line); font-size: 14.5px; color: var(--faint); }
+.code pre { margin: 0; padding: 20px 24px 22px; overflow-x: auto; font: 15px/1.75 var(--mono); color: #d6dae3; }
+.copy { font: 500 14px/1 var(--sans); padding: 9px 12px; border-radius: 9px; border: 0; color: var(--ink); background: rgb(255 255 255 / 0.08); cursor: pointer; transition: background-color 0.15s; }
+.copy:hover { background: rgb(255 255 255 / 0.15); }
+.code-note { margin-top: 14px !important; font-size: 15.5px; }
+
+footer { border-top: 1px solid var(--line); padding: 32px 0 44px; color: var(--faint); font-size: 15.5px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; justify-content: space-between; }
+footer ul { display: flex; flex-wrap: wrap; gap: 6px 24px; list-style: none; margin: 0; padding: 0; }
+footer a { color: var(--mute); text-decoration: none; }
+footer a:hover { color: var(--ink); }
+
+/* Motion, only for those who want it and only once the script runs */
+@media (prefers-reduced-motion: no-preference) {
+  .js .mark .type { animation: type 0.5s steps(4, end) 0.25s both, caret 0.9s step-end 0.25s 3; }
+  @keyframes type { from { width: 0; } }
+  @keyframes caret { 50% { border-right-color: var(--ink); } }
+  .js .rise { animation: rise 0.9s var(--ease) backwards; animation-delay: var(--d, 0ms); }
+  @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+  .js .land path { animation: hill 1.6s cubic-bezier(0.16, 1, 0.3, 1) backwards; animation-delay: var(--d, 0ms); }
+  @keyframes hill { from { transform: translateY(70px); } }
+  .js .reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.8s var(--ease), transform 0.8s var(--ease); transition-delay: var(--d, 0ms); }
+  .js .reveal.in { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) and (min-width: 900px) {
+  .js .frame { animation: lift 1.4s cubic-bezier(0.16, 1, 0.3, 1) 0.5s backwards; }
+  @keyframes lift { from { opacity: 0; transform: translateY(56px) scale(0.98); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .menu, .split, .dl svg, .more svg { transition: none; }
+  .stars .tw { animation: none; }
+}
+</style>
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+
+<div class="scene">
+  <svg class="stars" id="stars" viewBox="0 0 1600 480" preserveAspectRatio="xMidYMin slice" aria-hidden="true"></svg>
+  <svg class="land" viewBox="0 0 1600 700" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+      <radialGradient id="dusk" cx="0.5" cy="0.5" r="0.5">
+        <stop offset="0" stop-color="#ffc6a8" stop-opacity="0.55"/>
+        <stop offset="0.45" stop-color="#e8907e" stop-opacity="0.18"/>
+        <stop offset="1" stop-color="#e8907e" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <circle cx="1130" cy="360" r="420" fill="url(#dusk)"/>
+    <g data-depth="0.22"><path style="--d:150ms" fill="#46496b" d="M0 372C120 344 230 318 360 330S600 296 760 318S1010 270 1170 292S1430 322 1600 300V700H0Z"/></g>
+    <g data-depth="0.15"><path style="--d:250ms" fill="#2d3150" d="M0 448C150 410 300 436 470 404S790 452 980 420S1330 380 1600 430V700H0Z"/></g>
+    <g data-depth="0.08"><path style="--d:350ms" fill="#1a2036" d="M0 540C200 500 400 566 620 530S1010 498 1230 540S1480 570 1600 528V700H0Z"/></g>
+    <path style="--d:450ms" fill="#0a0f19" d="M0 628C280 598 560 648 860 622S1380 606 1600 634V700H0Z"/>
+  </svg>
+
+  <header class="wrap">
+    <nav aria-label="Site">
+      <a class="mark" href="./" aria-label="Sept"><span class="sl">//</span><span class="type">sept</span></a>
+      <ul>
+        <li class="wide"><a href="#privacy">Who sees what</a></li>
+        <li class="wide"><a href="#how">How it works</a></li>
+        <li><a href="#node">Run a node</a></li>
+        <li><a href="https://github.com/piheta/sept">Source</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <div class="wrap hero">
+    <h1 class="rise">A more private messenger.</h1>
+    <div class="under">
+      <p class="lead rise" style="--d:120ms">For a group of friends: servers, channels, voice calls and screen sharing. There are no accounts, your messages are kept on your own devices, and the node that relays them can't read them.</p>
+
+      <div class="get rise" style="--d:220ms">
+        <div class="split">
+          <a class="dl" id="dl" href="https://github.com/piheta/sept/releases/latest">
+            <svg width="19" height="19" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5v9M5 8l4 4 4-4M3 15.5h12"/></svg>
+            <span id="dl-label">Download Sept</span>
+          </a>
+          <button class="more" id="more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" aria-label="Other downloads, and the node">
+            <svg width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5.5 7 9l3.5-3.5"/></svg>
+          </button>
+        </div>
+
+        <div class="menu" id="menu" role="menu" aria-label="Downloads" hidden>
+          <h2>The app</h2>
+          <div class="row"><span>macOS <small>13 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="mac" href="https://github.com/piheta/sept/releases/latest/download/sept-macos.zip">.zip</a></span></div>
+          <div class="row"><span>Windows <small>10 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="win" href="https://github.com/piheta/sept/releases/latest/download/sept-windows-amd64.exe">x64</a><a role="menuitem" class="chip" data-kind="winarm" href="https://github.com/piheta/sept/releases/latest/download/sept-windows-arm64.exe">ARM</a></span></div>
+          <div class="row"><span>Linux <small>Ubuntu, Debian</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="linux" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.deb">x64 .deb</a><a role="menuitem" class="chip" data-kind="linuxarm" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.deb">ARM .deb</a></span></div>
+          <div class="row"><span>Linux <small>others</small></span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.tar.gz">x64 .tar.gz</a><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.tar.gz">ARM .tar.gz</a></span></div>
+          <hr>
+          <h2>The node</h2>
+          <div class="row"><span>Docker</span><span class="chips"><button role="menuitem" class="chip" type="button" data-copy="ghcr.io/piheta/sept-node">Copy image name</button></span></div>
+          <div class="row"><span>Linux</span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-node-linux-amd64">x64</a><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-node-linux-arm64">ARM</a></span></div>
+          <div class="row"><span>macOS <small>Apple silicon</small></span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-node-darwin-arm64">arm64</a></span></div>
+          <div class="row"><span>Windows</span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-node-windows-amd64.exe">x64 .exe</a></span></div>
+          <hr>
+          <a role="menuitem" class="link" href="#node">How to run a node</a>
+          <a role="menuitem" class="link" href="https://github.com/piheta/sept/releases">Every release and its notes</a>
+        </div>
+
+        <p class="meta" id="meta">For macOS, Windows and Linux. Free and open source.</p>
+        <p class="meta" id="warn" hidden>Your system will warn you the first time you open it. <a href="https://github.com/piheta/sept/tree/remake#install">Here's what to do.</a></p>
+      </div>
+    </div>
+  </div>
+
+  <figure class="window">
+    <div class="frame">
+      <img src="app-1280.webp" srcset="app-1280.webp 1280w, app.webp 2560w" sizes="(min-width: 1368px) 1272px, calc(100vw - 48px)" width="1280" height="800" alt="Sept on a Mac: the sidebar lists a server's channels and who is in its call. A channel's chat is open on the left, and on the right the call, where three people share their screens.">
+      <svg class="lights" viewBox="0 0 1280 800" aria-hidden="true"><circle cx="20" cy="19" r="6" fill="#ff5f57"/><circle cx="40" cy="19" r="6" fill="#febc2e"/><circle cx="60" cy="19" r="6" fill="#28c840"/></svg>
+    </div>
+  </figure>
+</div>
+
+<main>
+  <section class="compare" id="privacy" aria-labelledby="privacy-title">
+    <div class="wrap">
+      <h2 class="reveal" id="privacy-title">Who can see what</h2>
+      <p class="intro reveal">Your messages are handled in two places: by the members of your server, and by the node that relays them. This is what each of them can see today.</p>
+      <table class="reveal">
+        <thead><tr><th><span hidden>What</span></th><th>Members of your server</th><th class="s">The node</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Messages and files</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">No. They're sealed before they leave your device.</td></tr>
+          <tr><th scope="row">Your name, picture and profile</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">No. They travel like messages.</td></tr>
+          <tr><th scope="row">Voice, video and screens</th><td class="d" data-l="Members">Whoever is in the call</td><td class="s" data-l="The node">No. Each frame is encrypted, and the node only forwards it.</td></tr>
+          <tr><th scope="row">Notes to yourself</th><td class="d" data-l="Members">No</td><td class="s" data-l="The node">No. They never leave your device.</td></tr>
+          <tr><th scope="row">Your public key</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">Yes</td></tr>
+          <tr><th scope="row">Which servers you're in</th><td class="d" data-l="Members">The members of each</td><td class="s" data-l="The node">Yes, as ids without names</td></tr>
+          <tr><th scope="row">When you're online</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">Yes</td></tr>
+          <tr><th scope="row">Your IP address</th><td class="d" data-l="Members">Only those you connect to directly, if you turn that on</td><td class="s" data-l="The node">Yes</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="how" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 class="reveal" id="how-title">How a message travels</h2>
+      <p class="intro reveal">Your app signs what you write and seals it with your server's key before anything leaves the device. The node routes and stores sealed packets. Only members can open them.</p>
+
+      <figure class="flow reveal">
+        <svg id="flow" viewBox="0 0 1200 400" role="img" aria-label="A message is signed and sealed in your app, travels sealed to the node, and on to a friend's app, which opens it. A friend who is offline gets it from the node later. The node sees room ids, public keys, sizes, times and IP addresses, but not text, names or files.">
+          <defs>
+            <g id="pkt">
+              <rect x="-24" y="-14" width="48" height="28" rx="9" fill="var(--accent)"/>
+              <rect x="-6.5" y="-2" width="13" height="10" rx="2" fill="#0a0f19"/>
+              <path d="M-4 -2v-3a4 4 0 0 1 8 0v3" fill="none" stroke="#0a0f19" stroke-width="2"/>
+            </g>
+          </defs>
+          <g fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-width="2">
+            <path id="p1" d="M320 205H450"/>
+            <path id="p2" d="M750 178C815 178 815 112 880 112"/>
+            <path id="p3" d="M750 236C815 236 815 296 880 296" stroke-dasharray="6 7"/>
+          </g>
+
+          <!-- Your app -->
+          <rect x="20" y="118" width="300" height="174" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
+          <text x="44" y="154" fill="var(--ink)" font-size="18" font-weight="600">Your app</text>
+          <rect x="44" y="172" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
+          <text x="62" y="201" fill="var(--ink)" font-size="16.5">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
+          <text x="62" y="201" fill="var(--accent)" font-size="15" font-family="var(--mono)" opacity="0">7f3a c91e 04bd 9e…<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
+          <text x="44" y="250" fill="var(--faint)" font-size="14" font-family="var(--mono)">signed  Ed25519</text>
+          <text x="44" y="273" fill="var(--faint)" font-size="14" font-family="var(--mono)">sealed  ChaCha20-Poly1305</text>
+
+          <!-- The node -->
+          <rect x="450" y="96" width="300" height="218" rx="20" fill="rgb(255 255 255 / 0.03)" stroke="rgb(255 255 255 / 0.2)" stroke-width="1.5"/>
+          <rect x="450" y="96" width="300" height="218" rx="20" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.41;0.45;0.56;1"/></rect>
+          <text x="474" y="133" fill="var(--ink)" font-size="18" font-weight="600">Node</text>
+          <text x="726" y="133" fill="var(--faint)" font-size="13.5" font-family="var(--mono)" text-anchor="end">port 7378</text>
+          <text x="474" y="168" fill="var(--faint)" font-size="13.5">Sees</text>
+          <text x="474" y="190" fill="var(--ink)" font-size="15.5">room ids, public keys, sizes,</text>
+          <text x="474" y="210" fill="var(--ink)" font-size="15.5">times, IP addresses</text>
+          <text x="474" y="242" fill="var(--faint)" font-size="13.5">Can't see</text>
+          <text x="474" y="264" fill="var(--ink)" font-size="15.5">text, names, files, faces</text>
+          <text x="474" y="294" fill="var(--faint)" font-size="13.5">Keeps sealed copies for 30 days</text>
+
+          <!-- A friend -->
+          <rect x="880" y="38" width="300" height="148" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
+          <text x="904" y="74" fill="var(--ink)" font-size="18" font-weight="600">A friend's app</text>
+          <rect x="904" y="92" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
+          <text x="922" y="121" fill="var(--ink)" font-size="16.5" opacity="0">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.68;0.73;0.92;0.97;1"/></text>
+          <text x="904" y="166" fill="var(--faint)" font-size="14" font-family="var(--mono)">checked and opened</text>
+
+          <!-- A friend who is offline -->
+          <rect x="880" y="232" width="300" height="128" rx="18" fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-dasharray="6 7"/>
+          <text x="904" y="268" fill="var(--mute)" font-size="18" font-weight="600">A friend who's offline</text>
+          <text x="904" y="298" fill="var(--faint)" font-size="15.5">gets it from the node when</text>
+          <text x="904" y="320" fill="var(--faint)" font-size="15.5">they're back, or from a member</text>
+
+          <!-- The sealed packets -->
+          <use href="#pkt" opacity="0">
+            <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;1;1" keyTimes="0;0.2;0.41;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#p1"/></animateMotion>
+            <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.19;0.21;0.4;0.42;1"/>
+          </use>
+          <use href="#pkt" opacity="0">
+            <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;1;1" keyTimes="0;0.5;0.68;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#p2"/></animateMotion>
+            <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.49;0.51;0.67;0.69;1"/>
+          </use>
+          <use href="#pkt" opacity="0">
+            <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;0.62;0.62" keyTimes="0;0.5;0.72;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#p3"/></animateMotion>
+            <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;0.55;0.55;0;0" keyTimes="0;0.49;0.51;0.7;0.76;1"/>
+          </use>
+        </svg>
+        <figcaption>A message, once it's on its way. Private chats work the same, with a key that comes from both people's keys, and the node deletes its copy once it's delivered.</figcaption>
+      </figure>
+
+      <dl class="specs">
+        <div class="reveal"><dt>Identity</dt><dd>An <code>Ed25519</code> key pair, made on your device the first time Sept opens. Names can repeat; keys can't.</dd></div>
+        <div class="reveal" style="--d:60ms"><dt>Servers</dt><dd>One shared secret, which comes with the invite. The room id, the message keys and the call keys all derive from it. The node never gets it.</dd></div>
+        <div class="reveal" style="--d:120ms"><dt>Messages</dt><dd>Signed by their author, sealed with <code>ChaCha20-Poly1305</code>, and kept in <code>SQLite</code> by every member. Changes to a server only count when its owner signed them.</dd></div>
+        <div class="reveal"><dt>Files</dt><dd>Up to 100 MB, each sealed with a key of its own, which travels inside the message. The node stores the pieces.</dd></div>
+        <div class="reveal" style="--d:60ms"><dt>Calls</dt><dd><code>WebRTC</code> through the node's forwarder, so you upload each screen once however many watch. Every frame is encrypted again in the app.</dd></div>
+        <div class="reveal" style="--d:120ms"><dt>Direct links</dt><dd>Off until you turn them on, as they show your IP address. Then the node introduces you, and your routers let you through on one <code>UDP</code> port. No outside STUN servers.</dd></div>
+        <div class="reveal"><dt>Private chats</dt><dd>The key comes from both people's keys with <code>X25519</code>, so no invite is needed. The first message arrives as a request.</dd></div>
+        <div class="reveal" style="--d:60ms"><dt>History</dt><dd>Members who are online together compare digests and fill each other's gaps, so it outlives what the node keeps.</dd></div>
+        <div class="reveal" style="--d:120ms"><dt>Updates</dt><dd>Built and attested by GitHub, signed with <code>Ed25519</code>, and checked by the app before it replaces itself. Nothing installs until you click.</dd></div>
+      </dl>
+
+      <div class="yet reveal">
+        <div>
+          <h3>What to know before relying on it</h3>
+          <p>Sept is new, and these are its limits today. <a href="https://github.com/piheta/sept/tree/remake#what-to-know-before-relying-on-it">The full list</a> is in the README.</p>
+        </div>
+        <ul>
+          <li>A node can't read what it relays, but it does see IP addresses, public keys, and when people are online.</li>
+          <li>Anyone with an invite can read the server and its history. There's no way yet to remove someone, or to replace a key that leaked.</li>
+          <li>If you lose your device, you lose your identity. There's no recovery yet.</li>
+          <li>Messages on your device aren't encrypted there, so use disk encryption.</li>
+          <li>The design hasn't been audited.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="node" id="node" aria-labelledby="node-title">
+    <div class="wrap">
+      <div class="reveal">
+        <h2 id="node-title">Run a node</h2>
+        <p>A node is where your group meets. It passes sealed messages on, keeps them for whoever is offline, and forwards calls. Any computer that people can reach on port 7378, over TCP and UDP, can be one.</p>
+        <p>The second command prints your node's address. Enter it in Sept under Settings, Connection, and your new servers go on it. People you invite get it with the invite.</p>
+        <p><a href="https://github.com/piheta/sept/tree/remake#run-a-node">Without Docker, and every option</a></p>
+      </div>
+      <div class="reveal" style="--d:100ms">
+        <div class="code">
+          <div class="bar"><span>With Docker</span><button class="copy" type="button" data-copy-from="cmd">Copy</button></div>
+<pre id="cmd"><code style="background:none;padding:0;font-size:inherit;white-space:pre">docker run -d --name sept-node --restart unless-stopped \
+  -p 7378:7378 -p 7378:7378/udp -v sept-node:/data \
+  ghcr.io/piheta/sept-node -host 203.0.113.7
+docker exec sept-node sept-node -address</code></pre>
+        </div>
+        <p class="code-note">Put your node's own IP address or name in place of 203.0.113.7.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><span style="font-family:var(--mono)">// sept</span>, free software under the GPL 3.0</span>
+    <ul>
+      <li><a href="https://github.com/piheta/sept">Source</a></li>
+      <li><a href="https://github.com/piheta/sept/releases">Releases</a></li>
+      <li><a href="https://github.com/piheta/sept/tree/remake#how-it-works">README</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script>
+{
+  const R = "https://github.com/piheta/sept/releases/latest/download/";
+  const kinds = {
+    mac: { file: "sept-macos.zip", name: "macOS", note: "For Apple silicon and Intel, macOS 13 or later." },
+    win: { file: "sept-windows-amd64.exe", name: "Windows", note: "Windows 10 or later. There's no installer: keep the file where you like." },
+    winarm: { file: "sept-windows-arm64.exe", name: "Windows", note: "For ARM, Windows 10 or later. There's no installer: keep the file where you like." },
+    linux: { file: "sept-linux-amd64.deb", name: "Linux", note: "A .deb for Ubuntu 24.04, Debian 13 or later. Other files are in the menu." },
+    linuxarm: { file: "sept-linux-arm64.deb", name: "Linux", note: "An ARM .deb for Ubuntu 24.04, Debian 13 or later. Other files are in the menu." },
+  };
+  const $ = (id) => document.getElementById(id);
+  const dl = $("dl"), more = $("more"), menu = $("menu");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let version = "", kind = "";
+
+  function guess() {
+    const ua = navigator.userAgent;
+    const p = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
+    if (/android|iphone|ipad|ipod/i.test(ua) || (/mac/.test(p) && navigator.maxTouchPoints > 1)) return "phone";
+    if (/mac/.test(p) || /mac os x/i.test(ua)) return "mac";
+    if (/win/.test(p) || /windows/i.test(ua)) return /arm64|aarch64/i.test(ua) ? "winarm" : "win";
+    if (/linux|x11/.test(p) || /linux/i.test(ua)) return /aarch64|arm64|armv8/i.test(ua + p) ? "linuxarm" : "linux";
+    return "";
+  }
+
+  function show() {
+    const k = kinds[kind];
+    const v = version ? `Version ${version}. ` : "";
+    for (const chip of menu.querySelectorAll(".chip.you")) chip.classList.remove("you");
+    if (k) {
+      dl.href = R + k.file;
+      $("dl-label").textContent = `Download for ${k.name}`;
+      $("meta").textContent = v + k.note;
+      $("warn").hidden = kind.startsWith("linux");
+      menu.querySelector(`[data-kind="${kind}"]`)?.classList.add("you");
+    } else if (kind === "phone") {
+      $("dl-label").textContent = "Downloads";
+      $("meta").textContent = v + "Sept runs on macOS, Windows and Linux. There's no phone app.";
+    } else if (version) {
+      $("meta").textContent = `Version ${version}, for macOS, Windows and Linux.`;
+    }
+  }
+
+  kind = guess();
+  show();
+  // Chromium knows the processor too, which the user agent leaves out.
+  navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).then((h) => {
+    if (h.architecture === "arm" && (kind === "win" || kind === "linux")) { kind += "arm"; show(); }
+  }).catch(() => {});
+  fetch("https://api.github.com/repos/piheta/sept/releases/latest")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j && typeof j.tag_name === "string") { version = j.tag_name.replace(/^v/, ""); show(); } })
+    .catch(() => {});
+
+  // The menu.
+  const items = () => [...menu.querySelectorAll('[role="menuitem"]')];
+  function open(focus) {
+    menu.hidden = false;
+    more.setAttribute("aria-expanded", "true");
+    requestAnimationFrame(() => menu.classList.add("open"));
+    if (focus) items()[0].focus();
+  }
+  function close(refocus) {
+    if (menu.hidden) return;
+    menu.classList.remove("open");
+    more.setAttribute("aria-expanded", "false");
+    setTimeout(() => { if (!menu.classList.contains("open")) menu.hidden = true; }, calm ? 0 : 180);
+    if (refocus) more.focus();
+  }
+  more.addEventListener("click", () => (menu.hidden ? open(false) : close(false)));
+  more.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); open(true); } });
+  dl.addEventListener("click", (e) => { if (kind === "phone") { e.preventDefault(); open(false); } });
+  menu.addEventListener("keydown", (e) => {
+    const list = items(), at = list.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); close(true); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); list[(at + 1) % list.length].focus(); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); list[(at - 1 + list.length) % list.length].focus(); }
+    else if (e.key === "Home") { e.preventDefault(); list[0].focus(); }
+    else if (e.key === "End") { e.preventDefault(); list[list.length - 1].focus(); }
+    else if (e.key === "Tab") close(false);
+  });
+  menu.addEventListener("click", (e) => { if (e.target.closest("a")) close(false); });
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".get")) close(false); });
+
+  // Copy buttons.
+  for (const b of document.querySelectorAll("[data-copy], [data-copy-from]")) {
+    const was = b.textContent;
+    b.addEventListener("click", async () => {
+      const text = b.dataset.copy ?? $(b.dataset.copyFrom).textContent;
+      try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+      catch { b.textContent = "Couldn't copy"; }
+      setTimeout(() => (b.textContent = was), 1600);
+    });
+  }
+
+  // A sky of stars, the same on every visit.
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let sky = "";
+  for (let i = 0; i < 90; i++) {
+    const x = (rnd() * 1600).toFixed(1), y = (rnd() * 470).toFixed(1);
+    const r = (0.5 + rnd() * 1.1).toFixed(2), o = (0.15 + rnd() * 0.6 * (1 - y / 600)).toFixed(2);
+    const tw = rnd() < 0.2 ? ` class="tw" style="animation-delay:${(rnd() * 5).toFixed(2)}s"` : "";
+    sky += `<circle cx="${x}" cy="${y}" r="${r}" opacity="${o}"${tw}/>`;
+  }
+  $("stars").innerHTML = sky;
+
+  // The hills move a little slower than the page, on larger screens.
+  const layers = [...document.querySelectorAll(".land [data-depth]")];
+  if (!calm && matchMedia("(min-width: 900px)").matches) {
+    let queued = false;
+    addEventListener("scroll", () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        const y = Math.min(scrollY, innerHeight * 1.5);
+        for (const g of layers) g.style.transform = `translateY(${(y * g.dataset.depth).toFixed(1)}px)`;
+      });
+    }, { passive: true });
+  }
+
+  // The message diagram holds still, at the moment it arrives, for those who want less motion.
+  const flow = $("flow");
+  if (calm && flow.pauseAnimations) { flow.setCurrentTime(5.6); flow.pauseAnimations(); }
+
+  // Lower parts come in as they are scrolled to.
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add("in"); seen.unobserve(e.target); }
+  }, { rootMargin: "0px 0px -8% 0px" });
+  for (const el of document.querySelectorAll(".reveal")) seen.observe(el);
+}
+</script>
+</body>
+</html>
