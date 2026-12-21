@@ -1,7 +1,8 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
-  import { arranged, dragChannel, justDropped } from "../../lib/arrange.svelte";
+  import { arranged, dragChannel } from "../../lib/arrange.svelte";
   import { channelMenu, newChannel, serverMenu } from "../../lib/menus";
+  import { justDropped } from "../../lib/press";
   import { call } from "../../lib/services";
   import type { Channel, Server } from "../../lib/types";
   import Icon from "../ui/Icon.svelte";
@@ -12,8 +13,7 @@
   import Section from "./Section.svelte";
   import VoicePeople from "./VoicePeople.svelte";
 
-  const isOpen = (server: Server, channel: Channel) =>
-    app.serverId === server.id && app.channelId === channel.id;
+  const isOpen = (server: Server, channel: Channel) => app.pane.shows(server.id, channel.id);
   const inCall = (server: Server, channel: Channel) =>
     call.status !== "idle" && call.server === server.id && call.channel === channel.id;
 
@@ -71,11 +71,12 @@
       <ul class="ml-2" data-channels={server.id}>
         {#each arranged(server) as channel (channel.id)}
           {const selected = $derived(isOpen(server, channel))}
+          {const shown = $derived(app.elsewhere(server.id, channel.id))}
           {const joined = $derived(inCall(server, channel))}
           {const people = $derived(
             server.calls.find((c) => c.channel === channel.id)?.participants ?? [],
           )}
-          {#if open || selected || joined || channel.mentions}
+          {#if open || selected || shown || joined || channel.mentions}
             <!-- While dragged, the row is lifted above the others. See arrange.svelte.ts. -->
             <li
               data-channel={channel.id}
@@ -83,7 +84,8 @@
             >
               <Row
                 {selected}
-                onpointerdown={(e) => open && dragChannel(e, server, channel)}
+                {shown}
+                onpointerdown={(e) => dragChannel(e, server, channel, open)}
                 onclick={() => select(server, channel)}
                 oncontextmenu={(e) => channelMenu(e, server, channel)}
               >

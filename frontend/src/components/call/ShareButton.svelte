@@ -5,6 +5,8 @@
   import type { ShareQuality } from "../../lib/types";
   import IconButton from "../ui/IconButton.svelte";
 
+  let { size = "lg", class: className = "" }: { size?: "md" | "lg"; class?: string } = $props();
+
   const share = (quality: ShareQuality) =>
     app.attempt("Couldn't share your screen", () => call.share(quality));
 
@@ -27,7 +29,8 @@
 <IconButton
   icon="screen-share"
   label={call.sharing.length ? "Share another screen" : "Share your screen"}
-  size="lg"
+  {size}
+  class={className}
   tone={call.sharing.length ? "ok" : "plain"}
   disabled={call.status !== "connected"}
   aria-haspopup="menu"

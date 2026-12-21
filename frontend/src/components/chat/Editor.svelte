@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { usePane } from "../../lib/pane";
   import { insert } from "../../lib/editor";
   import { asText, findPicks, rememberPick, type Pick } from "../../lib/emotes";
   import type { Member } from "../../lib/types";
@@ -37,6 +38,7 @@
     onup,
     ontype,
   }: Props = $props();
+  const pane = usePane();
 
   type Option = { kind: "emote"; pick: Pick } | { kind: "member"; member: Member };
 
@@ -58,7 +60,7 @@
     } else if (mention) {
       length = mention[1].length + 1;
       const q = mention[1].toLowerCase();
-      options = (app.server?.members ?? [])
+      options = (pane.server?.members ?? [])
         .filter(
           (m) =>
             m.name

@@ -44,7 +44,7 @@ released, and what to keep in mind while doing it.
 
 | Path | What it is |
 |------|------------|
-| `main.go`, `windowdrag_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below |
+| `main.go`, `windowdrag_*.go`, `writingtools_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools and the Siri button are turned off in the page |
 | `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
 | `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
 | `internal/proto` | Frames between apps and nodes |
@@ -214,7 +214,9 @@ The maintainer's Mac runs macOS 27, and GitHub's Mac runners are older.
 On macOS 27:
 - `performWindowDragWithEvent:` does nothing, so `windowdrag_darwin.go` moves
   the window itself (only on 27 and later).
-- Presses within a few pixels of the top edge resize the window.
+- macOS resizes only within a point or two of an edge. Our code also resizes from
+  presses up to 6 points from an edge, or 14 from a top corner, so that a near
+  miss doesn't move the window.
 
 Synthetic pointer tests are unreliable there. For window or input behaviour,
 ask the maintainer to try it by hand instead of moving their pointer:

@@ -3,6 +3,7 @@
   import type { Chat } from "../../lib/chat.svelte";
   import { draftOf } from "../../lib/drafts.svelte";
   import { hasFiles } from "../../lib/files";
+  import { usePane } from "../../lib/pane";
   import type { Channel, Server } from "../../lib/types";
   import MiniPlayer from "../call/MiniPlayer.svelte";
   import Header from "../Header.svelte";
@@ -27,22 +28,28 @@
         : channel.name,
   );
   let editing = $state("");
+  const pane = usePane();
+  let panel: HTMLElement;
 
   let dropping = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Files dropped anywhere go to the chat, or with two side by side, to the one below. */
+  const mine = (e: DragEvent) =>
+    !app.split || (e.target instanceof Node && !!panel.closest("[data-pane]")?.contains(e.target));
 
   // Web views disagree on when a drag leaves the window, but all of them keep
   // sending this event for as long as it is over it.
   function ondragover(e: DragEvent) {
     if (!hasFiles(e.dataTransfer)) return;
-    dropping = true;
+    dropping = mine(e);
     clearTimeout(timer);
-    timer = setTimeout(() => (dropping = false), 600);
+    if (dropping) timer = setTimeout(() => (dropping = false), 600);
   }
 
   function ondrop(e: DragEvent) {
     dropping = false;
-    if (hasFiles(e.dataTransfer)) draft.attach(e.dataTransfer!.files);
+    if (hasFiles(e.dataTransfer) && mine(e)) draft.attach(e.dataTransfer!.files);
   }
 
   function editLast() {
@@ -58,7 +65,7 @@
 
 <svelte:window {ondragover} {ondrop} />
 
-<div class="relative flex min-h-0 flex-1 flex-col rounded-md bg-panel">
+<div bind:this={panel} class="relative flex min-h-0 flex-1 flex-col rounded-md bg-panel">
   <Header
     {title}
     {server}
@@ -78,7 +85,7 @@
     }}
     onedit={edit}
   />
-  <MiniPlayer />
+  {#if app.miniPane === pane}<MiniPlayer />{/if}
   {#if dropping}
     <div
       class="pointer-events-none absolute inset-0 z-20 flex animate-appear flex-col items-center justify-center gap-2 rounded-md border border-dashed border-white/30 bg-raised/90"

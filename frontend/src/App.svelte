@@ -2,12 +2,13 @@
   import { app } from "./lib/app.svelte";
   import { hasFiles } from "./lib/files";
   import { onshortcut } from "./lib/shortcuts";
+  import { call } from "./lib/services";
   import { load, save } from "./lib/storage";
   import { updates } from "./lib/updates.svelte";
-  import CallStage from "./components/call/CallStage.svelte";
-  import ChatView from "./components/chat/ChatView.svelte";
+  import CallPill from "./components/call/CallPill.svelte";
+  import Carried from "./components/Carried.svelte";
   import Dialogs from "./components/dialogs/Dialogs.svelte";
-  import NoServers from "./components/NoServers.svelte";
+  import Panes from "./components/Panes.svelte";
   import SettingsPage from "./components/settings/SettingsPage.svelte";
   import Resizer from "./components/sidebar/Resizer.svelte";
   import Sidebar from "./components/sidebar/Sidebar.svelte";
@@ -25,6 +26,7 @@
   let windowWidth = $state(innerWidth);
   let width = $state(load("sidebar-width", MIN));
   let collapsed = $state(load("sidebar-slim", false));
+  let pillWidth = $state(0);
 
   const tiny = $derived(windowWidth <= 450);
   const slim = $derived(collapsed || tiny);
@@ -105,26 +107,17 @@
     </aside>
     <Resizer {slim} width={shownWidth} disabled={tiny} onresize={resize} />
 
-    <main class="relative mt-2.5 mr-2 mb-2 flex min-w-0 flex-1 flex-col">
+    <!-- The header in the top right leaves room for the call's pill. -->
+    <main
+      class="@container relative mt-2.5 mr-2 mb-2 flex min-w-0 flex-1 flex-col"
+      style:--pill={call.status !== "idle" ? `${pillWidth + 8}px` : undefined}
+    >
       {#if app.tab === "settings"}
         <SettingsPage />
-      {:else if app.server && app.channel}
-        {#if app.chat}
-          {#key app.chat}
-            <ChatView chat={app.chat} server={app.server} channel={app.channel} />
-          {/key}
-        {:else}
-          <CallStage server={app.server} channel={app.channel} />
-        {/if}
       {:else}
-        <div class="flex flex-1 rounded-md bg-panel">
-          {#if app.server}
-            <p class="m-auto p-4 text-gray-300">This server has no channels yet.</p>
-          {:else}
-            <NoServers />
-          {/if}
-        </div>
+        <Panes />
       {/if}
+      <CallPill bind:width={pillWidth} />
     </main>
   </div>
 {:else}
@@ -140,3 +133,4 @@
 <ContextMenu />
 <Toasts />
 <Tooltip />
+<Carried />

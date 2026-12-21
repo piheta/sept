@@ -43,13 +43,66 @@ export interface Toast {
 
 const TYPING_MS = 6000;
 let nextToast = 1;
+let nextPane = 1;
+
+/** A channel or a private chat on screen. Side by side, there are two. */
+export class Pane {
+  readonly id = nextPane++;
+  serverId = $state("");
+  channelId = $state("");
+  /** The messages, for a text channel. */
+  chat = $state.raw<Chat | null>(null);
+  /** True while the newest message is in view. */
+  atPresent = $state(true);
+  /** Puts a mention in this pane's message box, while there is one on screen. */
+  mention: ((member: Member) => void) | null = null;
+
+  server = $derived(app.find(this.serverId));
+  channel = $derived(this.server?.channels.find((c) => c.id === this.channelId) ?? null);
+
+  constructor(server = "", channel = "") {
+    this.serverId = server;
+    this.channelId = channel;
+  }
+
+  shows(server: string, channel: string) {
+    return !!channel && this.serverId === server && this.channelId === channel;
+  }
+}
+
+/** Where a place goes next to what is open: on one side, or in place of a pane. */
+export type Where = "left" | "right" | Pane;
+
+type Layout = { places: { server: string; channel: string }[]; active: number };
+
+/** The panes saved last time, or one pane with the server an older version saved. */
+function restore(): { panes: Pane[]; active: Pane } {
+  const saved = load<Layout | null>("panes", null);
+  const places = saved?.places.filter((p) => p.server).slice(0, 2) ?? [];
+  if (!places.length) {
+    const pane = new Pane(load("server", ""));
+    return { panes: [pane], active: pane };
+  }
+  const panes = places.map((p) => new Pane(p.server, p.channel));
+  return { panes, active: panes[saved!.active] ?? panes[0] };
+}
 
 class App {
   snapshot = $state.raw<State | null>(null);
   loadError = $state("");
 
-  serverId = $state(load("server", ""));
-  channelId = $state("");
+  /** What is on screen. Usually one pane, or two side by side. */
+  #restored = restore();
+  panes = $state.raw<Pane[]>(this.#restored.panes);
+  #activeId = $state(this.#restored.active.id);
+  /** The pane that the sidebar opens things in, and that shortcuts act on. */
+  pane = $derived(this.panes.find((p) => p.id === this.#activeId) ?? this.panes[0]);
+  /** Whether the main area is wide enough for two panes. Set by the layout. */
+  roomForTwo = $state(true);
+  /** The panes on screen: only the active one when there's no room for two. */
+  shown = $derived(this.roomForTwo ? this.panes : [this.pane]);
+  /** Two panes side by side. */
+  split = $derived(this.shown.length > 1);
   /** Where we were in each server. */
   #places: Record<string, string> = load("places", {});
 
@@ -64,13 +117,8 @@ class App {
   drawer = $state(false);
   soundsOn = $state(load("sounds", true));
 
-  chat = $state.raw<Chat | null>(null);
-  /** True while the newest message is in view in a focused window. */
-  atPresent = $state(true);
   #typing = $state<Record<string, number>>({});
   #autoWatch = "";
-  /** Puts a mention in the message box, while there is one on screen. */
-  mention: ((member: Member) => void) | null = null;
 
   /** Servers and private chats. */
   #all = $derived(this.snapshot?.servers ?? []);
@@ -78,8 +126,15 @@ class App {
   /** Private chats, the latest first. */
   chats = $derived(this.#all.filter((s) => s.peer).sort((a, b) => b.latest - a.latest));
   me = $derived(this.snapshot?.me ?? null);
-  /** What is open: a server, or a private chat. */
-  server = $derived(this.#all.find((s) => s.id === this.serverId) ?? null);
+  /** What is open in the active pane: a server, or a private chat. */
+  server = $derived(this.pane.server);
+  channel = $derived(this.pane.channel);
+  get serverId() {
+    return this.pane.serverId;
+  }
+  get channelId() {
+    return this.pane.channelId;
+  }
   /**
    * Who we can write to: ourselves first, for notes that stay on this device, then
    * everyone we share a server or a chat with. Online first, then whoever we
@@ -121,24 +176,57 @@ class App {
     if (this.me) all[this.me.key] = this.me.profile;
     return all;
   });
-  channel = $derived(this.server?.channels.find((c) => c.id === this.channelId) ?? null);
-
   callServer = $derived(this.servers.find((s) => s.id === call.server) ?? null);
   callChannel = $derived(this.callServer?.channels.find((c) => c.id === call.channel) ?? null);
   callPeople = $derived(
     this.callServer?.calls.find((c) => c.channel === call.channel)?.participants ?? [],
   );
 
-  typing = $derived(
-    Object.keys(this.#typing)
-      .filter((id) => id.startsWith(`${this.serverId}/${this.channelId}/`))
-      .map((id) => this.nameOf(id.slice(id.lastIndexOf("/") + 1))),
+  /** The pane that shows the call we're in, if one does. */
+  callPane = $derived(
+    call.status === "idle"
+      ? null
+      : (this.shown.find((p) => p.shows(call.server, call.channel)) ?? null),
   );
+
+  /** The pane that shows a small player for a screen we watch, when none shows the call. */
+  miniPane = $derived(
+    this.callPane ? null : this.pane.chat ? this.pane : (this.shown.find((p) => p.chat) ?? null),
+  );
+
+  /** A server or a private chat, by id. */
+  find(id: string): Server | null {
+    return this.#all.find((s) => s.id === id) ?? null;
+  }
+
+  /** Whether the other of two panes on screen shows a channel. */
+  elsewhere(server: string, channel: string) {
+    return (
+      this.split &&
+      !this.pane.shows(server, channel) &&
+      this.shown.some((p) => p.shows(server, channel))
+    );
+  }
+
+  /** Who is typing in what a pane shows. */
+  typingIn(pane: Pane) {
+    const here = `${pane.serverId}/${pane.channelId}/`;
+    return Object.keys(this.#typing)
+      .filter((id) => id.startsWith(here))
+      .map((id) => this.nameOf(id.slice(id.lastIndexOf("/") + 1), pane.server));
+  }
+
+  #saveLayout() {
+    const places = this.panes.map((p) => ({ server: p.serverId, channel: p.channelId }));
+    save("panes", { places, active: this.panes.indexOf(this.pane) } satisfies Layout);
+  }
 
   async start() {
     backend.on("state", (s) => this.#setState(s));
     backend.on("messages", ({ server, channel }) => {
-      if (this.chat?.server === server && this.chat.channel === channel) void this.#refresh();
+      for (const pane of this.panes) {
+        if (pane.chat?.server === server && pane.chat.channel === channel) void this.#refresh(pane);
+      }
     });
     backend.on("typing", ({ server, channel, key }) => {
       if (key === this.me?.key) return;
@@ -166,9 +254,18 @@ class App {
     const inCall = call.status === "connected";
     this.snapshot = next;
 
-    if (!this.server && this.servers.length) this.#enter(this.servers[0].id);
-    else if (this.server && !this.channel) this.#enter(this.server.id);
-    else if (!this.server) this.#show("", "");
+    // A second pane whose channel is gone closes. The last one finds something else.
+    for (const pane of this.panes) {
+      if (this.panes.length > 1 && (!pane.server || !pane.channel)) this.#close(pane);
+    }
+    const pane = this.pane;
+    if (!pane.server && this.servers.length) this.#enter(pane, this.servers[0].id);
+    else if (pane.server && !pane.channel) this.#enter(pane, pane.server.id);
+    else if (!pane.server) this.#show(pane, "", "");
+    // Panes restored from last time get their messages.
+    for (const p of this.panes) {
+      if (p.channel?.kind === "text" && !p.chat) this.#show(p, p.serverId, p.channelId);
+    }
 
     if (inCall && call.status === "connected" && peopleBefore && this.soundsOn) {
       if (this.callPeople.length > peopleBefore) play("join");
@@ -179,12 +276,70 @@ class App {
 
   openServer(id: string) {
     this.#showChannels();
-    this.#enter(id);
+    this.#enter(this.pane, id);
   }
 
+  /** Opens a channel or chat in the active pane, or goes to the pane that shows it. */
   open(server: string, channel: string) {
-    this.#showChannels(this.#all.find((s) => s.id === server)?.peer ? "people" : "");
-    this.#show(server, channel);
+    this.#showChannels(this.find(server)?.peer ? "people" : "");
+    this.#show(this.pane, server, channel);
+  }
+
+  /** Makes a pane the one the sidebar opens things in. */
+  focus(pane: Pane) {
+    if (!this.panes.includes(pane) || pane === this.pane) return;
+    this.#activeId = pane.id;
+    this.#saveLayout();
+    this.seen();
+  }
+
+  /**
+   * Shows a channel or chat next to what is open, or in place of one of two
+   * panes. Something already on screen stays where it is.
+   */
+  place(server: string, channel: string, where: Where) {
+    const there = this.panes.find((p) => p.shows(server, channel));
+    if (there) return this.focus(there);
+    let pane: Pane;
+    if (where instanceof Pane) {
+      if (!this.panes.includes(where)) return;
+      pane = where;
+    } else {
+      if (this.panes.length > 1) return;
+      pane = new Pane();
+      this.panes = where === "left" ? [pane, ...this.panes] : [...this.panes, pane];
+    }
+    this.#show(pane, server, channel);
+    this.focus(pane);
+  }
+
+  /** Like `place`, for the private chat with someone, which may not exist yet. */
+  async placeChat(key: string, where: Where) {
+    const known = this.chats.find((c) => c.peer === key);
+    await this.attempt("Couldn't open the chat", async () => {
+      const id = known?.id ?? (await backend.openChat(key));
+      if (!this.find(id)) this.#setState(await backend.getState());
+      const chat = this.find(id);
+      if (chat?.channels[0]) this.place(id, chat.channels[0].id, where);
+    });
+  }
+
+  /** Where "open beside" goes: next to the one pane, or in place of the other of two. */
+  get beside(): Where {
+    return this.panes.length > 1 ? this.panes.find((p) => p !== this.pane)! : "right";
+  }
+
+  /** Closes one of two panes. The other fills the space. */
+  closePane(pane: Pane) {
+    if (this.panes.length < 2) return;
+    this.#close(pane);
+    this.#saveLayout();
+    this.seen();
+  }
+
+  #close(pane: Pane) {
+    this.panes = this.panes.filter((p) => p !== pane);
+    if (this.#activeId === pane.id) this.#activeId = this.panes[0].id;
   }
 
   /** Opens the private chat with someone, and starts one if there is none yet. */
@@ -193,13 +348,13 @@ class App {
     if (known) return this.openChatById(known.id);
     await this.attempt("Couldn't open the chat", async () => {
       const id = await backend.openChat(key);
-      if (!this.#all.some((s) => s.id === id)) this.#setState(await backend.getState());
+      if (!this.find(id)) this.#setState(await backend.getState());
       this.openChatById(id);
     });
   }
 
   openChatById(id: string) {
-    const chat = this.#all.find((s) => s.id === id);
+    const chat = this.find(id);
     if (chat?.channels[0]) this.open(id, chat.channels[0].id);
   }
 
@@ -209,9 +364,10 @@ class App {
 
   async declineChat(id: string) {
     if (!(await this.attempt("Couldn't decline", () => backend.declineChat(id)))) return;
-    if (this.serverId === id) {
-      if (this.servers.length) this.#enter(this.servers[0].id);
-      else this.#show("", "");
+    for (const pane of this.panes.filter((p) => p.serverId === id)) {
+      if (this.panes.length > 1) this.closePane(pane);
+      else if (this.servers.length) this.#enter(pane, this.servers[0].id);
+      else this.#show(pane, "", "");
     }
   }
 
@@ -239,36 +395,39 @@ class App {
   }
 
   /** Goes to the channel we last had open in the server. */
-  #enter(id: string) {
+  #enter(pane: Pane, id: string) {
     const server = this.servers.find((s) => s.id === id);
     if (!server) return;
     const remembered = server.channels.find((c) => c.id === this.#places[id]);
     const first = server.channels.find((c) => c.kind === "text") ?? server.channels[0];
-    this.#show(id, (remembered ?? first)?.id ?? "");
+    this.#show(pane, id, (remembered ?? first)?.id ?? "");
   }
 
-  #show(server: string, channel: string) {
-    if (server === this.serverId && channel === this.channelId && (this.chat || !channel)) return;
-    this.serverId = server;
-    this.channelId = channel;
-    save("server", server);
+  /** Shows a channel in a pane. If another pane shows it already, that one becomes active. */
+  #show(pane: Pane, server: string, channel: string) {
+    const there = this.panes.find((p) => p !== pane && p.shows(server, channel));
+    if (there) return this.focus(there);
+    if (pane.serverId === server && pane.channelId === channel && (pane.chat || !channel)) return;
+    pane.serverId = server;
+    pane.channelId = channel;
     if (channel) save("places", (this.#places = { ...this.#places, [server]: channel }));
+    this.#saveLayout();
 
-    const shown = this.channel;
+    const shown = pane.channel;
     if (shown?.kind === "text") {
-      this.atPresent = true;
-      this.chat = new Chat(server, channel, shown.unread, this.me?.key ?? "");
-      void this.chat.open().then(() => this.seen());
+      pane.atPresent = true;
+      const chat = (pane.chat = new Chat(server, channel, shown.unread, this.me?.key ?? ""));
+      void chat.open().then(() => this.seen());
     } else {
-      this.chat = null;
+      pane.chat = null;
     }
   }
 
-  async #refresh() {
-    const chat = this.chat;
+  async #refresh(pane: Pane) {
+    const chat = pane.chat;
     if (!chat) return;
     try {
-      await chat.refresh(this.#looking());
+      await chat.refresh(this.#looking(pane));
       const last = chat.messages.at(-1);
       if (last) delete this.#typing[`${chat.server}/${chat.channel}/${last.key}`];
       this.seen();
@@ -277,23 +436,27 @@ class App {
     }
   }
 
-  /** Whether the newest messages of the open channel are in front of someone. */
-  #looking() {
-    return this.atPresent && this.tab !== "settings" && document.hasFocus();
+  /** Whether the newest messages in a pane are in front of someone. */
+  #looking(pane: Pane) {
+    return (
+      pane.atPresent && this.shown.includes(pane) && this.tab !== "settings" && document.hasFocus()
+    );
   }
 
-  /** Marks the open channel read, but only if someone is actually looking. */
+  /** Marks the channels on screen read, but only if someone is actually looking. */
   seen() {
-    const { chat, channel } = this;
-    if (!chat || chat.loading || !this.#looking()) return;
-    if (channel?.unread || channel?.mentions) {
-      void backend.markRead(chat.server, chat.channel).catch(() => {});
+    for (const pane of this.shown) {
+      const { chat, channel } = pane;
+      if (!chat || chat.loading || !this.#looking(pane)) continue;
+      if (channel?.unread || channel?.mentions) {
+        void backend.markRead(chat.server, chat.channel).catch(() => {});
+      }
     }
   }
 
   async jump(server: string, message: Message) {
     this.open(server, message.channel);
-    const chat = this.chat;
+    const chat = this.pane.chat;
     if (!chat) return;
     if (chat.loading) await chat.open();
     if (!(await chat.jump(message.id))) {
@@ -310,7 +473,7 @@ class App {
   }
 
   #notify(n: Events["notify"]) {
-    const here = n.server === this.serverId && n.channel === this.channelId;
+    const here = this.shown.some((p) => p.shows(n.server, n.channel));
     if (here && this.tab !== "settings" && document.hasFocus()) return;
     if (this.soundsOn) play(n.mention || n.chat ? "mention" : "message");
     if (n.chat) {

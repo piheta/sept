@@ -2,11 +2,13 @@
   import { app } from "../../lib/app.svelte";
   import type { Inline } from "../../lib/markdown";
   import { personMenu } from "../../lib/menus";
+  import { usePane } from "../../lib/pane";
   import { openLink } from "../../lib/platform";
   import Self from "./Inlines.svelte";
   import Spoiler from "./Spoiler.svelte";
 
   let { nodes, jumbo = false }: { nodes: Inline[]; jumbo?: boolean } = $props();
+  const pane = usePane();
 </script>
 
 {#each nodes as node, i (i)}{#if node.type === "text"}{node.text}{:else if node.type === "bold"}<strong
@@ -45,7 +47,7 @@
       class="rounded px-0.5 font-semibold {mine
         ? 'bg-warn/20 text-amber-200 hover:bg-warn/30'
         : 'bg-sky-400/15 text-sky-200 hover:bg-sky-400/25'}"
-      onclick={(e) => personMenu(e, node.key)}
+      onclick={(e) => personMenu(e, node.key, pane.server, pane)}
     >
-      @{app.server?.members.find((m) => m.key === node.key)?.name ?? node.name}
+      @{pane.server?.members.find((m) => m.key === node.key)?.name ?? node.name}
     </button>{/if}{/each}

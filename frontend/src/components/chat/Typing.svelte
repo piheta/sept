@@ -1,8 +1,10 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { usePane } from "../../lib/pane";
 
+  const pane = usePane();
   const text = $derived.by(() => {
-    const names = app.typing;
+    const names = app.typingIn(pane);
     if (!names.length) return "";
     if (names.length > 3) return "Several people are typing";
     return `${new Intl.ListFormat().format(names)} ${names.length === 1 ? "is" : "are"} typing`;

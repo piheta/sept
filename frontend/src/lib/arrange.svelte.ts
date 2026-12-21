@@ -1,11 +1,11 @@
 import { tick } from "svelte";
 import { app } from "./app.svelte";
 import { channelsOf } from "./lists";
+import { markDropped, SLOP } from "./press";
 import { backend } from "./services";
+import { canSplit, carry, dragPlace, type Look } from "./split.svelte";
 import type { Channel, Server, State } from "./types";
 
-/** How far the pointer moves before a press becomes a drag. */
-const SLOP = 4;
 /** Near this many pixels from the edge of the sidebar, it scrolls. */
 const EDGE = 32;
 /** How long rows take to slide into place. Reduced motion shortens it in app.css. */
@@ -105,24 +105,27 @@ export function canMove(server: Server, channel: Channel, by: -1 | 1) {
 }
 
 let busy = false;
-let dropped = false;
-/** True for the click that ends a drag, which shouldn't also open the channel. */
-export const justDropped = () => dropped;
 
 /**
- * Lets the owner drag a channel up or down among those of its kind. The row
- * follows the pointer, and the rows it passes slide out of its way. A press
- * that doesn't move is an ordinary click.
+ * Lets a channel be dragged. Sideways, or out of the sidebar, it is carried to
+ * the main area to show next to what is open. Otherwise the owner moves it up
+ * or down among the channels of its kind: the row follows the pointer, and the rows it
+ * passes slide out of its way. A press that doesn't move is an ordinary click.
  */
-export function dragChannel(e: PointerEvent, server: Server, channel: Channel) {
-  if (!server.owner || e.button !== 0 || busy) return;
+export function dragChannel(e: PointerEvent, server: Server, channel: Channel, reorder: boolean) {
+  if (e.button !== 0 || busy) return;
+  const spot = { server: server.id, channel: channel.id };
+  const look: Look = { name: channel.name, icon: channel.kind === "text" ? "hash" : "volume" };
+  if (!reorder || !server.owner) return dragPlace(e, spot, look);
   const handle = e.currentTarget as HTMLElement;
   const row = handle.closest<HTMLElement>("li[data-channel]");
   const list = row?.parentElement;
   if (!row || !list) return;
   const scroller = list.closest("nav");
+  const startX = e.clientX;
   const startY = e.clientY;
   const startScroll = scroller?.scrollTop ?? 0;
+  let pointerX = startX;
   let pointerY = startY;
   let frame = 0;
 
@@ -164,6 +167,9 @@ export function dragChannel(e: PointerEvent, server: Server, channel: Channel) {
   }
 
   function follow() {
+    if (scroller && canSplit() && pointerX > scroller.getBoundingClientRect().right + EDGE) {
+      return handOff();
+    }
     if (scroller) {
       const box = scroller.getBoundingClientRect();
       if (pointerY < box.top + EDGE) scroller.scrollTop -= 6;
@@ -196,11 +202,32 @@ export function dragChannel(e: PointerEvent, server: Server, channel: Channel) {
     }
   }
 
+  /** Out of the sidebar, the channel goes back in line and is carried to the main area. */
+  function handOff() {
+    stop();
+    busy = true;
+    for (let i = first; i <= last; i++) place(rows[i], 0, true);
+    setTimeout(() => {
+      settle(rows);
+      busy = false;
+    }, MS);
+    carry({ pointerId: e.pointerId, clientX: pointerX, clientY: pointerY }, handle, spot, look);
+  }
+
   function onmove(m: PointerEvent) {
     if (m.pointerId !== e.pointerId) return;
+    pointerX = m.clientX;
     pointerY = m.clientY;
-    if (frame || Math.abs(pointerY - startY) < SLOP) return;
-    if (!begin()) return stop();
+    if (frame) return;
+    const dx = Math.abs(pointerX - startX);
+    const dy = Math.abs(pointerY - startY);
+    if (Math.max(dx, dy) < SLOP) return;
+    // Clearly sideways, or with nothing to move past, it goes straight to the main area.
+    if (dx > 2 * dy || !begin()) {
+      stop();
+      carry(m, handle, spot, look);
+      return;
+    }
     frame = requestAnimationFrame(follow);
   }
 
@@ -219,8 +246,8 @@ export function dragChannel(e: PointerEvent, server: Server, channel: Channel) {
     stop();
     if (!dragged) return;
     if (keep) update(); // where it was let go, even between frames
-    busy = dropped = true;
-    setTimeout(() => (dropped = false));
+    busy = true;
+    markDropped();
     const moves = keep && to !== from;
     const end = !moves ? 0 : to > from ? bottoms[to] - bottoms[from] : tops[to] - tops[from];
     place(row!, end, true);

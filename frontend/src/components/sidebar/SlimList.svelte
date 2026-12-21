@@ -4,6 +4,8 @@
   import { tip } from "../../lib/overlay.svelte";
   import { arranged } from "../../lib/arrange.svelte";
   import { unreadOf } from "../../lib/lists";
+  import { justDropped } from "../../lib/press";
+  import { dragPlace } from "../../lib/split.svelte";
   import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import ChannelTile from "../ui/ChannelTile.svelte";
@@ -23,6 +25,7 @@
     {#each app.people as person (person.key)}
       {const chat = $derived(person.chat)}
       {const selected = $derived(!!chat && app.serverId === chat.id)}
+      {const shown = $derived(!!chat && app.elsewhere(chat.id, chat.channels[0]?.id ?? ""))}
       <li>
         <button
           type="button"
@@ -33,7 +36,7 @@
               ? `${person.name}, message request`
               : person.name}
           aria-current={selected ? "page" : undefined}
-          class="{item} {selected ? 'bg-panel' : ''}"
+          class="{item} {selected ? 'bg-panel' : shown ? 'bg-panel/45' : ''}"
           {@attach tip(
             person.me
               ? `${person.name} (you)`
@@ -41,7 +44,9 @@
                 ? `Message request from ${person.name}`
                 : person.name,
           )}
-          onclick={() => app.openChat(person.key)}
+          onpointerdown={(e) =>
+            dragPlace(e, { person: person.key }, { name: person.name, person: person.key })}
+          onclick={() => !justDropped() && app.openChat(person.key)}
           oncontextmenu={(e) => personMenu(e, person.key)}
         >
           <span class={person.online ? "" : "opacity-50"}><Avatar id={person.key} /></span>
@@ -61,7 +66,8 @@
     </div>
     <ul class="mr-1.5 mb-2 ml-3.5" aria-label={server.name} data-channels={server.id}>
       {#each arranged(server) as channel (channel.id)}
-        {const selected = $derived(app.serverId === server.id && app.channelId === channel.id)}
+        {const selected = $derived(app.pane.shows(server.id, channel.id))}
+        {const shown = $derived(app.elsewhere(server.id, channel.id))}
         {const joined = $derived(
           call.status !== "idle" && call.server === server.id && call.channel === channel.id,
         )}
@@ -74,12 +80,22 @@
             data-row
             aria-label={channel.name}
             aria-current={selected ? "page" : undefined}
-            class="{item} {selected ? 'bg-panel' : ''} {server.online ? '' : 'opacity-60'}"
+            class="{item} {selected ? 'bg-panel' : shown ? 'bg-panel/45' : ''} {server.online
+              ? ''
+              : 'opacity-60'}"
             {@attach tip(`${channel.name}, ${server.name}${count ? `, ${count} in the call` : ""}`)}
+            onpointerdown={(e) =>
+              dragPlace(
+                e,
+                { server: server.id, channel: channel.id },
+                { name: channel.name, icon: channel.kind === "text" ? "hash" : "volume" },
+              )}
             onclick={() =>
-              channel.kind === "voice"
-                ? app.joinCall(server.id, channel.id)
-                : app.open(server.id, channel.id)}
+              justDropped()
+                ? undefined
+                : channel.kind === "voice"
+                  ? app.joinCall(server.id, channel.id)
+                  : app.open(server.id, channel.id)}
             oncontextmenu={(e) => channelMenu(e, server, channel)}
           >
             <ChannelTile {channel} {joined} named />

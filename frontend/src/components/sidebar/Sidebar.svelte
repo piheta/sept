@@ -86,7 +86,18 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="flex h-full flex-col" {onkeydown}>
   <!-- The window buttons of a Mac reach down to 40px. -->
-  <div class="drag shrink-0 {isMac ? 'h-8.5' : 'h-5'}"></div>
+  <div class="drag relative shrink-0 {isMac ? 'h-8.5' : 'h-5'}">
+    {#if isMac && !slim}
+      <!-- Beside the window buttons, which end 65px in and are centred 19px down. Dark,
+           with a faint light edge below, so it looks pressed into the sidebar. -->
+      <span
+        aria-hidden="true"
+        class="pointer-events-none absolute top-0 left-19 flex h-9.5 items-center font-mono text-[0.8125rem] leading-none font-bold tracking-[-0.02em] text-black/50 [text-shadow:0_1px_0_rgb(255_255_255/0.09)] select-none"
+      >
+        // sept
+      </span>
+    {/if}
+  </div>
 
   <div
     class="drag ml-2 flex shrink-0 items-center justify-center {slim ? 'flex-col' : 'gap-4'}"

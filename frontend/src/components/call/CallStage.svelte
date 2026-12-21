@@ -180,7 +180,9 @@
           {/each}
         </div>
         <p class="text-gray-300">
-          {people.length === 1 ? `${app.nameOf(people[0].key)} is` : `${people.length} people are`} in
+          {people.length === 1
+            ? `${app.nameOf(people[0].key, server)} is`
+            : `${people.length} people are`} in
           {channel.name}{screens.length
             ? `, ${screens.length === 1 ? "one screen" : `${screens.length} screens`} shared`
             : ""}

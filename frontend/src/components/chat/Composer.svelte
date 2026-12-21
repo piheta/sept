@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { app } from "../../lib/app.svelte";
   import type { Chat } from "../../lib/chat.svelte";
   import type { Draft } from "../../lib/drafts.svelte";
@@ -8,6 +9,7 @@
   import type { IconName } from "../../lib/icons";
   import { plain } from "../../lib/markdown";
   import { justClosed } from "../../lib/overlay.svelte";
+  import { usePane } from "../../lib/pane";
   import { backend } from "../../lib/services";
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
@@ -22,20 +24,22 @@
   let node = $state<HTMLTextAreaElement>();
   let picking = $state<Element | null>(null);
   let lastTyping = 0;
+  const pane = usePane();
 
+  // Of two panes, only the active one takes the keyboard.
   $effect(() => {
     void draft.reply;
     void draft.files;
-    node?.focus();
+    if (untrack(() => app.pane) === pane) node?.focus();
   });
 
   $effect(() => {
-    app.mention = ({ name, key }) => {
+    pane.mention = ({ name, key }) => {
       if (!node) return;
       draft.chosen.set(name, key);
       insert(node, `@${name} `);
     };
-    return () => (app.mention = null);
+    return () => (pane.mention = null);
   });
 
   const formats: {
@@ -53,7 +57,7 @@
   ];
 
   async function send() {
-    const body = encodeMentions(draft.text.trim(), app.server?.members ?? [], draft.chosen);
+    const body = encodeMentions(draft.text.trim(), pane.server?.members ?? [], draft.chosen);
     if (!body && !draft.files.length) return;
     chat.firstUnread = "";
     lastTyping = 0;

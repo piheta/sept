@@ -2,6 +2,8 @@
   import { app } from "../../lib/app.svelte";
   import { unreadOf } from "../../lib/lists";
   import { personMenu } from "../../lib/menus";
+  import { justDropped } from "../../lib/press";
+  import { dragPlace } from "../../lib/split.svelte";
   import Avatar from "../ui/Avatar.svelte";
   import Marks from "./Marks.svelte";
   import Row from "./Row.svelte";
@@ -33,17 +35,21 @@
             {const chat = $derived(person.chat)}
             {const unread = $derived(chat ? unreadOf(chat) : 0)}
             {const selected = $derived(!!chat && app.serverId === chat.id)}
-            <!-- A folded section still shows whoever wrote, and the open chat. -->
-            {#if open || selected || unread || chat?.request}
+            {const shown = $derived(!!chat && app.elsewhere(chat.id, chat.channels[0]?.id ?? ""))}
+            <!-- A folded section still shows whoever wrote, and the open chats. -->
+            {#if open || selected || shown || unread || chat?.request}
               <li>
                 <Row
                   {selected}
+                  {shown}
                   aria-label={person.me
                     ? `${person.name}, you`
                     : chat?.request
                       ? `${person.name}, message request`
                       : person.name}
-                  onclick={() => app.openChat(person.key)}
+                  onpointerdown={(e) =>
+                    dragPlace(e, { person: person.key }, { name: person.name, person: person.key })}
+                  onclick={() => !justDropped() && app.openChat(person.key)}
                   oncontextmenu={(e) => personMenu(e, person.key)}
                 >
                   <span class="flex min-w-0 items-center {online ? '' : 'opacity-50'}">

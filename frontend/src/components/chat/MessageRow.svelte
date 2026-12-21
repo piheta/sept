@@ -2,6 +2,7 @@
   import { app } from "../../lib/app.svelte";
   import { mentions, plain } from "../../lib/markdown";
   import { copy, personMenu } from "../../lib/menus";
+  import { usePane } from "../../lib/pane";
   import { action, justClosed, openMenu, tip, type MenuItem } from "../../lib/overlay.svelte";
   import { backend } from "../../lib/services";
   import { fullDate, shortTimeOf, stamp } from "../../lib/time";
@@ -40,6 +41,7 @@
     onedit,
     onjump,
   }: Props = $props();
+  const pane = usePane();
 
   const mine = $derived(message.key === app.me?.key);
   const aboutMe = $derived(
@@ -135,8 +137,8 @@
       class="h-10 shrink-0 rounded-md"
       aria-label={message.name}
       tabindex="-1"
-      onclick={(e) => personMenu(e, message.key)}
-      oncontextmenu={(e) => personMenu(e, message.key)}
+      onclick={(e) => personMenu(e, message.key, pane.server, pane)}
+      oncontextmenu={(e) => personMenu(e, message.key, pane.server, pane)}
     >
       <Avatar id={message.key} />
     </button>
@@ -149,7 +151,7 @@
           type="button"
           tabindex="-1"
           class="truncate pb-0.5 font-semibold hover:underline"
-          onclick={(e) => personMenu(e, message.key)}
+          onclick={(e) => personMenu(e, message.key, pane.server, pane)}
         >
           {message.name}
         </button>
@@ -208,8 +210,8 @@
           {#if message.pending}
             <span
               {@attach tip(
-                app.server?.peer
-                  ? `Sends when ${app.nameOf(app.server.peer)} can be reached`
+                pane.server?.peer
+                  ? `Sends when ${app.nameOf(pane.server.peer, pane.server)} can be reached`
                   : "Sends when you're back online",
               )}
               class="flex items-center gap-1"

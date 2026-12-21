@@ -2,6 +2,7 @@
   import { tick, untrack } from "svelte";
   import { app } from "../../lib/app.svelte";
   import type { Chat } from "../../lib/chat.svelte";
+  import { usePane } from "../../lib/pane";
   import { dayLabel, sameDay } from "../../lib/time";
   import type { Message } from "../../lib/types";
   import Button from "../ui/Button.svelte";
@@ -27,6 +28,7 @@
   }: Props = $props();
 
   const GROUP_MS = 60_000;
+  const pane = usePane();
 
   /** Null again once the list is gone, which loading and late events can outlive. */
   let scroller: HTMLDivElement;
@@ -38,8 +40,8 @@
 
   function measure() {
     stuck = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
-    if (stuck !== app.atPresent) {
-      app.atPresent = stuck;
+    if (stuck !== pane.atPresent) {
+      pane.atPresent = stuck;
       app.seen();
     }
   }
@@ -193,7 +195,7 @@
     </div>
   </div>
 
-  {#if !app.atPresent && !chat.loading}
+  {#if !pane.atPresent && !chat.loading}
     <button
       type="button"
       class="absolute right-3 bottom-2 flex h-8 animate-appear items-center gap-1.5 rounded-md border border-line bg-raised px-3 text-[0.85rem] shadow-xl hover:bg-gray-800"
@@ -202,7 +204,7 @@
         toBottom();
       }}
     >
-      {app.channel?.unread ? `${app.channel.unread} new` : "Jump to present"}
+      {pane.channel?.unread ? `${pane.channel.unread} new` : "Jump to present"}
       <Icon name="arrow-down" />
     </button>
   {/if}

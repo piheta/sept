@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { usePane } from "../../lib/pane";
   import { describe } from "../../lib/emotes";
   import { tip } from "../../lib/overlay.svelte";
   import type { Reaction } from "../../lib/types";
@@ -9,9 +10,12 @@
     reactions,
     onreact,
   }: { reactions: Reaction[]; onreact: (emote: string, on: boolean) => void } = $props();
+  const pane = usePane();
 
   function who(reaction: Reaction): string {
-    const names = reaction.keys.map((k) => (k === app.me?.key ? "You" : app.nameOf(k)));
+    const names = reaction.keys.map((k) =>
+      k === app.me?.key ? "You" : app.nameOf(k, pane.server),
+    );
     const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} others`] : names;
     return `${new Intl.ListFormat().format(shown)}: ${describe(reaction.emote).name}`;
   }

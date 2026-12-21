@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { usePane } from "../../lib/pane";
   import { decodeMentions, encodeMentions } from "../../lib/editor";
   import { backend } from "../../lib/services";
   import type { Message } from "../../lib/types";
@@ -8,6 +9,7 @@
 
   type Props = { server: string; message: Message; onremove: () => void; onclose: () => void };
   let { server, message, onremove, onclose }: Props = $props();
+  const pane = usePane();
 
   const chosen = new Map<string, string>();
   // Later changes to the message must not overwrite what is being typed.
@@ -15,7 +17,7 @@
   let draft = $state(decodeMentions(message.text, chosen));
 
   async function save() {
-    const text = encodeMentions(draft.trim(), app.server?.members ?? [], chosen);
+    const text = encodeMentions(draft.trim(), pane.server?.members ?? [], chosen);
     if (!text && !message.files.length) return onremove();
     const unchanged = text === message.text;
     const edit = () => backend.edit(server, message.id, text);

@@ -2,10 +2,10 @@
   import type { Snippet } from "svelte";
   import { app } from "../lib/app.svelte";
   import { personMenu } from "../lib/menus";
-  import { tip } from "../lib/overlay.svelte";
+  import { inPane } from "../lib/pane";
   import { call } from "../lib/services";
   import type { Channel, Server } from "../lib/types";
-  import CallControls from "./call/CallControls.svelte";
+  import JoinButton from "./call/JoinButton.svelte";
   import Avatar from "./ui/Avatar.svelte";
   import ChannelTile from "./ui/ChannelTile.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -28,6 +28,11 @@
   const joined = $derived(
     call.status !== "idle" && call.server === server?.id && call.channel === channel?.id,
   );
+  const pane = inPane();
+  /** Of two panes, the one with the call says what went wrong with it, or else the active one. */
+  const errorHere = $derived(!pane || (app.callPane ?? app.pane) === pane);
+  /** The header under the call's pill, which leaves room for it. */
+  const atRight = $derived(!pane || app.shown.at(-1) === pane);
 </script>
 
 <header class="@container drag shrink-0">
@@ -39,7 +44,7 @@
         class="no-drag ml-2 rounded-md"
         aria-label="Profile of {title}"
         aria-haspopup="menu"
-        onclick={(e) => personMenu(e, person)}
+        onclick={(e) => personMenu(e, person, server, pane)}
       >
         <Avatar id={person} />
       </button>
@@ -48,34 +53,17 @@
       {title}
     </h1>
     {#if live}<span class="pl-1.5 @max-sm:hidden"><LiveBadge count={live} /></span>{/if}
-    <!-- A call belongs to a server, so private chats leave it out. -->
-    {#if call.status !== "idle" && !joined && !person}
-      {const place = $derived(app.callChannel?.name ?? "the call")}
-      <button
-        type="button"
-        aria-label="Back to {place}"
-        class="no-drag ml-1 flex h-7 items-center justify-center gap-1.5 rounded-md px-1.5 @max-sm:px-1 text-[0.8rem] hover:bg-lift {call.status ===
-        'connected'
-          ? 'text-ok'
-          : 'text-warn'}"
-        {@attach tip(`In ${place}, ${app.callServer?.name ?? ""}`)}
-        onclick={() => app.open(call.server, call.channel)}
-      >
-        <Icon name="volume" />
-        <span class="max-w-32 truncate @max-md:hidden">{place}</span>
-      </button>
-    {/if}
-    <div class="mr-2 ml-auto flex shrink-0 items-center gap-1">
-      <!-- Calls start in voice channels. Elsewhere only a running call shows. -->
-      {#if !person}
-        <CallControls server={channel?.kind === "voice" ? server : undefined} {channel} />
+    <div class="mr-2 ml-auto flex shrink-0 items-center gap-1 {atRight ? 'pr-(--pill)' : ''}">
+      <!-- Calls start in voice channels. The call we're in has its pill in the top right. -->
+      {#if server && channel?.kind === "voice" && call.status === "idle"}
+        <JoinButton {server} {channel} />
       {/if}
       {@render children?.()}
     </div>
   </div>
   <div class="mx-2 h-px bg-line"></div>
 </header>
-{#if call.error}
+{#if call.error && errorHere}
   <p
     class="mx-2 mt-2 flex shrink-0 items-center gap-2 rounded-md bg-bad/15 py-1 pr-1 pl-2.5 text-[0.88rem] text-rose-100"
     role="alert"

@@ -1,9 +1,10 @@
-import { app } from "./app.svelte";
+import { app, type Pane } from "./app.svelte";
 import { canMove, moveChannel } from "./arrange.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
 import { shrink, sizes } from "./picture";
 import { copyText } from "./platform";
 import { backend, call } from "./services";
+import { canSplit, isShown } from "./split.svelte";
 import type { Channel, Server } from "./types";
 
 export async function copy(what: string, text: string) {
@@ -85,9 +86,24 @@ function chooseIcon(server: Server) {
   input.click();
 }
 
+/** Shows a channel or chat next to the one open, or in place of the other of two. */
+function beside(place: { server: string; channel: string } | { person: string }): MenuItem[] {
+  if (!canSplit() || isShown(place)) return [];
+  return [
+    action("Open beside", "columns", () => {
+      if ("person" in place) void app.placeChat(place.person, app.beside);
+      else app.place(place.server, place.channel, app.beside);
+    }),
+  ];
+}
+
 export function channelMenu(event: MouseEvent, server: Server, channel: Channel) {
-  if (!server.owner) return event.preventDefault();
   const { id, name, kind: channelKind } = channel;
+  const open = beside({ server: server.id, channel: id });
+  if (!server.owner) {
+    if (!open.length) return event.preventDefault();
+    return openMenu(event, name, open);
+  }
   const moves: MenuItem[] = [];
   if (canMove(server, channel, -1)) {
     moves.push(action("Move up", "arrow-up", () => moveChannel(server, channel, -1)));
@@ -96,6 +112,7 @@ export function channelMenu(event: MouseEvent, server: Server, channel: Channel)
     moves.push(action("Move down", "arrow-down", () => moveChannel(server, channel, 1)));
   }
   openMenu(event, name, [
+    ...open,
     action("Rename channel", "pencil", () => {
       app.dialog = { kind: "channel", server: server.id, id, name, channelKind };
     }),
@@ -109,20 +126,13 @@ export function channelMenu(event: MouseEvent, server: Server, channel: Channel)
   ]);
 }
 
-/** Joins the server's only voice channel, or asks which one. */
-export function joinMenu(event: MouseEvent, server: Server) {
-  const rooms = server.channels.filter((c) => c.kind === "voice");
-  if (rooms.length === 1) return void app.joinCall(server.id, rooms[0].id);
-  const items = rooms.map((room) => {
-    const people = server.calls.find((c) => c.channel === room.id)?.participants.length;
-    return action(people ? `${room.name} (${people})` : room.name, "volume", () => {
-      void app.joinCall(server.id, room.id);
-    });
-  });
-  openMenu(event, "Join a call", items, true);
-}
-
-export function personMenu(event: MouseEvent, key: string, server = app.server) {
+/** `server` and `pane` are where the menu was opened, by default the active pane. */
+export function personMenu(
+  event: MouseEvent,
+  key: string,
+  server: Server | null = app.server,
+  pane: Pane = app.pane,
+) {
   const name = app.nameOf(key, server);
   const items: MenuItem[] = [{ type: "profile", key, name }];
   const mine = key === app.me?.key;
@@ -143,15 +153,16 @@ export function personMenu(event: MouseEvent, key: string, server = app.server) 
   } else if (!mine && app.callPeople.some((p) => p.key === key)) {
     items.push({ type: "volume", key });
   }
-  if (!mine && (server?.peer !== key || server?.id !== app.serverId)) {
+  if (!mine && !isShown({ person: key })) {
     items.push(action("Message", "message", () => void app.openChat(key)));
   }
-  const member = app.server?.members.find((m) => m.key === key);
-  if (!mine && member && app.mention && server === app.server && !server?.peer) {
+  items.push(...beside({ person: key }));
+  const member = server?.members.find((m) => m.key === key);
+  if (!mine && member && pane.mention && server === pane.server && !server?.peer) {
     items.push(
       action("Mention", "at", () => {
         app.drawer = false;
-        app.mention?.(member);
+        pane.mention?.(member);
       }),
     );
   }
