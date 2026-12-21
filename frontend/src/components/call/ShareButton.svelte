@@ -5,7 +5,11 @@
   import type { ShareQuality } from "../../lib/types";
   import IconButton from "../ui/IconButton.svelte";
 
-  let { size = "lg", class: className = "" }: { size?: "md" | "lg"; class?: string } = $props();
+  let {
+    size = "lg",
+    corners = "md",
+    class: className = "",
+  }: { size?: "md" | "lg"; corners?: "md" | "full"; class?: string } = $props();
 
   const share = (quality: ShareQuality) =>
     app.attempt("Couldn't share your screen", () => call.share(quality));
@@ -30,6 +34,7 @@
   icon="screen-share"
   label={call.sharing.length ? "Share another screen" : "Share your screen"}
   {size}
+  {corners}
   class={className}
   tone={call.sharing.length ? "ok" : "plain"}
   disabled={call.status !== "connected"}

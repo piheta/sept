@@ -13,6 +13,9 @@
     size?: "xs" | "sm" | "md" | "lg";
     /** For toggles: whether it is on. */
     pressed?: boolean;
+    /** Small corners, for a row of buttons in a tight frame, or a circle. Set here
+        rather than with a class, where Tailwind's order would decide. */
+    corners?: "sm" | "md" | "full";
   };
 
   let {
@@ -22,6 +25,7 @@
     tone = "plain",
     size = "md",
     pressed,
+    corners = "md",
     class: className = "",
     ...rest
   }: Props = $props();
@@ -32,6 +36,7 @@
     md: "size-8 text-[1.1rem]",
     lg: "size-10 text-[1.5rem]",
   };
+  // rounded-sm rounded-md rounded-full: the classes `corners` picks.
   const tones = {
     plain: "text-gray-200 hover:bg-lift hover:text-white",
     bad: "text-bad hover:bg-bad/15",
@@ -44,7 +49,7 @@
   type="button"
   aria-label={label}
   aria-pressed={pressed}
-  class="no-drag inline-flex shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40 {sizes[
+  class="no-drag inline-flex shrink-0 items-center justify-center transition-colors disabled:opacity-40 rounded-{corners} {sizes[
     size
   ]} {tones[tone]} {pressed && tone === 'plain' ? 'bg-lift text-white' : ''} {className}"
   {@attach tip(label, keys)}

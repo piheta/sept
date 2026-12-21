@@ -230,7 +230,7 @@
 
   {#if (active || picking) && !editing}
     <div
-      class="floating absolute -top-3.5 right-2 z-10 flex rounded-lg p-0.5 {picking
+      class="floating absolute -top-4 right-2 z-10 flex gap-0.5 rounded-md p-1 {picking
         ? ''
         : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}"
     >
@@ -238,16 +238,25 @@
         icon="smile-plus"
         label="Add reaction"
         size="sm"
+        corners="sm"
         aria-haspopup="dialog"
         onclick={(e) => !justClosed() && (picking = e.currentTarget)}
       />
-      <IconButton icon="reply" label="Reply" keys="r" size="sm" onclick={() => onreply(message)} />
+      <IconButton
+        icon="reply"
+        label="Reply"
+        keys="r"
+        size="sm"
+        corners="sm"
+        onclick={() => onreply(message)}
+      />
       {#if message.text}
         <IconButton
           icon="copy"
           label="Copy text"
           keys="c"
           size="sm"
+          corners="sm"
           onclick={() => copy("message", message.text)}
         />
       {/if}
@@ -257,9 +266,17 @@
           label="Edit"
           keys="e"
           size="sm"
+          corners="sm"
           onclick={() => onedit(message.id)}
         />
-        <IconButton icon="trash" label="Delete" tone="bad" size="sm" onclick={remove} />
+        <IconButton
+          icon="trash"
+          label="Delete"
+          tone="bad"
+          size="sm"
+          corners="sm"
+          onclick={remove}
+        />
       {/if}
     </div>
   {/if}

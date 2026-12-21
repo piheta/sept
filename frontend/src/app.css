@@ -19,7 +19,7 @@
   --color-gray-500: oklch(68% 0.02 260);
   --color-panel: rgb(255 255 255 / 0.05);
   --color-field: rgb(255 255 255 / 0.06);
-  --color-raised: rgb(28 36 52 / 0.94);
+  --color-raised: rgb(46 50 60 / 0.82);
   --color-line: rgb(255 255 255 / 0.08);
   --color-hover: rgb(255 255 255 / 0.05);
   --color-lift: rgb(255 255 255 / 0.08);
@@ -50,6 +50,8 @@
   :root {
     /* A hairline around a surface, lit a little more at the top. */
     --edge: inset 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.06);
+    /* The same, brighter, for what floats: glass catches more light. */
+    --lit: inset 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px 0 rgb(255 255 255 / 0.14);
     /* The shadow of what floats above the rest. */
     --float: 0 16px 40px -16px rgb(0 0 0 / 0.6);
   }
@@ -166,11 +168,12 @@
   box-shadow: var(--edge);
 }
 
-/* What floats over the page: menus, tips, dialogs, the call pill. */
+/* What floats over the page, as frosted glass: menus, tips, dialogs, toasts, the
+   call pill and a message's buttons. */
 @utility floating {
   background: var(--color-raised);
-  box-shadow: var(--edge), var(--float);
-  backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: var(--lit), var(--float);
+  backdrop-filter: blur(28px) saturate(1.6);
 }
 
 /* A composer, dialog or search input: the wrapper shows focus, not the input.
