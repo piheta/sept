@@ -8,12 +8,14 @@
   import type { Snippet } from "svelte";
   import { justDropped } from "../../lib/press";
   import Icon from "../ui/Icon.svelte";
+  import Muted from "../ui/Muted.svelte";
 
   type Props = {
     /** Remembers whether this section is folded. */
     id: string;
     title: string;
     dim?: boolean;
+    muted?: boolean;
     /** Stands before the title, in place of the arrow that shows it folds. */
     icon?: Snippet;
     /** Beside the title. Gets whether the section is open. */
@@ -30,6 +32,7 @@
     id,
     title,
     dim = false,
+    muted = false,
     icon,
     marks,
     actions,
@@ -48,7 +51,7 @@
 </script>
 
 <section class="pb-1">
-  <h2 class="group mt-2 flex items-center pb-1 pl-3">
+  <h2 class="group relative mt-2 flex items-center pb-1 pl-3">
     <button
       type="button"
       data-row
@@ -71,9 +74,18 @@
       <span class="truncate {icon ? 'ml-2' : 'ml-1'}">{title}</span>
       {@render marks?.(open)}
     </button>
+    {#if muted}
+      <!-- Where the buttons are, and it makes room for them. A click leaves the focus on the
+        title, which is no reason to: only the keyboard's focus is. -->
+      <span
+        class="pointer-events-none absolute top-0 right-2.5 flex h-6 items-center transition-opacity duration-150 group-hover:opacity-0 group-has-focus-visible:opacity-0"
+      >
+        <Muted />
+      </span>
+    {/if}
     {#if actions}
       <span
-        class="flex shrink-0 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100"
+        class="flex shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-has-focus-visible:opacity-100"
       >
         {@render actions()}
       </span>

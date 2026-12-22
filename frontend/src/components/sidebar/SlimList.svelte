@@ -4,6 +4,7 @@
   import { tip } from "../../lib/overlay.svelte";
   import { arranged } from "../../lib/arrange.svelte";
   import { unreadOf } from "../../lib/lists";
+  import { isMuted, unreadIn } from "../../lib/muted.svelte";
   import { justDropped } from "../../lib/press";
   import { dragPlace } from "../../lib/split.svelte";
   import { call } from "../../lib/services";
@@ -73,6 +74,7 @@
         {const joined = $derived(
           call.status !== "idle" && call.server === server.id && call.channel === channel.id,
         )}
+        {const muted = $derived(channel.kind === "text" && isMuted(server.id, channel.id))}
         {const count = $derived(
           server.calls.find((c) => c.channel === channel.id)?.participants.length ?? 0,
         )}
@@ -80,12 +82,14 @@
           <button
             type="button"
             data-row
-            aria-label={channel.name}
+            aria-label={muted ? `${channel.name}, muted` : channel.name}
             aria-current={selected ? "page" : undefined}
             class="{item} {selected ? lit : shown ? 'bg-white/6' : ''} {server.online
               ? ''
               : 'opacity-60'}"
-            {@attach tip(`${channel.name}, ${server.name}${count ? `, ${count} in the call` : ""}`)}
+            {@attach tip(
+              `${channel.name}, ${server.name}${count ? `, ${count} in the call` : ""}${muted ? ", muted" : ""}`,
+            )}
             onpointerdown={(e) =>
               dragPlace(
                 e,
@@ -100,8 +104,8 @@
                   : app.open(server.id, channel.id)}
             oncontextmenu={(e) => channelMenu(e, server, channel)}
           >
-            <ChannelTile {channel} {joined} named />
-            {#if channel.unread}
+            <ChannelTile {channel} {joined} {muted} named />
+            {#if unreadIn(server, channel)}
               <span
                 class="absolute top-0.5 right-0.5 size-2 rounded-full {channel.mentions
                   ? 'bg-bad'

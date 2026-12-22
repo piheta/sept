@@ -24,6 +24,8 @@
   --color-hover: rgb(255 255 255 / 0.05);
   --color-lift: rgb(255 255 255 / 0.08);
   --color-mention: #f43f5e;
+  /* The name, sign and bell of what the person muted. */
+  --color-muted: rgb(255 255 255 / 0.36);
 
   --color-ok: #34d399;
   --color-warn: #fbbf24;

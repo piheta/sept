@@ -2,12 +2,14 @@
   import { app } from "../../lib/app.svelte";
   import { plain } from "../../lib/markdown";
   import { personMenu } from "../../lib/menus";
+  import { isMuted, unreadIn } from "../../lib/muted.svelte";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
   import { stamp } from "../../lib/time";
   import type { Channel, Message, Server } from "../../lib/types";
   import Avatar from "../ui/Avatar.svelte";
   import Icon from "../ui/Icon.svelte";
+  import Muted from "../ui/Muted.svelte";
   import Marks from "./Marks.svelte";
   import Row from "./Row.svelte";
   import Section from "./Section.svelte";
@@ -20,7 +22,7 @@
     const score = (server: Server, channel: Channel) =>
       (channel.name.toLowerCase().startsWith(words[0]) ? 8 : 0) +
       (channel.mentions ? 4 : 0) +
-      (channel.unread ? 2 : 0) +
+      (unreadIn(server, channel) ? 2 : 0) +
       (server.id === app.serverId ? 3 : 0);
     return app.servers
       .map((server) => {
@@ -84,20 +86,27 @@
       {#if open}
         <ul class="ml-2">
           {#each channels as { channel } (channel.id)}
+            {const muted = $derived(channel.kind === "text" && isMuted(server.id, channel.id))}
             <li>
               <!-- A voice channel is only shown: joining stays a deliberate click. -->
               <Row
+                {muted}
                 onclick={() => {
                   app.open(server.id, channel.id);
                   app.query = "";
                 }}
               >
-                <span class="mr-2 flex size-6 shrink-0 items-center justify-center text-gray-400">
+                <span
+                  class="mr-2 flex size-6 shrink-0 items-center justify-center {muted
+                    ? ''
+                    : 'text-gray-400'}"
+                >
                   <Icon name={channel.kind === "text" ? "hash" : "volume"} />
                 </span>
                 <span class="truncate">{channel.name}</span>
                 <span class="ml-auto flex shrink-0 items-center pr-1">
-                  <Marks unread={channel.unread} mentions={channel.mentions} />
+                  {#if muted}<Muted />{/if}
+                  <Marks unread={unreadIn(server, channel)} mentions={channel.mentions} />
                 </span>
               </Row>
             </li>

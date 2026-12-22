@@ -1,4 +1,5 @@
 import { app } from "./app.svelte";
+import { unreadIn } from "./muted.svelte";
 import { matches } from "./platform";
 
 interface Shortcut {
@@ -14,7 +15,7 @@ function step(by: number, unreadOnly: boolean) {
   const at = channels.findIndex((c) => c.id === app.channelId);
   for (let i = 1; i <= channels.length; i++) {
     const next = channels[(((at + by * i) % channels.length) + channels.length) % channels.length];
-    if (next.id === app.channelId || (unreadOnly && !next.unread)) continue;
+    if (next.id === app.channelId || (unreadOnly && !unreadIn(app.server, next))) continue;
     app.open(app.server.id, next.id);
     return;
   }

@@ -1,5 +1,6 @@
 import { app, type Pane } from "./app.svelte";
 import { canMove, canMoveServer, moveChannel, moveServer } from "./arrange.svelte";
+import { isMuted, setMuted } from "./muted.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
 import { shrink, sizes } from "./picture";
 import { copyImage, copyText } from "./platform";
@@ -16,6 +17,13 @@ async function copied(what: string, run: () => Promise<void>) {
 export const copy = (what: string, text: string) => copied(what, () => copyText(text));
 /** `url` is where the picture is shown from. */
 export const copyPicture = (url: string) => copied("picture", () => copyImage(url));
+
+function mute(what: "server" | "channel" | "chat", server: string, channel = ""): MenuItem {
+  const muted = isMuted(server, channel);
+  return action(`${muted ? "Unmute" : "Mute"} ${what}`, muted ? "bell" : "bell-off", () =>
+    setMuted(!muted, server, channel),
+  );
+}
 
 export function serverMenu(event: MouseEvent, server: Server, below = false) {
   const items: MenuItem[] = [
@@ -59,6 +67,7 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
     items.push(action("Move down", "arrow-down", () => moveServer(server, 1)));
   }
   items.push(
+    mute("server", server.id),
     { type: "line" },
     action(
       "Leave server",
@@ -109,10 +118,14 @@ function beside(place: { server: string; channel: string } | { person: string })
 
 export function channelMenu(event: MouseEvent, server: Server, channel: Channel) {
   const { id, name, kind: channelKind } = channel;
-  const open = beside({ server: server.id, channel: id });
+  const items = beside({ server: server.id, channel: id });
+  // Voice channels have no messages. In a muted server there's no use in muting one more.
+  if (channelKind === "text") {
+    items.push(isMuted(server.id) ? mute("server", server.id) : mute("channel", server.id, id));
+  }
   if (!server.owner) {
-    if (!open.length) return event.preventDefault();
-    return openMenu(event, name, open);
+    if (!items.length) return event.preventDefault();
+    return openMenu(event, name, items);
   }
   const moves: MenuItem[] = [];
   if (canMove(server, channel, -1)) {
@@ -122,7 +135,7 @@ export function channelMenu(event: MouseEvent, server: Server, channel: Channel)
     moves.push(action("Move down", "arrow-down", () => moveChannel(server, channel, 1)));
   }
   openMenu(event, name, [
-    ...open,
+    ...items,
     action("Rename channel", "pencil", () => {
       app.dialog = { kind: "channel", server: server.id, id, name, channelKind };
     }),
@@ -176,6 +189,8 @@ export function personMenu(
     items.push(action("Message", "message", () => void app.openChat(key)));
   }
   items.push(...beside({ person: key }));
+  const chat = app.people.find((p) => p.key === key)?.chat;
+  if (!mine && chat) items.push(mute("chat", chat.id));
   const member = server?.members.find((m) => m.key === key);
   if (!mine && member && pane.mention && server === pane.server && !server?.peer) {
     items.push(

@@ -2,15 +2,17 @@
   import type { Channel } from "../../lib/types";
   import Icon from "./Icon.svelte";
 
-  type Props = { channel: Channel; joined?: boolean; named?: boolean };
-  let { channel, joined = false, named = false }: Props = $props();
+  type Props = { channel: Channel; joined?: boolean; named?: boolean; muted?: boolean };
+  let { channel, joined = false, named = false, muted = false }: Props = $props();
 </script>
 
 <!-- Channels have no picture, so this stands where a person's would. -->
 <span
   class="flex size-10 shrink-0 flex-col items-center justify-center {joined
     ? 'text-ok'
-    : 'text-gray-300'}"
+    : muted
+      ? 'text-muted'
+      : 'text-gray-300'}"
 >
   <Icon name={channel.kind === "text" ? "hash" : "volume"} size={named ? "1rem" : "1.25rem"} />
   {#if named}

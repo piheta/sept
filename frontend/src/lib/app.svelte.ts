@@ -2,6 +2,7 @@ import { reason } from "./reason";
 import { Chat } from "./chat.svelte";
 import { LiveScreens } from "./live";
 import { plain } from "./markdown";
+import { isMuted } from "./muted.svelte";
 import { backend, call } from "./services";
 import { play, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
@@ -515,6 +516,7 @@ class App {
   #notify(n: Events["notify"]) {
     const here = this.shown.some((p) => p.shows(n.server, n.channel));
     if (here && this.tab !== "settings" && document.hasFocus()) return;
+    if (isMuted(n.server, n.channel) && (n.chat || !n.mention)) return;
     this.#play(n.mention || n.chat ? "mention" : "message");
     if (n.chat) {
       const title = n.request ? `Message request from ${n.name}` : n.name;

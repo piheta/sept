@@ -2,9 +2,11 @@
   import { app } from "../../lib/app.svelte";
   import { unreadOf } from "../../lib/lists";
   import { personMenu } from "../../lib/menus";
+  import { isMuted } from "../../lib/muted.svelte";
   import { justDropped } from "../../lib/press";
   import { dragPlace } from "../../lib/split.svelte";
   import Avatar from "../ui/Avatar.svelte";
+  import Muted from "../ui/Muted.svelte";
   import Marks from "./Marks.svelte";
   import Row from "./Row.svelte";
   import Section from "./Section.svelte";
@@ -34,6 +36,7 @@
           {#each people as person (person.key)}
             {const chat = $derived(person.chat)}
             {const unread = $derived(chat ? unreadOf(chat) : 0)}
+            {const muted = $derived(!!chat && isMuted(chat.id))}
             {const selected = $derived(!!chat && app.serverId === chat.id)}
             {const shown = $derived(!!chat && app.elsewhere(chat.id, chat.channels[0]?.id ?? ""))}
             <!-- A folded section still shows whoever wrote, and the open chats. -->
@@ -42,6 +45,7 @@
                 <Row
                   {selected}
                   {shown}
+                  {muted}
                   aria-label={person.me
                     ? `${person.name}, you`
                     : chat?.request
@@ -65,6 +69,7 @@
                     {#if chat?.request}
                       <span class="ml-1.5 text-[0.7rem] text-gray-400">Request</span>
                     {/if}
+                    {#if muted}<Muted />{/if}
                     <Marks {unread} mentions={unread} />
                   </span>
                 </Row>

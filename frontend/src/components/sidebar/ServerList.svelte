@@ -2,11 +2,13 @@
   import { app } from "../../lib/app.svelte";
   import { arranged, dragChannel, dragServer } from "../../lib/arrange.svelte";
   import { channelMenu, newChannel, serverMenu } from "../../lib/menus";
+  import { isMuted, unreadIn } from "../../lib/muted.svelte";
   import { justDropped } from "../../lib/press";
   import { call } from "../../lib/services";
   import type { Channel, Server } from "../../lib/types";
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
+  import Muted from "../ui/Muted.svelte";
   import ServerIcon from "../ui/ServerIcon.svelte";
   import Marks from "./Marks.svelte";
   import Row from "./Row.svelte";
@@ -35,6 +37,7 @@
         id={server.id}
         title={server.name}
         dim={!server.online}
+        muted={isMuted(server.id)}
         oncontextmenu={(e) => serverMenu(e, server)}
         onpointerdown={(e) => dragServer(e, server)}
       >
@@ -42,7 +45,10 @@
 
         {#snippet marks(open)}
           {#if !open}
-            <Marks unread={server.channels.reduce((n, c) => n + c.unread, 0)} mentions={0} />
+            <Marks
+              unread={server.channels.reduce((n, c) => n + unreadIn(server, c), 0)}
+              mentions={0}
+            />
           {/if}
         {/snippet}
 
@@ -80,6 +86,7 @@
               {const selected = $derived(isOpen(server, channel))}
               {const shown = $derived(app.elsewhere(server.id, channel.id))}
               {const joined = $derived(inCall(server, channel))}
+              {const muted = $derived(channel.kind === "text" && isMuted(server.id, channel.id))}
               {const people = $derived(
                 server.calls.find((c) => c.channel === channel.id)?.participants ?? [],
               )}
@@ -92,6 +99,7 @@
                   <Row
                     {selected}
                     {shown}
+                    {muted}
                     onpointerdown={(e) => dragChannel(e, server, channel, open)}
                     onclick={() => select(server, channel)}
                     oncontextmenu={(e) => channelMenu(e, server, channel)}
@@ -99,12 +107,13 @@
                     <span class="mr-2 flex size-6 shrink-0 items-center justify-center">
                       <Icon
                         name={channel.kind === "text" ? "hash" : "volume"}
-                        class={joined ? "text-ok" : "text-gray-400"}
+                        class={joined ? "text-ok" : muted ? "" : "text-gray-400"}
                       />
                     </span>
                     <span class="truncate">{channel.name}</span>
                     <span class="ml-auto flex shrink-0 items-center pr-1">
-                      <Marks unread={channel.unread} mentions={channel.mentions} />
+                      {#if muted && !isMuted(server.id)}<Muted />{/if}
+                      <Marks unread={unreadIn(server, channel)} mentions={channel.mentions} />
                     </span>
                   </Row>
                   {#if people.length && open}<VoicePeople {server} {people} />{/if}
