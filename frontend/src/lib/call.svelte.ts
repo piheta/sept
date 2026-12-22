@@ -196,6 +196,11 @@ class Call implements CallEngine {
   /** Everything being captured. It stays here until it stops, also while reconnecting. */
   #screens = new Set<Screen>();
   #camera = $state.raw<Camera | null>(null);
+  /**
+   * The same as `watching`, for ourselves. A tile that goes away stops its camera, and Svelte
+   * shows it `watching` from before: after a call, that would bring the whole list back.
+   */
+  #watched: string[] = [];
   /** What we tell the others about their cameras, see setView. */
   #view = "";
   /** The first is for the microphone. */
@@ -453,7 +458,7 @@ class Call implements CallEngine {
     if (this.#camera) this.#camera.id = "";
     this.sharing = [];
     this.streams = {};
-    this.watching = [];
+    this.#setWatched([]);
     this.speaking = {};
     this.stats = NO_STATS;
   }
@@ -462,7 +467,7 @@ class Call implements CallEngine {
   async #reconnect() {
     if (this.status === "idle") return;
     for (const { key, shares } of this.#participants()) {
-      if (shares.some((s) => s.kind === "screen" && this.watching.includes(s.id)))
+      if (shares.some((s) => s.kind === "screen" && this.#watched.includes(s.id)))
         this.#rewatch.add(key);
     }
     const generation = ++this.#generation;
@@ -536,8 +541,8 @@ class Call implements CallEngine {
     }
     const others = this.#others();
     const live = new Set(others.flatMap((p) => p.shares.map((s) => s.id)));
-    if (this.watching.some((id) => !live.has(id))) {
-      this.watching = this.watching.filter((id) => live.has(id));
+    if (this.#watched.some((id) => !live.has(id))) {
+      this.#setWatched(this.#watched.filter((id) => live.has(id)));
       this.#sendWatching(); // or it would start again along with the next share
     }
     for (const id of this.#incoming.keys()) if (!live.has(id)) this.#drop(id);
@@ -578,7 +583,7 @@ class Call implements CallEngine {
 
   #host: Host = {
     slots: () => this.#slots,
-    watching: () => this.watching,
+    watching: () => this.#watched,
     onNode: () => this.#onNode,
     willing: () => !this.#leaving,
     learnKey: (share, sender) => this.#learnKey(share, sender),
@@ -652,7 +657,7 @@ class Call implements CallEngine {
     }
     this.direct = !this.#onNode || (all && others.every((p) => this.#via(p.key)));
     for (const key of new Set(others.map((p) => p.key))) this.#adjust(key);
-    for (const share of this.watching) this.#show(share);
+    for (const share of this.#watched) this.#show(share);
   }
 
   /** The direct connection on which to listen to someone, or null for the node. */
@@ -984,17 +989,23 @@ class Call implements CallEngine {
     this.#show(share);
   }
 
+  #setWatched(ids: string[]) {
+    this.#watched = this.watching = ids;
+  }
+
   watch(id: string) {
-    if (this.status !== "connected" || this.watching.includes(id)) return;
-    this.watching = [...this.watching, id];
+    if (this.status !== "connected" || this.#watched.includes(id)) return;
+    this.#setWatched([...this.#watched, id]);
     this.#show(id);
     this.#sendWatching();
     this.#steer();
   }
 
   unwatch(id: string) {
-    if (!this.watching.includes(id)) return;
-    this.watching = this.watching.filter((other) => other !== id);
+    if (!this.#watched.includes(id)) return;
+    this.#setWatched(this.#watched.filter((other) => other !== id));
+    const owner = this.#participants().find((p) => p.shares.some((s) => s.id === id));
+    if (owner) this.#rewatch.delete(owner.key);
     this.#show(id);
     this.#sendWatching();
     this.#steer();
@@ -1010,7 +1021,7 @@ class Call implements CallEngine {
     const owner = this.#participants().find((p) => p.shares.some((s) => s.id === share));
     const entries = owner ? this.#entries(share, owner.key) : [];
     const video = entries.findLast((e) => e.track.kind === "video")?.track;
-    if (!video || !this.watching.includes(share)) {
+    if (!video || !this.#watched.includes(share)) {
       if (shown) this.streams = rest;
     } else if (shown?.getVideoTracks()[0] !== video) {
       this.streams = { ...rest, [share]: new MediaStream([video]) };
@@ -1027,7 +1038,7 @@ class Call implements CallEngine {
   // Requests to Go can overtake each other, so these go one at a time, each with
   // the newest list.
   #sendWatching() {
-    void this.#requesting(async () => this.#pub && App.CallWatch(this.watching)).catch((error) =>
+    void this.#requesting(async () => this.#pub && App.CallWatch(this.#watched)).catch((error) =>
       console.warn("watch", error),
     );
   }
@@ -1072,7 +1083,7 @@ class Call implements CallEngine {
       if (participant.key !== key) continue;
       for (const { id, kind } of participant.shares) {
         // Cameras have no sound. If one does, whoever sends it is up to something.
-        const hidden = kind === "camera" || (kind === "screen" && !this.watching.includes(id));
+        const hidden = kind === "camera" || (kind === "screen" && !this.#watched.includes(id));
         const playing = this.#entries(id, key);
         const direct = this.#peers.get(key)?.incoming.get(id) ?? [];
         for (const entry of [...(this.#incoming.get(id) ?? []), ...direct]) {

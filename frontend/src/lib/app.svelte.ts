@@ -137,7 +137,6 @@ class App {
   #screens = new LiveScreens();
   /** While we go from one call straight to another. */
   #moving = false;
-  #autoWatch = "";
   /** Whose cameras we don't want to receive, for as long as the call lasts. */
   hiddenCameras = $state<string[]>([]);
   /** The screen or camera that we want large, or "". */
@@ -312,7 +311,6 @@ class App {
       if (this.callPeople.length > peopleBefore) this.#play("join");
       else if (this.callPeople.length < peopleBefore) this.#play("leave");
     }
-    this.#maybeWatch();
   }
 
   openServer(id: string) {
@@ -569,31 +567,16 @@ class App {
   async joinCall(server: string, channel: string) {
     this.open(server, channel);
     if (call.status !== "idle" && call.server === server && call.channel === channel) return;
-    this.#autoWatch = `${server}/${channel}`;
     this.hiddenCameras = [];
     this.picked = "";
     this.even = false;
     this.#moving = call.status !== "idle";
     await this.attempt("Couldn't join the call", () => call.join(server, channel));
     this.#moving = false;
-    this.#maybeWatch();
   }
 
   async leaveCall() {
-    this.#autoWatch = "";
     await this.attempt("Couldn't leave the call", () => call.leave());
-  }
-
-  /** Screens are opt-in. The one exception: a call we join with a single share. */
-  #maybeWatch() {
-    if (!this.#autoWatch || call.status !== "connected") return;
-    if (this.#autoWatch !== `${call.server}/${call.channel}`) return;
-    if (!this.callPeople.some((p) => p.key === this.me?.key)) return;
-    this.#autoWatch = "";
-    const screens = this.callPeople
-      .filter((p) => p.key !== this.me?.key)
-      .flatMap((p) => p.shares.filter((s) => s.kind === "screen"));
-    if (screens.length === 1) call.watch(screens[0].id);
   }
 
   get stopLabel() {

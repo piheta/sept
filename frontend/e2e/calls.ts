@@ -126,6 +126,14 @@ test("going straight to another call brings its sound, screens and cameras", asy
   await ann.join("Lounge");
   await expect.poll(() => ann.hearing()).toBe(2);
   await ann.sees(ann.tile("Cat").locator("video"));
-  await ann.sees(ann.page.getByLabel("Bob's screen", { exact: true }));
+  const screen = ann.page.getByLabel("Bob's screen", { exact: true });
+  await expect(screen).toBeHidden(); // screens only open with a click
+  await ann.button("Watch").click();
+  await ann.sees(screen);
   for (const person of [bob, cat]) await expect.poll(() => person.hearing()).toBe(2);
+
+  await ann.leave();
+  await ann.join("Lounge");
+  await ann.sees(ann.tile("Cat").locator("video"));
+  await expect(screen).toBeHidden(); // also when we watched it before
 });
