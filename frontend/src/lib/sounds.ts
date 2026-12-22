@@ -1,4 +1,5 @@
-type Sound = "message" | "mention" | "join" | "leave" | "mute" | "unmute";
+export type Sound =
+  "message" | "mention" | "join" | "leave" | "live" | "hangup" | "mute" | "unmute";
 
 /** Frequencies in Hz, played one after another. */
 const tunes: Record<Sound, number[]> = {
@@ -6,6 +7,8 @@ const tunes: Record<Sound, number[]> = {
   mention: [660, 880],
   join: [440, 660],
   leave: [660, 440],
+  live: [880, 660, 880],
+  hangup: [440, 330, 220],
   mute: [330],
   unmute: [440],
 };

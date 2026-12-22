@@ -1,11 +1,13 @@
 import { reason } from "./reason";
 import { Chat } from "./chat.svelte";
+import { LiveScreens } from "./live";
 import { plain } from "./markdown";
 import { backend, call } from "./services";
-import { play } from "./sounds";
+import { play, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
 import { load, save } from "./storage";
 import type {
+  CallStatus,
   ChannelKind,
   Events,
   Member,
@@ -131,6 +133,9 @@ class App {
   soundsOn = $state(load("sounds", true));
 
   #typing = $state<Record<string, number>>({});
+  #screens = new LiveScreens();
+  /** While we go from one call straight to another. */
+  #moving = false;
   #autoWatch = "";
   /** Whose cameras we don't want to receive, for as long as the call lasts. */
   hiddenCameras = $state<string[]>([]);
@@ -257,7 +262,18 @@ class App {
       }, TYPING_MS + 50);
     });
     backend.on("notify", (n) => this.#notify(n));
+    $effect.root(() => this.#hearEnd());
     await this.reload();
+  }
+
+  /** Plays a sound when a call ends for us, however that comes about. */
+  #hearEnd() {
+    let before: CallStatus = "idle";
+    $effect(() => {
+      const wasIn = before === "connected" || before === "reconnecting";
+      before = call.status;
+      if (wasIn && before === "idle" && !this.#moving) this.#play("hangup");
+    });
   }
 
   async reload() {
@@ -287,9 +303,13 @@ class App {
       if (p.channel?.kind === "text" && !p.chat) this.#show(p, p.serverId, p.channelId);
     }
 
-    if (inCall && call.status === "connected" && peopleBefore && this.soundsOn) {
-      if (this.callPeople.length > peopleBefore) play("join");
-      else if (this.callPeople.length < peopleBefore) play("leave");
+    const connected = call.status === "connected";
+    const others = this.callPeople.filter((p) => p.key !== next.me?.key);
+    if (this.#screens.started(`${call.server}/${call.channel}`, others, connected)) {
+      this.#play("live");
+    } else if (inCall && connected && peopleBefore) {
+      if (this.callPeople.length > peopleBefore) this.#play("join");
+      else if (this.callPeople.length < peopleBefore) this.#play("leave");
     }
     this.#maybeWatch();
   }
@@ -495,7 +515,7 @@ class App {
   #notify(n: Events["notify"]) {
     const here = this.shown.some((p) => p.shows(n.server, n.channel));
     if (here && this.tab !== "settings" && document.hasFocus()) return;
-    if (this.soundsOn) play(n.mention || n.chat ? "mention" : "message");
+    this.#play(n.mention || n.chat ? "mention" : "message");
     if (n.chat) {
       const title = n.request ? `Message request from ${n.name}` : n.name;
       this.toast("info", title, plain(n.text), () => this.open(n.server, n.channel));
@@ -534,6 +554,10 @@ class App {
     }
   }
 
+  #play(sound: Sound) {
+    if (this.soundsOn) play(sound);
+  }
+
   setSounds(on: boolean) {
     this.soundsOn = on;
     save("sounds", on);
@@ -547,7 +571,9 @@ class App {
     this.hiddenCameras = [];
     this.picked = "";
     this.even = false;
+    this.#moving = call.status !== "idle";
     await this.attempt("Couldn't join the call", () => call.join(server, channel));
+    this.#moving = false;
     this.#maybeWatch();
   }
 
@@ -594,12 +620,12 @@ class App {
 
   toggleMute() {
     call.setMuted(!call.muted);
-    if (this.soundsOn) play(call.muted ? "mute" : "unmute");
+    this.#play(call.muted ? "mute" : "unmute");
   }
 
   toggleDeafen() {
     call.setDeafened(!call.deafened);
-    if (this.soundsOn) play(call.deafened ? "mute" : "unmute");
+    this.#play(call.deafened ? "mute" : "unmute");
   }
 }
 
