@@ -2,16 +2,20 @@ import { app, type Pane } from "./app.svelte";
 import { canMove, canMoveServer, moveChannel, moveServer } from "./arrange.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
 import { shrink, sizes } from "./picture";
-import { copyText } from "./platform";
+import { copyImage, copyText } from "./platform";
 import { backend, call } from "./services";
 import { canSplit, isShown } from "./split.svelte";
 import type { Channel, Server } from "./types";
 
-export async function copy(what: string, text: string) {
-  if (await app.attempt(`Couldn't copy the ${what}`, () => copyText(text))) {
+async function copied(what: string, run: () => Promise<void>) {
+  if (await app.attempt(`Couldn't copy the ${what}`, run)) {
     app.toast("info", "Copied", `The ${what} is on your clipboard.`);
   }
 }
+
+export const copy = (what: string, text: string) => copied(what, () => copyText(text));
+/** `url` is where the picture is shown from. */
+export const copyPicture = (url: string) => copied("picture", () => copyImage(url));
 
 export function serverMenu(event: MouseEvent, server: Server, below = false) {
   const items: MenuItem[] = [

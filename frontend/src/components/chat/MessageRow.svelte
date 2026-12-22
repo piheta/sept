@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { mentions, plain } from "../../lib/markdown";
-  import { copy, personMenu } from "../../lib/menus";
+  import { copy, copyPicture, personMenu } from "../../lib/menus";
   import { usePane } from "../../lib/pane";
   import { action, justClosed, openMenu, tip, type MenuItem } from "../../lib/overlay.svelte";
   import { backend } from "../../lib/services";
@@ -82,6 +82,8 @@
     ];
     if (message.text)
       items.push(action("Copy text", "copy", () => void copy("message", message.text)));
+    const picture = (e.target as Element).closest("figure, dialog")?.querySelector("img");
+    if (picture) items.push(action("Copy picture", "copy", () => void copyPicture(picture.src)));
     message.files.forEach(({ name }, i) =>
       items.push(action(`Save ${name}`, "download", () => void saveFile(i))),
     );

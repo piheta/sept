@@ -1,4 +1,5 @@
 import { mocked } from "./mocked";
+import { toPng } from "./picture";
 
 export const isMac = /Mac/.test(navigator.userAgent);
 export const isWindows = /Windows/.test(navigator.userAgent);
@@ -40,6 +41,20 @@ export async function copyText(text: string): Promise<void> {
     if (mocked) throw err;
     const { Clipboard } = await import("@wailsio/runtime");
     await Clipboard.SetText(text);
+  }
+}
+
+/**
+ * Copies a picture as PNG, the one format that every clipboard takes. Web views only
+ * allow it right on a click, so they get the promise of a picture instead of waiting for it.
+ */
+export async function copyImage(url: string): Promise<void> {
+  const png = toPng(url);
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  } catch (cause) {
+    await png; // if that's what failed, it says more
+    throw new Error("the system didn't let Sept use the clipboard", { cause });
   }
 }
 

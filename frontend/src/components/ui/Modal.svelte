@@ -43,7 +43,7 @@
 
 <dialog
   aria-label={title}
-  class="m-auto max-h-[calc(100vh-1.5rem)] max-w-[calc(100vw-1.5rem)] floating animate-appear overflow-auto rounded-panel text-white scroll-thin {size ===
+  class="m-auto max-h-[calc(100vh-1.5rem)] max-w-[calc(100vw-1.5rem)] floating animate-appear overflow-auto rounded-panel text-white outline-none scroll-thin {size ===
   'sm'
     ? 'w-96 p-4'
     : ''} {className}"

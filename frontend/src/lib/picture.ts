@@ -16,6 +16,27 @@ export function middle(from: { width: number; height: number }, to: typeof from)
   return { x: (from.width - width) / 2, y: (from.height - height) / 2, width, height };
 }
 
+async function open(url: string): Promise<HTMLImageElement> {
+  const image = new Image();
+  image.src = url;
+  await image.decode().catch(() => {
+    throw new Error("this file can't be shown as a picture");
+  });
+  return image;
+}
+
+/** Makes a PNG of any picture this system can show. Of a GIF, that's the first frame. */
+export async function toPng(url: string): Promise<Blob> {
+  const image = await open(url);
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  canvas.getContext("2d")?.drawImage(image, 0, 0);
+  const png = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+  if (!png) throw new Error("the picture is too large");
+  return png;
+}
+
 /**
  * Makes a small JPEG of any picture this system can show. Drawing it again also
  * leaves out what cameras add, such as where it was taken.
@@ -23,11 +44,7 @@ export function middle(from: { width: number; height: number }, to: typeof from)
 export async function shrink(file: File, size: { width: number; height: number }): Promise<Blob> {
   const url = URL.createObjectURL(file);
   try {
-    const image = new Image();
-    image.src = url;
-    await image.decode().catch(() => {
-      throw new Error("this file can't be shown as a picture");
-    });
+    const image = await open(url);
     const canvas = Object.assign(document.createElement("canvas"), size);
     const context = canvas.getContext("2d")!;
     context.fillStyle = "#131b2a"; // behind see-through parts, since JPEGs have none
