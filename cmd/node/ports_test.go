@@ -84,6 +84,38 @@ func TestSharedPort(t *testing.T) {
 	}
 }
 
+// What waits for a slow line makes voices late, so only a little may.
+func TestSlowCall(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := share(limit(l, 10, 10))
+	defer both.close()
+	slow, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slow.Close()
+	slow.(*net.TCPConn).SetReadBuffer(16 << 10)
+	slow.Write([]byte{0}) // as calls begin, and then it doesn't read
+	conn, err := both.calls.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waiting := 0
+	for err == nil {
+		conn.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+		var n int
+		n, err = conn.Write(make([]byte, 1<<10))
+		waiting += n
+	}
+	if waiting > 1<<20 {
+		t.Errorf("%d KB wait for a line that is stuck", waiting>>10)
+	}
+}
+
 // callOverTCP connects to the node the way a browser does where UDP is blocked.
 func callOverTCP(t *testing.T, media *sfu.SFU) {
 	t.Helper()

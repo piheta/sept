@@ -73,6 +73,14 @@ type counted struct {
 	release func()
 }
 
+// SetWriteBuffer is what a TCP connection has, see sort.
+func (c *counted) SetWriteBuffer(bytes int) error {
+	if tcp, ok := c.Conn.(*net.TCPConn); ok {
+		return tcp.SetWriteBuffer(bytes)
+	}
+	return nil
+}
+
 func (c *counted) Close() error {
 	c.release()
 	return c.Conn.Close()

@@ -69,6 +69,10 @@ func (s *shared) sort(conn net.Conn) {
 	// TLS starts with 22, and HTTP with a letter.
 	if first[0] <= 2 {
 		to = s.calls
+		// What waits here makes voices late, and by itself the system lets megabytes wait.
+		if c, ok := conn.(interface{ SetWriteBuffer(int) error }); ok {
+			c.SetWriteBuffer(128 << 10)
+		}
 	}
 	select {
 	case to.conns <- &begun{Conn: conn, first: first}:

@@ -49,6 +49,7 @@ type client struct {
 	peer     *Peer
 	pub, sub *webrtc.PeerConnection
 	plis     atomic.Int64
+	asked    atomic.Int64 // for lost packets
 	left     atomic.Bool
 
 	mu       sync.Mutex
@@ -137,7 +138,8 @@ func (c *client) stream(id string) *stream {
 	return c.received[id]
 }
 
-// share publishes a stream and returns a function that sends one packet on it.
+// share publishes a stream and returns a function that sends one packet on it. Without a
+// payload, the packet gets lost.
 func (c *client) share(id, mime string, always bool) func(payload []byte, step uint32) {
 	c.t.Helper()
 	rate := uint32(90000)
@@ -159,8 +161,13 @@ func (c *client) share(id, mime string, always bool) func(payload []byte, step u
 				return
 			}
 			for _, p := range packets {
-				if _, ok := p.(*rtcp.PictureLossIndication); ok {
+				switch p := p.(type) {
+				case *rtcp.PictureLossIndication:
 					c.plis.Add(1)
+				case *rtcp.TransportLayerNack:
+					for _, pair := range p.Nacks {
+						c.asked.Add(int64(len(pair.PacketList())))
+					}
 				}
 			}
 		}
@@ -187,6 +194,9 @@ func (c *client) share(id, mime string, always bool) func(payload []byte, step u
 	return func(payload []byte, step uint32) {
 		seq++
 		ts += step
+		if payload == nil {
+			return
+		}
 		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: true}, Payload: payload})
 	}
 }
@@ -407,6 +417,74 @@ func TestMicrophoneIsOnlySound(t *testing.T) {
 	for _, id := range []string{"picture", "screen"} {
 		if n := bob.stream(id).packets.Load(); n > 0 {
 			t.Errorf("Bob received %d packets of the %s", n, id)
+		}
+	}
+}
+
+// Asking again and again for what is lost would flood a line that has trouble already.
+func TestLostPacket(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice := join(t, call)
+	send := alice.share("screen", webrtc.MimeTypeVP9, false)
+	eventually(t, "Alice is connected", func() bool {
+		return alice.pub.ConnectionState() == webrtc.PeerConnectionStateConnected
+	})
+	for i := range 150 {
+		if i == 20 {
+			send(nil, 900)
+		} else {
+			send(make([]byte, 100), 900)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := alice.asked.Load(); n < 1 || n > 3 {
+		t.Errorf("the node asked for a lost packet %d times, want 1 to 3", n)
+	}
+}
+
+// Who starts to watch asks for a full picture twice. Another costs everyone sharpness, but
+// someone who asks after it began to arrive may have lost it.
+func TestFullPictures(t *testing.T) {
+	for codec, begins := range map[string][2][]byte{ // full pictures, and others
+		webrtc.MimeTypeVP9: {{0x08, 1, 2, 3}, {0x48, 1, 2, 3}},
+		webrtc.MimeTypeVP8: {{0x10, 0, 2, 3}, {0x10, 1, 2, 3}},
+	} {
+		for what, test := range map[string]struct {
+			answer  []byte
+			askLate bool
+			want    int64
+		}{
+			"the first serves both":        {begins[0], false, 1},
+			"it gets lost":                 {begins[0], true, 2},
+			"the publisher doesn't answer": {begins[1], false, 2},
+		} {
+			t.Run(strings.TrimPrefix(codec, "video/")+" "+what, func(t *testing.T) {
+				t.Parallel()
+				alice := join(t, newSFU(t).NewCall())
+				send := alice.share("screen", codec, false)
+				var screen *track
+				eventually(t, "the screen reaches the node", func() bool {
+					send(begins[1], 900)
+					alice.peer.call.mu.Lock()
+					defer alice.peer.call.mu.Unlock()
+					if tracks := alice.peer.shares["screen"].tracks; len(tracks) > 0 {
+						screen = tracks[0]
+					}
+					return screen != nil
+				})
+				screen.requestKeyframe()
+				eventually(t, "the node asks", func() bool { return alice.plis.Load() == 1 })
+				screen.requestKeyframe()
+				send(test.answer, 900)
+				time.Sleep(200 * time.Millisecond)
+				if test.askLate {
+					screen.requestKeyframe()
+				}
+				time.Sleep(keyframeInterval)
+				if n := alice.plis.Load(); n != test.want {
+					t.Errorf("the node asked for %d full pictures, want %d", n, test.want)
+				}
+			})
 		}
 	}
 }

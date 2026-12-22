@@ -10,6 +10,7 @@ import (
 
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -46,7 +47,9 @@ type track struct {
 	video bool
 
 	mu      sync.Mutex
-	last    time.Time
+	last    time.Time // when we last asked the publisher for a full picture
+	asked   time.Time // when a viewer last asked us
+	full    time.Time // when the last one began to arrive
 	waiting bool
 }
 
@@ -248,6 +251,7 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 
 	buf := make([]byte, 1600)
 	var packet rtp.Packet
+	var full uint32 // the last full picture, which can come more than once
 	for {
 		n, _, err := remote.Read(buf)
 		if err != nil {
@@ -259,6 +263,12 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 		// Extension ids are negotiated per connection, so the publisher's would
 		// mean something else to a subscriber.
 		packet.Extension, packet.Extensions = false, nil
+		if video && packet.Timestamp != full && startsFullPicture(remote.Codec().MimeType, packet.Payload) {
+			full = packet.Timestamp
+			t.mu.Lock()
+			t.full = time.Now()
+			t.mu.Unlock()
+		}
 		if err := out.WriteRTP(&packet); err != nil {
 			slog.Debug("forward packet", "error", err)
 		}
@@ -275,6 +285,7 @@ func (t *track) requestKeyframe() {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.asked = time.Now()
 	if t.waiting {
 		return
 	}
@@ -292,8 +303,28 @@ func (t *track) requestKeyframe() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.waiting = false
-		send()
+		// Who starts to watch asks twice. Mostly the first picture serves both, and another
+		// would only make everyone's blurry again.
+		if t.full.Before(t.asked) {
+			send()
+		}
 	})
+}
+
+// startsFullPicture tells whether a packet begins a picture that needs no others. The
+// picture is encrypted, but what WebRTC writes in front of it isn't.
+func startsFullPicture(codec string, payload []byte) bool {
+	switch codec {
+	case webrtc.MimeTypeVP8:
+		var p codecs.VP8Packet
+		picture, err := p.Unmarshal(payload)
+		return err == nil && p.S == 1 && p.PID == 0 && len(picture) > 0 && picture[0]&1 == 0
+	case webrtc.MimeTypeVP9:
+		var p codecs.VP9Packet
+		_, err := p.Unmarshal(payload)
+		return err == nil && p.B && !p.P
+	}
+	return false
 }
 
 func (p *Peer) refreshVideo() {

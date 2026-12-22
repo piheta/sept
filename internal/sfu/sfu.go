@@ -13,6 +13,7 @@ import (
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
+	"github.com/pion/interceptor/pkg/nack"
 	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 )
@@ -42,9 +43,12 @@ func New(cfg Config) (*SFU, error) {
 	if err := registerCodecs(media); err != nil {
 		return nil, err
 	}
-	// NACK, RTCP reports and transport-wide congestion control feedback.
+	// NACK, RTCP reports and transport-wide congestion control feedback. The library
+	// doesn't notice when a lost packet arrives after all, so without a limit it would ask
+	// for it ten times a second and flood the sender's line (pion/webrtc issue 3063).
 	interceptors := &interceptor.Registry{}
-	if err := webrtc.RegisterDefaultInterceptors(media, interceptors); err != nil {
+	if err := webrtc.RegisterDefaultInterceptorsWithOptions(media, interceptors,
+		webrtc.WithNackGeneratorOptions(nack.GeneratorMaxNacksPerPacket(3))); err != nil {
 		return nil, err
 	}
 
@@ -74,7 +78,7 @@ func New(cfg Config) (*SFU, error) {
 		s.tcp = ice.NewTCPMuxDefault(ice.TCPMuxParams{
 			Listener:        cfg.Listener,
 			ReadBufferSize:  32,
-			WriteBufferSize: socketBuffer, // so one slow receiver cannot hold up the others
+			WriteBufferSize: 256 << 10, // so one slow receiver cannot hold up the others
 		})
 		settings.SetICETCPMux(s.tcp)
 		networks = append(networks, webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6)
