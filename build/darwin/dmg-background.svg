@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="380" viewBox="0 0 540 380">
+  <!-- Behind the icons of the macOS disk image. The app is at 151,164 and Applications
+       at 388,164. Finder writes their names in black, also in dark mode, so the sky is
+       lighter there. The lowest 32 points don't show. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4b4a6d"/><stop offset="0.3" stop-color="#6d6786"/>
+      <stop offset="0.48" stop-color="#7f7794"/>
+      <stop offset="0.64" stop-color="#ab99a8"/><stop offset="0.8" stop-color="#d0a498"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#ffc6a8" stop-opacity="0.75"/><stop offset="1" stop-color="#e8907e" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="540" height="380" fill="url(#sky)"/>
+  <ellipse cx="300" cy="312" rx="230" ry="62" fill="url(#glow)"/>
+  <g fill="#eef0f5"><circle cx="486" cy="46" r="2"/><circle cx="62" cy="38" r="1.2" opacity="0.7"/><circle cx="118" cy="78" r="0.9" opacity="0.5"/><circle cx="424" cy="84" r="0.9" opacity="0.5"/></g>
+  <path fill="#46496b" d="M0 300Q110 262 236 290T540 268V380H0Z"/>
+  <path fill="#2d3150" d="M0 322Q150 290 300 316T540 300V380H0Z"/>
+  <path fill="#1a2036" d="M0 346Q190 318 540 338V380H0Z"/>
+  <text x="270" y="58" text-anchor="middle" fill="#fff" font-family="-apple-system, system-ui, sans-serif" font-size="17" font-weight="600">Drag Sept to Applications</text>
+  <path d="M232 164H306M290 148L307 164L290 180" fill="none" stroke="#fff" stroke-opacity="0.85" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

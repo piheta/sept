@@ -44,6 +44,9 @@ jobs:
         run: |
           codesign --verify --deep --strict bin/Sept.app
           lipo -archs bin/Sept.app/Contents/MacOS/sept
+          # People get the disk image. Installed apps update from the zip.
+          wails3 task darwin:create:dmg APP_NAME=Sept
+          mv bin/Sept.dmg out/sept-macos.dmg
           cd bin && zip -qry ../out/sept-macos.zip Sept.app
 
       # Windows doesn't need C code, so it can be built anywhere.
@@ -138,8 +141,17 @@ jobs:
       - name: Open on macOS
         if: runner.os == 'macOS'
         run: |
+          disk="/Volumes/Install Sept"
+          open sept-macos.dmg
+          for _ in $(seq 30); do [ -d "$disk/Sept.app" ] && break; sleep 1; done
+          sleep 5; screencapture -x screen-dmg.png || true
+          test -L "$disk/Applications"
+          mkdir copy; ditto "$disk/Sept.app" copy/Sept.app # as dragging does
+          hdiutil detach -quiet -force "$disk"
+          codesign --verify --deep --strict copy/Sept.app
           unzip -q sept-macos.zip
-          Sept.app/Contents/MacOS/sept & app=$!
+          /usr/bin/diff -r copy/Sept.app Sept.app
+          copy/Sept.app/Contents/MacOS/sept & app=$!
           for _ in $(seq 60); do [ -s "$SEPT_DATA/sept.db" ] && break; kill -0 $app; sleep 1; done
           sleep 8; screencapture -x screen.png || true
           kill -0 $app && test -s "$SEPT_DATA/sept.db"
@@ -148,7 +160,7 @@ jobs:
         if: always()
         with:
           name: screen-${{ runner.os }}
-          path: screen.png
+          path: screen*.png
           if-no-files-found: ignore
 
   node-image:

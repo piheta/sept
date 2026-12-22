@@ -7,6 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/coder/websocket v1.8.17
 	github.com/google/uuid v1.6.0
+	github.com/leaanthony/dmg v0.0.0-20260731074841-5c28840cf819
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/interceptor v0.1.53
@@ -41,4 +42,5 @@ require (
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
+	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
 )

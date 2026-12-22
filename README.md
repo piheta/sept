@@ -18,7 +18,7 @@ your system, or from the [releases](https://github.com/piheta/sept/releases/late
 
 | System | File |
 |--------|------|
-| macOS 13 or later | `sept-macos.zip`: unpack it and move Sept to your applications |
+| macOS 13 or later | `sept-macos.dmg`: open it and drag Sept to Applications |
 | Windows 10 or later | `sept-windows-amd64.exe`: put it where you want to keep it, as there is no installer |
 | Ubuntu 24.04, Debian 13 or later | `sept-linux-amd64.deb` |
 | Other Linux with GTK 4 and WebKitGTK 6 | `sept-linux-amd64.tar.gz`, which is only the program. It doesn't start on Ubuntu, which wants a profile for it that the `.deb` has |
@@ -26,7 +26,7 @@ your system, or from the [releases](https://github.com/piheta/sept/releases/late
 There are `arm64` files for Windows and Linux too. Apple and Microsoft don't know
 the makers of Sept, so they warn you the first time:
 
-- **macOS** refuses to open it. Go to System Settings → Privacy & Security, and
+- **macOS** refuses to open Sept. Go to System Settings → Privacy & Security, and
   click **Open Anyway** at the bottom.
 - **Windows** says that it protected your PC. Click **More info**, then
   **Run anyway**.

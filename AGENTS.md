@@ -62,7 +62,7 @@ released, and what to keep in mind while doing it.
 | `internal/invite` | Invites, and every key derived from a server's secret |
 | `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
-| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them. `appicon.svg` is the icon: render it in a browser to the 1024 px `appicon.png` (ImageMagick draws it wrong), and the build makes the macOS and Windows icons from that |
+| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them. `appicon.svg` is the icon: render it in a browser to the 1024 px `appicon.png` (ImageMagick draws it wrong), and the build makes the macOS and Windows icons from that. `cmd/dmg` makes the macOS disk image. `darwin/dmg-background.svg` is behind its icons: render it at twice its size to the `.png`, with 144 dpi. `darwin/dmg-disk.svg` is the disk's own icon: render it to a 1024 px picture, and make the `.icns` with `iconutil` |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
 | `docs/` | The website, which GitHub Pages serves from this folder on `main`. `preview.jpg` is also the README's picture |
 
@@ -268,7 +268,8 @@ and stay DNS only (grey cloud): proxied, Cloudflare would rewrite the page's
 scripts and GitHub couldn't renew its certificate.
 
 - The download button links to `releases/latest/download/<file>`, so release
-  files have to keep their names.
+  files have to keep their names. Push a link to a new file only once a release
+  that has it is published.
 - `app.webp` and `app-1280.webp` are the demo page (`?mock`) at 1280×800, taken
   with a transparent background so the window shows the scene behind it.
 - Keep its tone plain: say what Sept does and what it doesn't do yet, without
@@ -289,7 +290,8 @@ apps don't offer.
    git push origin vX.Y.Z
    ```
 3. **Wait for `release.yml`** (`gh run watch <id> --exit-status`). It builds:
-   - macOS (universal)
+   - macOS (universal): a `.dmg` for people, and a `.zip` that installed apps update
+     from
    - Windows and Linux, amd64 and arm64 (`.exe`, `.deb`, `.tar.gz`)
    - the node binaries and the image `ghcr.io/piheta/sept-node:X.Y.Z` (and
      `latest`)
