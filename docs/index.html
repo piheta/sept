@@ -12,7 +12,8 @@
 <meta property="og:image" content="https://sept.chat/preview.jpg">
 <meta property="og:url" content="https://sept.chat/">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" type="image/png" href="icon.png">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
 :root {
@@ -238,7 +239,7 @@ footer a:hover { color: var(--ink); }
 
         <div class="menu" id="menu" role="menu" aria-label="Downloads" hidden>
           <h2>The app</h2>
-          <div class="row"><span>macOS <small>13 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="mac" href="https://github.com/piheta/sept/releases/latest/download/sept-macos.zip">.zip</a></span></div>
+          <div class="row"><span>macOS <small>13 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="mac" href="https://github.com/piheta/sept/releases/latest/download/sept-macos.dmg">.dmg</a></span></div>
           <div class="row"><span>Windows <small>10 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="win" href="https://github.com/piheta/sept/releases/latest/download/sept-windows-amd64.exe">x64</a><a role="menuitem" class="chip" data-kind="winarm" href="https://github.com/piheta/sept/releases/latest/download/sept-windows-arm64.exe">ARM</a></span></div>
           <div class="row"><span>Linux <small>Ubuntu, Debian</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="linux" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.deb">x64 .deb</a><a role="menuitem" class="chip" data-kind="linuxarm" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.deb">ARM .deb</a></span></div>
           <div class="row"><span>Linux <small>others</small></span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.tar.gz">x64 .tar.gz</a><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.tar.gz">ARM .tar.gz</a></span></div>
@@ -424,7 +425,7 @@ docker exec sept-node sept-node -address</code></pre>
 {
   const R = "https://github.com/piheta/sept/releases/latest/download/";
   const kinds = {
-    mac: { file: "sept-macos.zip", name: "macOS", note: "For Apple silicon and Intel, macOS 13 or later." },
+    mac: { file: "sept-macos.dmg", name: "macOS", note: "For Apple silicon and Intel, macOS 13 or later. Open it and drag Sept to Applications." },
     win: { file: "sept-windows-amd64.exe", name: "Windows", note: "Windows 10 or later. There's no installer: keep the file where you like." },
     winarm: { file: "sept-windows-arm64.exe", name: "Windows", note: "For ARM, Windows 10 or later. There's no installer: keep the file where you like." },
     linux: { file: "sept-linux-amd64.deb", name: "Linux", note: "A .deb for Ubuntu 24.04, Debian 13 or later. Other files are in the menu." },

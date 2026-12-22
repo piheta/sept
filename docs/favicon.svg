@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The bubble of build/appicon.svg without its dark tile, so that it stays readable in a tab. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3157"/><stop offset=".35" stop-color="#5a466c"/><stop offset=".62" stop-color="#b0737a"/></linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#ffc6a8"/><stop offset=".5" stop-color="#f0a08a" stop-opacity=".5"/><stop offset="1" stop-color="#e8907e" stop-opacity="0"/></radialGradient>
+    <clipPath id="bubble"><path d="M16 4H48Q61 4 61 17V37Q61 50 48 50H27L11 62V49Q3 46 3 37V17Q3 4 16 4Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#bubble)">
+    <path fill="url(#sky)" d="M0 0H64V64H0Z"/>
+    <ellipse cx="38" cy="33" rx="30" ry="14" fill="url(#glow)"/>
+    <circle cx="45" cy="16" r="4.5" fill="#fff"/>
+    <path fill="#4d5079" d="M0 37Q17 28 34 34T64 31V64H0Z"/>
+    <path fill="#2b3052" d="M0 44Q26 36 64 42V64H0Z"/>
+  </g>
+</svg>
