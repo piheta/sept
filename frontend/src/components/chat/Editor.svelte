@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { usePane } from "../../lib/pane";
-  import { insert } from "../../lib/editor";
+  import { inOpenBlock, insert, newLine } from "../../lib/editor";
   import { asText, findPicks, rememberPick, type Pick } from "../../lib/emotes";
   import type { Member } from "../../lib/types";
   import Avatar from "../ui/Avatar.svelte";
@@ -109,7 +109,9 @@
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && node && (e.shiftKey || inOpenBlock(value, node.selectionStart))) {
+      if (newLine(node)) e.preventDefault();
+    } else if (e.key === "Enter") {
       e.preventDefault();
       onsubmit();
     } else if (e.key === "Escape" && oncancel) {

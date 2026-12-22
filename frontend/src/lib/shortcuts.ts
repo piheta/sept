@@ -46,7 +46,7 @@ export const localShortcuts: { keys: string; label: string }[] = [
   { keys: "mod+b", label: "Bold" },
   { keys: "mod+i", label: "Italic" },
   { keys: "mod+u", label: "Underline" },
-  { keys: "mod+e", label: "Code" },
+  { keys: "mod+e", label: "Code, or a block of it for several lines" },
   { keys: "r", label: "Reply to the focused message" },
   { keys: "e", label: "Edit the focused message" },
   { keys: "c", label: "Copy the focused message" },

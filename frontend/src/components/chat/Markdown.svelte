@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { highlight, type Kind } from "../../lib/highlight";
   import { isJumbo, parse } from "../../lib/markdown";
   import { copy } from "../../lib/menus";
   import IconButton from "../ui/IconButton.svelte";
@@ -7,6 +8,14 @@
   let { text }: { text: string } = $props();
   const blocks = $derived(parse(text));
   const jumbo = $derived(isJumbo(blocks));
+
+  const colours: Record<Kind, string> = {
+    comment: "text-gray-400 italic",
+    string: "text-emerald-300",
+    number: "text-amber-300",
+    keyword: "text-violet-300",
+    name: "text-sky-300",
+  };
 </script>
 
 {#each blocks as block, i (i)}
@@ -32,7 +41,9 @@
     <div class="group/code relative my-1 max-w-3xl rounded-md border border-line bg-black/25">
       <pre
         class="scroll-thin overflow-x-auto p-2.5 pr-10 font-mono text-[0.82rem] leading-relaxed"><code
-          >{block.text}</code
+          >{#each highlight(block.text, block.language) as { text, kind }, n (n)}{#if kind}<span
+                class={colours[kind]}>{text}</span
+              >{:else}{text}{/if}{/each}</code
         ></pre>
       <span class="absolute top-1 right-1 flex items-center gap-1 text-[0.72rem] text-gray-400">
         {block.language}

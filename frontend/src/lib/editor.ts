@@ -30,12 +30,81 @@ export function wrap(node: HTMLTextAreaElement, mark: string) {
   node.setSelectionRange(from + n, to + n);
 }
 
+/** Text that takes the place of what is between `from` and `to`, and what is selected then. */
+interface Edit {
+  from: number;
+  to: number;
+  text: string;
+  select: [number, number];
+}
+
+function apply(node: HTMLTextAreaElement, { from, to, text, select }: Edit) {
+  node.setSelectionRange(from, to);
+  insert(node, text);
+  node.setSelectionRange(...select);
+}
+
+const BLOCK = /```[^\n`]*\n([^]*?)\n?```\n?/g;
+
+/**
+ * Makes the selected lines a block of code, or takes away the block that they, or
+ * the caret, are in. Null for part of a line, which isn't one.
+ */
+export function toggleBlock(value: string, from: number, to: number): Edit | null {
+  for (const { index, 0: block, 1: code } of value.matchAll(BLOCK)) {
+    const end = index + block.length;
+    if (from < index || from >= end || to > end) continue;
+    const tail = end < value.length && block.endsWith("\n") ? "\n" : "";
+    return { from: index, to: end, text: code + tail, select: [index, index + code.length] };
+  }
+  const selected = value.slice(from, to);
+  if (!selected.includes("\n")) return null;
+  const lead = from && value[from - 1] !== "\n" ? "\n" : "";
+  const start = from + lead.length + 4;
+  return {
+    from,
+    to,
+    text: `${lead}\`\`\`\n${selected}\n\`\`\`\n`,
+    select: [start, start + selected.length],
+  };
+}
+
+/** Blocks, also on one line or without an end, and `code`. */
+const CODE = /```[^]*?(?:```|$)|`[^`\n]*`/g;
+
+/** `Code` can't go on in the next line, so a new line in it makes it a block. Null elsewhere. */
+export function splitCode(value: string, at: number): Edit | null {
+  for (const { index: from, 0: code } of value.matchAll(CODE)) {
+    const to = from + code.length;
+    if (at <= from || at >= to) continue;
+    if (code.startsWith("```")) return null;
+    const before = value.slice(from + 1, at);
+    const lead = from && value[from - 1] !== "\n" ? "\n" : "";
+    const head = `${lead}\`\`\`\n${before && `${before}\n`}`;
+    const tail = to < value.length && value[to] !== "\n" ? "\n" : "";
+    const caret = from + head.length;
+    const text = `${head}${value.slice(at, to - 1)}\n\`\`\`${tail}`;
+    return { from, to, text, select: [caret, caret] };
+  }
+  return null;
+}
+
+/** Whether a block of code was begun before the caret, and not ended yet. */
+export const inOpenBlock = (value: string, at: number) =>
+  value.slice(0, at).split("```").length % 2 === 0 && !value.includes("```", at);
+
 export function codeFormat(node: HTMLTextAreaElement) {
-  const selected = node.value.slice(node.selectionStart, node.selectionEnd);
-  if (!selected.includes("\n")) return wrap(node, "`");
-  const from = node.selectionStart;
-  const lead = from && node.value[from - 1] !== "\n" ? "\n" : "";
-  insert(node, `${lead}\`\`\`\n${selected}\n\`\`\`\n`);
+  const edit = toggleBlock(node.value, node.selectionStart, node.selectionEnd);
+  if (edit) apply(node, edit);
+  else wrap(node, "`");
+}
+
+/** Does what a new line needs, if that's more than a new line. */
+export function newLine(node: HTMLTextAreaElement): boolean {
+  const { value, selectionStart: at, selectionEnd } = node;
+  const edit = at === selectionEnd ? splitCode(value, at) : null;
+  if (edit) apply(node, edit);
+  return !!edit;
 }
 
 /** Toggles "- " on every line the selection touches. */
