@@ -2,6 +2,7 @@
 // own, and a page in a headless browser that is used the way a person would.
 import { test as base, expect, type Browser, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createSocket, type Socket } from "node:dgram";
 import { once } from "node:events";
 import { mkdirSync, openSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,12 +22,63 @@ const TUNES: Record<string, string> = {
 declare global {
   interface Window {
     connections: RTCPeerConnection[];
+    /** What the page plays sound with, apart from its elements. */
+    contexts: AudioContext[];
+    /** Whether the next screen comes with sound, and whether a lot happens on it. */
+    loud: boolean;
+    busy: boolean;
     tunes: number[][];
   }
 }
 
+/** A line to the node that can be bad. */
+class Line {
+  /** How much of what the node sends gets lost, from 0 to 1. With 1, nothing gets through at all. */
+  loss = 0;
+  /** What fits through in kbit/s. The rest is lost. */
+  speed = Infinity;
+  #room = 0;
+  #at = 0;
+  readonly #socket = createSocket("udp4");
+  readonly #ways = new Map<number, Socket>();
+
+  constructor(
+    readonly port: number,
+    node: number,
+  ) {
+    this.#socket.bind(port, "127.0.0.1");
+    this.#socket.on("message", (packet, { port: from }) => {
+      let way = this.#ways.get(from);
+      if (!way) {
+        this.#ways.set(from, (way = createSocket("udp4")));
+        way.on("message", (answer) => {
+          if (Math.random() >= this.loss && this.#fits(answer.length))
+            this.#socket.send(answer, from, "127.0.0.1");
+        });
+      }
+      if (this.loss < 1) way.send(packet, node, "127.0.0.1");
+    });
+  }
+
+  /** It holds what arrives within a fifth of a second. */
+  #fits(bytes: number) {
+    if (this.speed === Infinity) return true;
+    const now = performance.now();
+    const most = this.speed * 25;
+    this.#room = Math.min(most, this.#room + ((now - this.#at) * this.speed) / 8);
+    this.#at = now;
+    if (bytes > this.#room) return false;
+    this.#room -= bytes;
+    return true;
+  }
+
+  close() {
+    for (const socket of [this.#socket, ...this.#ways.values()]) socket.close();
+  }
+}
+
 /** Runs in the page before anything else does. */
-function prepare({ udp }: { udp: boolean }) {
+function prepare({ udp, port }: { udp: boolean; port: number }) {
   // Headless browsers have no screen to share, so there's a moving picture instead.
   navigator.mediaDevices.getDisplayMedia = async () => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
@@ -37,8 +89,25 @@ function prepare({ udp }: { udp: boolean }) {
       g.fillRect(0, 0, 1280, 720);
       g.fillStyle = "#fff";
       g.fillRect((x += 9) % 1280, 240, 160, 240);
+      for (let i = 0; window.busy && i < 400; i++) {
+        g.fillStyle = `hsl(${Math.random() * 360} 80% 50%)`;
+        g.fillRect(Math.random() * 1280, Math.random() * 720, 40, 40);
+      }
     }, 50);
-    return canvas.captureStream(20);
+    const stream = canvas.captureStream(20);
+    if (window.loud) {
+      // Noise, and only on the left, to tell stereo from mono.
+      const context = new AudioContext();
+      const noise = context.createBuffer(2, context.sampleRate, context.sampleRate);
+      const left = noise.getChannelData(0);
+      for (let i = 0; i < left.length; i++) left[i] = Math.random() - 0.5;
+      const source = new AudioBufferSourceNode(context, { buffer: noise, loop: true });
+      const out = context.createMediaStreamDestination();
+      source.connect(out);
+      source.start();
+      stream.addTrack(out.stream.getAudioTracks()[0]);
+    }
+    return stream;
   };
 
   // Real microphones and cameras take a moment to open, and a lot can happen in it.
@@ -55,10 +124,34 @@ function prepare({ udp }: { udp: boolean }) {
       window.connections.push(this);
     }
     override setRemoteDescription(to: RTCSessionDescriptionInit) {
-      if (udp) return super.setRemoteDescription(to);
-      // Without the node's UDP addresses, only TCP is left.
-      const lines = to.sdp!.split("\r\n").filter((l) => !/^a=candidate:\S+ \d udp /i.test(l));
-      return super.setRemoteDescription({ type: to.type, sdp: lines.join("\r\n") });
+      if (udp && !port) return super.setRemoteDescription(to);
+      // Without the node's UDP addresses, only TCP is left. A line of our own is one of them,
+      // but with another port.
+      const local = /^(a=candidate:\S+ \d udp \d+ 127\.0\.0\.1) \d+/i;
+      const wanted = port ? local : /^a=candidate:\S+ \d tcp /i;
+      const lines = to.sdp!.split("\r\n").filter((l) => !/^a=candidate/.test(l) || wanted.test(l));
+      const sdp = lines.map((l) => l.replace(local, `$1 ${port}`)).join("\r\n");
+      return super.setRemoteDescription({ type: to.type, sdp });
+    }
+  };
+
+  // WebKit can't replace the transform of a receiver: once the first is garbage collected,
+  // it plays what arrives without decrypting it, which is loud noise.
+  const { set } = Object.getOwnPropertyDescriptor(RTCRtpReceiver.prototype, "transform")!;
+  const decrypted = new WeakSet<RTCRtpReceiver>();
+  Object.defineProperty(RTCRtpReceiver.prototype, "transform", {
+    set(this: RTCRtpReceiver, transform) {
+      if (decrypted.has(this)) reportError(new Error("A receiver got a second transform."));
+      decrypted.add(this);
+      set!.call(this, transform);
+    },
+  });
+
+  window.contexts = [];
+  window.AudioContext = class extends AudioContext {
+    constructor(options?: AudioContextOptions) {
+      super(options);
+      window.contexts.push(this);
     }
   };
 
@@ -79,6 +172,8 @@ export class Person {
   constructor(
     readonly name: string,
     readonly page: Page,
+    /** Their line to the node, if it can be bad. */
+    readonly line?: Line,
   ) {}
 
   button(name: string | RegExp) {
@@ -105,6 +200,13 @@ export class Person {
     await expect(this.channel(name)).toBeVisible();
   }
 
+  async allowDirect() {
+    await this.button("Settings").first().click();
+    await this.button("Connection").first().click();
+    await this.page.getByText("Connect directly when possible").click();
+    await this.button("Close settings").click();
+  }
+
   async join(channel = "Lounge") {
     await this.channel(channel).click();
     await expect(this.button("Leave call")).toBeVisible();
@@ -116,7 +218,8 @@ export class Person {
     await expect(this.button("Leave call")).toBeHidden();
   }
 
-  async share() {
+  async share({ sound = false, busy = false } = {}) {
+    await this.page.evaluate((wanted) => Object.assign(window, wanted), { loud: sound, busy });
     await this.button("Share your screen").click();
     await this.page.getByRole("menuitem", { name: "Balanced" }).click();
     await expect(this.button("Share another screen")).toBeVisible();
@@ -148,6 +251,58 @@ export class Person {
     await this.page.waitForTimeout(2500);
     const after = await read();
     return Object.keys(after).filter((id) => after[id] - (before[id] ?? 0) > 1e-4).length;
+  }
+
+  /** How loud each sound that arrives is on the left and on the right, from 0 to 1. */
+  loudness(): Promise<[left: number, right: number][]> {
+    return this.page.evaluate(async () => {
+      const context = new AudioContext();
+      const tracks = window.connections
+        .filter((c) => c.connectionState === "connected")
+        .flatMap((c) => c.getReceivers().map((r) => r.track))
+        .filter((t) => t.kind === "audio" && t.readyState === "live");
+      const sounds = tracks.map((track) => {
+        const splitter = context.createChannelSplitter(2);
+        context.createMediaStreamSource(new MediaStream([track])).connect(splitter);
+        return [0, 1].map((side) => {
+          const meter = context.createAnalyser();
+          splitter.connect(meter, side);
+          return meter;
+        });
+      });
+      await new Promise((done) => setTimeout(done, 1000));
+      const level = (meter: AnalyserNode) => {
+        const samples = new Float32Array(meter.fftSize);
+        meter.getFloatTimeDomainData(samples);
+        return Math.hypot(...samples) / Math.sqrt(samples.length);
+      };
+      const levels = sounds.map(([left, right]): [number, number] => [level(left), level(right)]);
+      await context.close();
+      return levels;
+    });
+  }
+
+  /** What the sounds that we send are allowed to take, in kbit/s. */
+  bitrates(): Promise<number[]> {
+    return this.page.evaluate(async () => {
+      const found: number[] = [];
+      for (const connection of window.connections)
+        for (const s of (await connection.getStats()).values())
+          if (s.type === "outbound-rtp" && s.kind === "audio" && s.targetBitrate)
+            found.push(Math.round(s.targetBitrate / 1000));
+      return found.sort((a, b) => a - b);
+    });
+  }
+
+  /** How many lost packets of sound this app asked for again. */
+  asked(): Promise<number> {
+    return this.page.evaluate(async () => {
+      let asked = 0;
+      for (const connection of window.connections)
+        for (const s of (await connection.getStats()).values())
+          if (s.type === "inbound-rtp" && s.kind === "audio") asked += s.nackCount ?? 0;
+      return asked;
+    });
   }
 
   /** Waits until new pictures keep coming in a video. */
@@ -186,6 +341,7 @@ export class World {
   /** Page errors, which no test may have. */
   readonly errors: string[] = [];
   readonly #running = new Set<ChildProcess>();
+  readonly #lines: Line[] = [];
   readonly #port: number;
   #ports = 0;
   #node?: ChildProcess;
@@ -231,8 +387,11 @@ export class World {
     await once(this.#node!, "exit");
   }
 
-  /** Starts an app for someone new. Without `udp`, their network blocks it. */
-  async person(name: string, { udp = true } = {}): Promise<Person> {
+  /**
+   * Starts an app for someone new. Without `udp`, their network blocks it. With `line`, they
+   * have a line to the node that can be bad.
+   */
+  async person(name: string, { udp = true, line = false } = {}): Promise<Person> {
     const url = `http://127.0.0.1:${this.#port + ++this.#ports}/`;
     this.#run("sept-server", [], name, {
       SEPT_DATA: `${this.dir}/${name}`,
@@ -242,11 +401,13 @@ export class World {
     await this.#answers(url);
     const page = await (await this.browser.newContext()).newPage();
     page.on("pageerror", (e) => this.errors.push(`${name}: ${e.message}`));
-    await page.addInitScript(prepare, { udp });
+    if (line) this.#lines.push(new Line(this.#port + ++this.#ports, this.#port));
+    const own = line ? this.#lines.at(-1) : undefined;
+    await page.addInitScript(prepare, { udp, port: own?.port ?? 0 });
     await page.goto(url);
     await page.getByPlaceholder("Name").fill(name);
     await page.getByRole("button", { name: "Continue" }).click();
-    return new Person(name, page);
+    return new Person(name, page, own);
   }
 
   /** Makes a server on the node, with a voice channel called Lounge, and lets the others in. */
@@ -273,6 +434,7 @@ export class World {
   }
 
   async stop() {
+    for (const line of this.#lines) line.close();
     await Promise.all(
       [...this.#running].map((p) => {
         p.kill();

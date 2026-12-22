@@ -6,6 +6,7 @@ import { Peer, type Host } from "./direct";
 import type { KeyMessage, TransformOptions } from "./e2ee.worker";
 import E2EEWorker from "./e2ee.worker?worker";
 import {
+  askAgain,
   cameraQuality,
   feed,
   limit,
@@ -13,6 +14,8 @@ import {
   preferCodecs,
   QUALITY,
   queue,
+  startFast,
+  tuneSound,
   type Incoming,
   type Quality,
   type Slot,
@@ -33,6 +36,7 @@ import type {
 declare const RTCRtpScriptTransform: new (
   worker: Worker,
   options: TransformOptions,
+  transfer: Transferable[],
 ) => RTCRtpScriptTransform;
 type Transformable = { transform: RTCRtpScriptTransform | null };
 
@@ -40,6 +44,11 @@ const REPLY_TIMEOUT = 15_000;
 const REWATCH_FOR = 45_000;
 /** How long sound may take to get through to the node. */
 const REACH_TIMEOUT = 12_000;
+
+/** A line is too slow if this much of what is sent to us is missing, in percent, */
+const MISSING = 15;
+/** and a screen shows fewer pictures than this in a second. Repeats make up for other loss. */
+const PICTURES = 3;
 
 /** With this many others in a call, direct connections are still a good idea. */
 const MOST_DIRECT = 3;
@@ -126,6 +135,13 @@ const volumeId = (key: string, of: Share["kind"]) => (of === "mic" ? key : `${ke
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Waits until a worker runs. Before that, WebKit sends sound as it is, without encryption. */
+const started = (worker: Worker) =>
+  new Promise<Worker>((resolve, reject) => {
+    worker.onmessage = () => resolve(worker);
+    worker.onerror = () => reject(new Error("Encryption didn't start. Try again."));
+  });
+
 /** Resolves once media can get through. Signaling takes another way, so it proves nothing. */
 function reached(pc: RTCPeerConnection): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -188,6 +204,8 @@ class Call implements CallEngine {
   #mutedBeforeDeafen = false;
 
   #worker: Worker | null = null;
+  /** Where to tell the transform of a line that it needs another key. */
+  #transforms = new Map<RTCRtpSender | RTCRtpReceiver, MessagePort>();
   #context: AudioContext | null = null;
   #mediaKey: CryptoKey | null = null;
   #keyed = new Set<string>();
@@ -268,7 +286,9 @@ class Call implements CallEngine {
       if (generation !== this.#generation) return;
       const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
       this.#mediaKey = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits"]);
-      this.#worker ??= new E2EEWorker();
+      const worker = this.#worker ?? (await started(new E2EEWorker()));
+      if (generation !== this.#generation) return;
+      this.#worker = worker;
       this.#context ??= new AudioContext();
       void this.#context.resume();
       await this.#connect(generation);
@@ -289,6 +309,7 @@ class Call implements CallEngine {
     this.#screens.clear();
     this.#rewatch.clear();
     this.#mediaKey = null; // or the next call would start with it, see #learnKey
+    void this.#context?.suspend(); // or a Mac wouldn't fall asleep any more
     this.status = "idle";
     this.server = this.channel = "";
     if (active) await App.CallLeave().catch(() => {});
@@ -306,7 +327,7 @@ class Call implements CallEngine {
     if (node) this.#open(); // at once, or we miss the first offer
     // Our key is part of those for sound and video, so the state has to be there.
     if (!this.#me) this.#state = await backend.getState();
-    // The first screen and the camera get their place in advance, so they start quickly.
+    // The first screen and the camera get their id and keys in advance, as they're likely.
     this.#slots = [newSlot("mic"), newSlot("screen"), newSlot("camera")];
     for (const { id } of this.#slots) await this.#learnKey(id, this.#me);
     if (stale()) return;
@@ -394,6 +415,7 @@ class Call implements CallEngine {
     this.#pub?.close();
     this.#sub?.close();
     this.#pub = this.#sub = null;
+    this.#transforms.clear();
     this.#onNode = false;
     this.#offering = queue();
     this.#answering = queue();
@@ -520,7 +542,10 @@ class Call implements CallEngine {
         void this.#answering(async () => {
           if (!sub || sub !== this.#sub) return;
           await sub.setRemoteDescription({ type: "offer", sdp: event.sdp });
-          await sub.setLocalDescription(await sub.createAnswer());
+          // In stereo, whatever it is. A microphone just sounds the same on both sides.
+          const { sdp } = await sub.createAnswer();
+          const tuned = askAgain(tuneSound(sdp!, () => "screen"));
+          await sub.setLocalDescription({ type: "answer", sdp: tuned });
           await App.CallAnswer(sub.localDescription!.sdp);
         }).catch((error) => {
           if (sub !== this.#sub) return; // we hung up meanwhile
@@ -588,8 +613,8 @@ class Call implements CallEngine {
     willing: () => !this.#leaving,
     learnKey: (share, sender) => this.#learnKey(share, sender),
     transform: (...args) => this.#transform(...args),
-    play: (track) => {
-      const player = new Player(track, this.#context!, this.audio.output);
+    play: (receiver) => {
+      const player = new Player(receiver, this.#context!, this.audio.output);
       player.silent = true; // until #adjust
       return player;
     },
@@ -726,10 +751,15 @@ class Call implements CallEngine {
     share: string,
     kind: string,
   ) {
-    (target as Transformable).transform = new RTCRtpScriptTransform(this.#worker!, {
-      op,
-      key: keyName(share, kind),
-    });
+    // The node uses a finished share's line again for the next. The transform has to stay:
+    // after another took its place, WebKit sometimes plays the sound without decrypting it.
+    const key = keyName(share, kind);
+    const known = this.#transforms.get(target);
+    if (known) return known.postMessage(key);
+    const { port1, port2: next } = new MessageChannel();
+    this.#transforms.set(target, port1);
+    const options: TransformOptions = { op, key, next };
+    (target as Transformable).transform = new RTCRtpScriptTransform(this.#worker!, options, [next]);
   }
 
   // --- Sending ---
@@ -806,7 +836,13 @@ class Call implements CallEngine {
       });
       answer.catch(() => {}); // it can fail before we get to wait for it
       await App.CallOffer(pub.localDescription!.sdp);
-      await pub.setRemoteDescription({ type: "answer", sdp: await answer });
+      const kindOf = (mid?: string) =>
+        this.#slots.some((s) => s.kind === "screen" && s.node?.audio.mid === mid)
+          ? "screen"
+          : "voice";
+      const sdp = tuneSound(await answer, kindOf);
+      const loud = this.#slots.some((s) => s.kind === "screen" && s.audio);
+      await pub.setRemoteDescription({ type: "answer", sdp: loud ? startFast(sdp) : sdp });
     });
   }
 
@@ -819,7 +855,8 @@ class Call implements CallEngine {
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { max: fps } },
-        audio: true,
+        // Without what we play ourselves, or the others would hear their own voices.
+        audio: { restrictOwnAudio: true } as MediaTrackConstraints,
       });
     } catch (error) {
       if ((error as DOMException).name !== "NotAllowedError") {
@@ -960,7 +997,8 @@ class Call implements CallEngine {
     this.#transform(receiver, "decrypt", share, track.kind);
     const entry: Incoming = {
       track,
-      player: track.kind === "audio" ? new Player(track, this.#context!, this.audio.output) : null,
+      player:
+        track.kind === "audio" ? new Player(receiver, this.#context!, this.audio.output) : null,
     };
     this.#incoming.set(share, [...(this.#incoming.get(share) ?? []), entry]);
     this.#show(share);
@@ -1205,7 +1243,8 @@ class Call implements CallEngine {
 
   #traffic: Traffic | null = null;
 
-  #measured: Pick<CallStats, "rtt" | "loss" | "held"> | null = null;
+  /** The last measurement, and the screen that got stuck in it, see #stuck. */
+  #measured: (Pick<CallStats, "rtt" | "loss" | "held"> & { stuck: string }) | null = null;
 
   async #measureTraffic() {
     const generation = this.#generation;
@@ -1213,11 +1252,14 @@ class Call implements CallEngine {
     let rtt = 0;
     let lostUp = 0;
     let held: CallStats["held"] = "";
+    const moving = new Set<MediaStreamTrack>();
     for (const pc of this.#connections) {
       const total = { up: 0, down: 0, received: 0, lost: 0 };
       const used = !this.direct || (pc !== this.#pub && pc !== this.#sub);
+      if (used && pc.connectionState === "disconnected") lostUp = 1; // nothing gets through
       const film = this.#camera?.track;
-      const filmed = film && pc.getTransceivers().find((t) => t.sender.track === film)?.mid;
+      const lines = pc.getTransceivers();
+      const filmed = film && lines.find((t) => t.sender.track === film)?.mid;
       for (const report of (await pc.getStats()).values()) {
         if (report.type === "candidate-pair" && report.nominated && report.currentRoundTripTime) {
           if (used) rtt = Math.max(rtt, report.currentRoundTripTime * 1000);
@@ -1232,6 +1274,8 @@ class Call implements CallEngine {
           total.down += report.bytesReceived;
           total.received += report.packetsReceived;
           total.lost += report.packetsLost;
+          const line = lines.find((t) => t.mid === report.mid);
+          if (line && report.framesPerSecond >= PICTURES) moving.add(line.receiver.track);
         }
       }
       now.totals.set(pc, total);
@@ -1249,11 +1293,17 @@ class Call implements CallEngine {
     }
     const rate = (bytes: number) => Math.round((bytes * 8) / (now.at - before.at));
     const total = since.lost + since.received;
-    const loss = 100 * Math.max(lostUp, total ? since.lost / total : 0);
+    const missing = total ? (100 * since.lost) / total : 0;
+    const loss = Math.max(100 * lostUp, missing);
     // Short trouble is normal, for instance when a screen share starts, so only
     // what lasts for two measurements counts.
     const last = this.#measured;
-    this.#measured = { rtt, loss, held };
+    const stuck = missing > MISSING ? this.#stuck(moving) : "";
+    this.#measured = { rtt, loss, held, stuck };
+    if (stuck && stuck === last?.stuck) {
+      this.unwatch(stuck);
+      this.error = "Your connection is too slow for this screen. You can try again later.";
+    }
     this.stats = {
       rtt: Math.min(rtt, last?.rtt ?? rtt),
       up: rate(since.up),
@@ -1261,6 +1311,20 @@ class Call implements CallEngine {
       loss: Math.min(loss, last?.loss ?? 0),
       held: held === last?.held ? held : "",
     };
+  }
+
+  /**
+   * The last screen we began to watch that shows no moving picture. If that's because it
+   * doesn't fit through our line, it takes the voices with it.
+   */
+  #stuck(moving: Set<MediaStreamTrack>): string {
+    const isStuck = (id: string) => {
+      const owner = this.#others().find((p) =>
+        p.shares.some((s) => s.id === id && s.kind === "screen"),
+      );
+      return owner && !this.#entries(id, owner.key).some(({ track }) => moving.has(track));
+    };
+    return this.#watched.findLast(isStuck) ?? "";
   }
 
   dismissError() {

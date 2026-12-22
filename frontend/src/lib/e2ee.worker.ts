@@ -10,6 +10,8 @@ export interface TransformOptions {
   op: "encrypt" | "decrypt";
   /** Which key to use, see `keyName` in call.svelte.ts. */
   key: string;
+  /** Tells which key comes next. */
+  next: MessagePort;
 }
 
 export interface KeyMessage {
@@ -76,9 +78,9 @@ function nonce(counter: number): Uint8Array<ArrayBuffer> {
 
 // A track can go to the node and to several people at once, each with their own
 // encryptor. They share one counter per key, so no nonce is used twice.
-function encryptor(name: string) {
+function encryptor(options: TransformOptions) {
   return async (frame: Frame, out: TransformStreamDefaultController<Frame>) => {
-    const state = keys.get(name);
+    const state = keys.get(options.key);
     const key = await state?.key;
     if (!state || !key || state.next === 0xffffffff) return;
     const n = state.next++;
@@ -100,9 +102,9 @@ function encryptor(name: string) {
   };
 }
 
-function decryptor(name: string) {
+function decryptor(options: TransformOptions) {
   return async (frame: Frame, out: TransformStreamDefaultController<Frame>) => {
-    const state = keys.get(name);
+    const state = keys.get(options.key);
     const size = frame.data.byteLength - TRAILER;
     if (!state || size < 0) return;
     const { seen } = state;
@@ -135,9 +137,12 @@ function decryptor(name: string) {
 (
   self as unknown as { onrtctransform: (event: { transformer: Transformer }) => void }
 ).onrtctransform = ({ transformer: { options, readable, writable } }) => {
-  const transform = options.op === "encrypt" ? encryptor(options.key) : decryptor(options.key);
+  options.next.onmessage = ({ data }: MessageEvent<string>) => (options.key = data);
+  const transform = options.op === "encrypt" ? encryptor(options) : decryptor(options);
   readable
     .pipeThrough(new TransformStream({ transform }))
     .pipeTo(writable)
     .catch(() => {});
 };
+
+self.postMessage("started"); // calls wait for this

@@ -1,19 +1,51 @@
+import { isMacWebKit } from "./platform";
+
+/**
+ * How long new sound stays quiet, in milliseconds. Until about then it has gaps and
+ * is stretched, while the connection fills its buffer.
+ */
+const SETTLING = 500;
+/** The same, when we aren't told that something arrives. */
+const UNTOLD = 3000;
+/**
+ * How much sound we ask the connection to buffer at first, and how long it keeps to that
+ * once we hear something. By itself it starts with almost nothing, and gaps teach it more.
+ */
+const HEAD_START = 150;
+const HEAD_START_FOR = 2500;
+/** How softly volumes change, in seconds. */
+const FADE = 0.03;
+
 /** Plays one remote audio track, with volume up to 200%. */
 export class Player {
   #element = new Audio();
   #stream: MediaStream;
   #context: AudioContext;
   #tap: { source: MediaStreamAudioSourceNode; gain: GainNode; meter: AnalyserNode } | null = null;
+  #output: string;
   #volume = 1;
   #silent = false;
+  #settled = false;
 
-  constructor(track: MediaStreamTrack, context: AudioContext, output: string) {
+  constructor(receiver: RTCRtpReceiver, context: AudioContext, output: string) {
+    const { track } = receiver;
     this.#stream = new MediaStream([track]);
     this.#context = context;
+    this.#output = output;
     this.#element.autoplay = true;
     this.#element.srcObject = this.#stream;
     void this.setOutput(output);
     this.#element.play().catch(() => {});
+    const settle = (wait: number) => {
+      receiver.jitterBufferTarget = HEAD_START;
+      setTimeout(() => {
+        this.#settled = true;
+        this.#apply();
+      }, wait);
+      setTimeout(() => (receiver.jitterBufferTarget = null), wait + HEAD_START_FOR);
+    };
+    settle(track.muted ? UNTOLD : SETTLING);
+    track.addEventListener("unmute", () => settle(SETTLING), { once: true });
   }
 
   set volume(volume: number) {
@@ -37,23 +69,37 @@ export class Player {
     return samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
   }
 
-  // The element handles normal volumes, because browsers cancel echo best for
-  // elements. Only louder than 100% needs the detour through Web Audio.
+  /**
+   * The element handles normal volumes, because browsers cancel echo best for
+   * elements. Only louder than 100% needs the detour through Web Audio.
+   *
+   * The web view of macOS is different: an element that starts while the microphone
+   * is on, as after deafening, plays through the system's voice processing, which is
+   * made for speech and spoils music. Web Audio has an output of its own. It only
+   * plays on the default device, but the voice processing leaves the others alone.
+   */
+  get #detour() {
+    return this.#volume > 1 || (isMacWebKit && !this.#output);
+  }
+
   #apply() {
-    const boosted = this.#volume > 1 && !this.#silent;
-    this.#element.muted = this.#silent || boosted;
+    const silent = this.#silent || !this.#settled;
+    const detour = this.#detour && !silent;
+    this.#element.muted = silent || detour;
     this.#element.volume = Math.min(this.#volume, 1);
-    if (this.#volume !== 1 && !this.#silent) {
+    if (detour || (this.#volume !== 1 && !silent)) {
       if (!this.#tap) {
         const source = this.#context.createMediaStreamSource(this.#stream);
         const gain = this.#context.createGain();
+        gain.gain.value = 0;
         const meter = this.#context.createAnalyser();
         meter.fftSize = 8192; // as long as it takes until the next look at it
         source.connect(gain).connect(this.#context.destination);
         source.connect(meter);
         this.#tap = { source, gain, meter };
       }
-      this.#tap.gain.gain.value = boosted ? this.#volume : 0;
+      const volume = detour ? this.#volume : 0;
+      this.#tap.gain.gain.setTargetAtTime(volume, this.#context.currentTime, FADE);
     } else {
       this.#tap?.source.disconnect();
       this.#tap?.gain.disconnect();
@@ -62,6 +108,8 @@ export class Player {
   }
 
   async setOutput(output: string) {
+    this.#output = output;
+    this.#apply();
     try {
       await this.#element.setSinkId?.(output);
     } catch {

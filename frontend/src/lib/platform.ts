@@ -3,6 +3,8 @@ import { toPng } from "./picture";
 
 export const isMac = /Mac/.test(navigator.userAgent);
 export const isWindows = /Windows/.test(navigator.userAgent);
+/** The web view that macOS brings, and not Chromium on a Mac, which the tests use. */
+export const isMacWebKit = isMac && !/Chrome/.test(navigator.userAgent);
 
 /** "mod+shift+m" → "⌘⇧M" on a Mac, "Ctrl+Shift+M" elsewhere. */
 export function keyLabel(combo: string): string {

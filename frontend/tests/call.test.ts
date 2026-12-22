@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { arrange } from "../src/lib/grid";
-import { cameraQuality, feed, newSlot, type Line } from "../src/lib/media";
+import {
+  askAgain,
+  cameraQuality,
+  feed,
+  newSlot,
+  startFast,
+  tuneSound,
+  type Line,
+} from "../src/lib/media";
 
 const view = { width: 780, height: 500 };
 
@@ -73,4 +81,32 @@ test("a limit that didn't work is set again", async () => {
   await feed(line, slot);
   await feed(line, slot);
   expect(set).toEqual([150_000]);
+});
+
+test("a stream is sent in stereo, a voice isn't, and nothing else changes", () => {
+  const audio = (mid: string, fmtp: string) =>
+    `m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:${mid}\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 ${fmtp}\r\n`;
+  const video = "m=video 9 UDP/TLS/RTP/SAVPF 98\r\na=mid:1\r\na=fmtp:98 profile-id=0\r\n";
+  const plain = "minptime=10;useinbandfec=1";
+  const sdp = ["v=0\r\n", audio("0", plain), video, audio("2", plain)].join("");
+  const seen: unknown[] = [];
+  const tuned = tuneSound(
+    sdp,
+    (mid, index) => (seen.push([mid, index]), index ? "screen" : "voice"),
+  );
+  expect(seen).toEqual([["0", 0], ["2", 1]]); // prettier-ignore
+  const wanted = [`${plain};maxaveragebitrate=64000`, `${plain};stereo=1;maxaveragebitrate=128000`];
+  expect(tuned).toBe(["v=0\r\n", audio("0", wanted[0]), video, audio("2", wanted[1])].join(""));
+  // What the other side asked for makes room for our own.
+  expect(tuneSound(tuned, () => "voice")).not.toContain("stereo");
+  expect(tuneSound(tuned, (_, index) => (index ? "screen" : "voice"))).toBe(tuned);
+});
+
+test("lost sound is asked for again, and only the picture we send gets a faster start", () => {
+  const sound = "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
+  const picture = (hint = "") =>
+    `m=video 9 UDP/TLS/RTP/SAVPF 98 100\r\na=rtpmap:98 VP9/90000\r\na=fmtp:98 profile-id=0${hint}\r\n` +
+    "a=rtpmap:100 VP9/90000\r\na=fmtp:100 profile-id=2\r\n";
+  expect(askAgain(sound + picture())).toBe(`${sound}a=rtcp-fb:111 nack\r\n${picture()}`);
+  expect(startFast(sound + picture())).toBe(sound + picture(";x-google-start-bitrate=1500"));
 });

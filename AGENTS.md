@@ -215,6 +215,8 @@ when a call breaks in a way that the others didn't catch, and see it fail withou
   `frontend/test-results`. On GitHub that's the file `calls` of the run. Open the
   recording with `bunx playwright show-trace <trace.zip>`.
 - Playwright brings its own browser: `bunx playwright install --only-shell chromium`.
+- `world.person(name, { line: true })` gives someone a line of their own to the node.
+  Its `loss` and `speed` make it a bad one, also in the middle of a call.
 - It can't tell how a call sounds, and it knows nothing of real microphones or the web
   views of Windows and macOS. Try those by hand.
 

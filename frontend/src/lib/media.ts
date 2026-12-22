@@ -116,6 +116,42 @@ export function preferCodecs(transceiver: RTCRtpTransceiver) {
   transceiver.setCodecPreferences(codecs.sort((a, b) => rank(a) - rank(b)));
 }
 
+/** How sound is sent. By itself Opus takes 32 kbit/s and mixes everything down to mono. */
+const SOUND = {
+  voice: ["maxaveragebitrate=64000"],
+  screen: ["stereo=1", "maxaveragebitrate=128000"],
+};
+
+/**
+ * Changes a description so that it asks for better sound. The other side's says how
+ * we send, and our own whether we play in stereo. `kindOf` gets the id of a section
+ * for sound, and how many come before it.
+ */
+export function tuneSound(
+  sdp: string,
+  kindOf: (mid: string | undefined, index: number) => keyof typeof SOUND,
+) {
+  let index = 0;
+  const sections = sdp.split(/^(?=m=)/m).map((section) => {
+    const opus = /^a=rtpmap:(\d+) opus\//im.exec(section)?.[1];
+    if (!section.startsWith("m=audio") || !opus) return section;
+    const wanted = SOUND[kindOf(/^a=mid:(\S+)/m.exec(section)?.[1], index++)];
+    return section.replace(new RegExp(`^(a=fmtp:${opus} )(.*)`, "m"), (_, start, now: string) => {
+      const rest = now.split(";").filter((p) => !/^\s*(stereo|maxaveragebitrate)=/.test(p));
+      return start + [...rest, ...wanted].join(";");
+    });
+  });
+  return sections.join("");
+}
+
+/** Lets pictures start at 1.5 Mbit/s, and not at the little that voices needed before. */
+export const startFast = (sdp: string) =>
+  sdp.replace(/^a=fmtp:\d+ profile-id=0.*$/gm, "$&;x-google-start-bitrate=1500");
+
+/** Asks for lost sound again. By themselves, browsers do that only for pictures. */
+export const askAgain = (sdp: string) =>
+  sdp.replace(/^a=rtpmap:(\d+) opus\/.*$/gim, "$&\r\na=rtcp-fb:$1 nack");
+
 /** Runs tasks one after another, whether or not earlier ones failed. */
 export function queue() {
   let last: Promise<unknown> = Promise.resolve();

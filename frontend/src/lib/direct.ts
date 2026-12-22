@@ -1,6 +1,6 @@
 import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
 import type { TransformOptions } from "./e2ee.worker";
-import { feed, preferCodecs, queue, type Incoming, type Line, type Slot } from "./media";
+import { feed, preferCodecs, queue, tuneSound, type Incoming, type Line, type Slot } from "./media";
 import type { Player } from "./player";
 
 /** How long a connection may take to open, be silent, and rest after it failed. */
@@ -56,7 +56,7 @@ export interface Host {
     share: string,
     kind: string,
   ): void;
-  play(track: MediaStreamTrack): Player;
+  play(receiver: RTCRtpReceiver): Player;
   /** Called when something about a connection is different. */
   changed(): void;
 }
@@ -308,7 +308,8 @@ export class Peer {
         this.#lines.push({ video, audio: pc.addTransceiver("audio") });
       }
       const lines = this.#encryptOurs();
-      await pc.setLocalDescription(await pc.createOffer());
+      const { sdp: ours } = await pc.createOffer();
+      await pc.setLocalDescription({ type: "offer", sdp: tuneSound(ours!, soundOf) });
       const answer = new Promise<{ lines: string[]; sdp: string }>(
         (resolve) => (this.#answered = resolve),
       );
@@ -341,14 +342,15 @@ export class Peer {
     const lines = this.#encryptOurs();
     await this.#decryptTheirs(theirs);
     if (id !== this.#id) return;
-    await pc.setLocalDescription(await pc.createAnswer());
+    const { sdp: ours } = await pc.createAnswer();
+    await pc.setLocalDescription({ type: "answer", sdp: tuneSound(ours!, soundOf) });
     this.#tell({ type: "answer", id, lines, sdp: bare(pc.localDescription!.sdp) });
     this.host.changed();
   }
 
-  async #accept(pc: RTCPeerConnection, description: RTCSessionDescriptionInit) {
+  async #accept(pc: RTCPeerConnection, { type, sdp }: { type: "offer" | "answer"; sdp: string }) {
     const first = !pc.remoteDescription;
-    await pc.setRemoteDescription(description);
+    await pc.setRemoteDescription({ type, sdp: tuneSound(sdp, soundOf) });
     if (!first) return;
     for (const address of this.#addresses) {
       const [ip, port] = address.split(":");
@@ -377,7 +379,7 @@ export class Peer {
       this.#theirs.push(id);
       this.host.transform(audio.receiver, "decrypt", id, "audio");
       const { track } = audio.receiver;
-      const entries: Incoming[] = [{ track, player: this.host.play(track) }];
+      const entries: Incoming[] = [{ track, player: this.host.play(audio.receiver) }];
       if (video) {
         this.host.transform(video.receiver, "decrypt", id, "video");
         entries.push({ track: video.receiver.track, player: null });
@@ -389,4 +391,7 @@ export class Peer {
 }
 
 /** Without the addresses: the only way to the other web view is through the two apps. */
+/** The first line is the microphone, see `Line`. */
+const soundOf = (_: unknown, index: number) => (index ? "screen" : "voice");
+
 const bare = (sdp: string) => sdp.replace(/^a=(candidate|end-of-candidates).*\r\n/gm, "");

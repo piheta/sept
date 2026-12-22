@@ -262,15 +262,16 @@ class App {
       }, TYPING_MS + 50);
     });
     backend.on("notify", (n) => this.#notify(n));
-    $effect.root(() => this.#hearEnd());
+    $effect.root(() => this.#hearCall());
     await this.reload();
   }
 
-  /** Plays a sound when a call ends for us, however that comes about. */
-  #hearEnd() {
+  /** Plays a sound when we get into a call, and when it ends for us, however that comes about. */
+  #hearCall() {
     let before: CallStatus = "idle";
     $effect(() => {
       const wasIn = before === "connected" || before === "reconnecting";
+      if (before === "connecting" && call.status === "connected") this.#play("join");
       before = call.status;
       if (wasIn && before === "idle" && !this.#moving) this.#play("hangup");
     });

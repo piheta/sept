@@ -16,7 +16,7 @@ const frame = (size: number, type?: string): Frame => ({
 const copy = (f: Frame): Frame => ({ ...f, data: f.data.slice(0) });
 const hex = (frames: Frame[]) => frames.map((f) => Buffer.from(f.data).toString("hex"));
 
-async function run(op: "encrypt" | "decrypt", key: string, frames: Frame[]) {
+async function run(op: "encrypt" | "decrypt", key: string, frames: Frame[], another = "") {
   const out: Frame[] = [];
   await new Promise<void>((close) => {
     const readable = new ReadableStream({
@@ -26,12 +26,21 @@ async function run(op: "encrypt" | "decrypt", key: string, frames: Frame[]) {
       },
     });
     const writable = new WritableStream({ write: (f) => void out.push(f), close });
-    scope.onrtctransform({ transformer: { options: { op, key }, readable, writable } });
+    const next = {} as MessagePort;
+    scope.onrtctransform({ transformer: { options: { op, key, next }, readable, writable } });
+    if (another) next.onmessage!({ data: another } as MessageEvent);
   });
   return out;
 }
 
 const plain = [frame(500, "key"), frame(200, "delta"), frame(80), frame(2, "delta"), frame(0)];
+
+test("a line that is used again takes the key of its next share", async () => {
+  for (const name of ["first", "second"]) setKey(name, newKey());
+  const sealed = await run("encrypt", "first", plain, "second");
+  expect(hex(await run("decrypt", "second", sealed))).toEqual(hex(plain));
+  expect(await run("decrypt", "second", sealed, "first")).toEqual([]);
+});
 
 test("frames survive the round trip, and only with the right key", async () => {
   const key = newKey();

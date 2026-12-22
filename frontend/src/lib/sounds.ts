@@ -14,11 +14,14 @@ const tunes: Record<Sound, number[]> = {
 };
 
 let context: AudioContext | undefined;
+let quiet: ReturnType<typeof setTimeout>;
 
 export function play(sound: Sound) {
   try {
     context ??= new AudioContext();
     void context.resume();
+    clearTimeout(quiet);
+    quiet = setTimeout(() => void context?.suspend(), 2000); // or a Mac wouldn't fall asleep
     const step = 0.09;
     tunes[sound].forEach((frequency, i) => {
       const at = context!.currentTime + i * step;

@@ -32,6 +32,40 @@ test("a screen can be watched, stopped and shared again", async ({ world }) => {
   }
 });
 
+test("a screen's sound arrives in stereo", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await ann.share({ sound: true });
+  await bob.button("Watch").click();
+  const onlyLeft = ([left, right]: [number, number]) => left > 0.05 && right < left / 10;
+  await expect.poll(async () => (await bob.loudness()).filter(onlyLeft).length).toBe(1);
+  expect(await ann.bitrates()).toEqual([64, 128]);
+  expect(await bob.bitrates()).toEqual([64]);
+});
+
+test("a direct call sounds the same", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  for (const person of [ann, bob]) await person.allowDirect();
+  await ann.join();
+  await bob.join();
+  // Two for the node, and one for Bob, which can take more than one try.
+  const connected = () =>
+    ann.page.evaluate(
+      () => window.connections.filter((c) => c.connectionState === "connected").length,
+    );
+  await expect.poll(connected).toBe(3);
+  await ann.share({ sound: true });
+  await bob.button("Watch").click();
+  await world.stopNode();
+  const onlyLeft = ([left, right]: [number, number]) => left > 0.05 && right < left / 10;
+  await expect.poll(async () => (await bob.loudness()).filter(onlyLeft).length).toBe(1);
+  await expect.poll(() => ann.hearing()).toBe(1);
+  await bob.sees(bob.page.getByLabel("Ann's screen", { exact: true }));
+});
+
 test("the others close up when someone with a camera leaves", async ({ world }) => {
   const [ann, bob, cat] = [
     await world.person("Ann"),
@@ -89,6 +123,72 @@ test("a call goes over TCP when a network blocks UDP", async ({ world }) => {
   await bob.sees(bob.page.getByLabel("Ann's screen", { exact: true }));
 });
 
+test("a screen stops when the line is too slow for it, but not when packets get lost", async ({
+  world,
+}) => {
+  const ann = await world.person("Ann");
+  const bob = await world.person("Bob", { line: true });
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await ann.share({ busy: true });
+  await bob.button("Watch").click();
+  const screen = bob.page.getByLabel("Ann's screen", { exact: true });
+  await bob.sees(screen);
+
+  // Both sound and pictures are asked for again.
+  bob.line!.loss = 0.3;
+  await bob.page.waitForTimeout(8000);
+  expect(await bob.asked()).toBeGreaterThan(20);
+  await bob.sees(screen);
+
+  bob.line!.loss = 0;
+  bob.line!.speed = 400;
+  await expect(bob.page.getByText("Your connection is too slow for this screen.")).toBeVisible();
+  await expect(screen).toBeHidden();
+  await expect.poll(() => bob.hearing()).toBe(1);
+  bob.line!.speed = Infinity;
+  await bob.button("Watch").click();
+  await bob.sees(screen);
+});
+
+test("the app says so when nothing arrives any more", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await expect(bob.button(/Good connection/).first()).toBeVisible();
+  bob.line!.loss = 1;
+  await expect(bob.button(/Poor connection/).first()).toBeVisible({ timeout: 12_000 });
+});
+
+test("nobody gets into a call without encryption", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.page.route("**/e2ee.worker*", (route) => route.abort());
+  await bob.channel("Lounge").click();
+  await expect(bob.page.getByText("Encryption didn't start. Try again.")).toBeVisible();
+  await expect(bob.button("Leave call")).toBeHidden();
+  await bob.page.unroute("**/e2ee.worker*");
+  await bob.join();
+  for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
+});
+
+test("nothing keeps a computer awake after a call", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  const running = () =>
+    ann.page.evaluate(() => window.contexts.filter((c) => c.state === "running").length);
+  await bob.join();
+  for (let i = 0; i < 2; i++) {
+    await ann.join();
+    await expect.poll(() => ann.hearing()).toBe(1);
+    await ann.leave();
+    await expect.poll(running, { timeout: 5000 }).toBe(0);
+  }
+});
+
 test("sounds tell what happens in a call", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);
@@ -96,14 +196,15 @@ test("sounds tell what happens in a call", async ({ world }) => {
   await expect(bob.channel("Office")).toBeVisible();
 
   await ann.join();
-  expect(await ann.heard()).toEqual([]);
+  expect(await ann.heard()).toEqual(["join"]);
   await bob.join();
+  expect(await bob.heard()).toEqual(["join"]);
   expect(await ann.heard()).toEqual(["join"]);
   await ann.share();
   expect(await bob.heard()).toEqual(["live"]);
   await ann.stopSharing();
   await bob.join("Office"); // straight from one call to the other
-  expect(await bob.heard()).toEqual([]);
+  expect(await bob.heard()).toEqual(["join"]);
   expect(await ann.heard()).toEqual(["leave"]);
   await bob.leave();
   expect(await bob.heard()).toEqual(["hangup"]);
