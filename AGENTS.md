@@ -61,6 +61,7 @@ released, and what to keep in mind while doing it.
 | `internal/identity` | A person's Ed25519 key pair, and X25519 agreement from it |
 | `internal/invite` | Invites, and every key derived from a server's secret |
 | `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
+| `frontend/e2e` | Tests that play whole calls, see below |
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
 | `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them. `appicon.svg` is the icon: render it in a browser to the 1024 px `appicon.png` (ImageMagick draws it wrong), and the build makes the macOS and Windows icons from that. `cmd/dmg` makes the macOS disk image. `darwin/dmg-background.svg` is behind its icons: render it at twice its size to the `.png`, with 144 dpi. `darwin/dmg-disk.svg` is the disk's own icon: render it to a 1024 px picture, and make the `.icns` with `iconutil` |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
@@ -132,11 +133,12 @@ You need Go (see `go.mod`), [Bun](https://bun.sh), and
 ```bash
 wails3 dev                       # the app with live reload
 wails3 task test                 # what CI runs: vet, go test -short -race, svelte-check, bun test
+wails3 task e2e                  # whole calls in headless browsers, which CI runs too
 go test -race ./...              # every Go test, including the slow ones
 gofmt -l . && go vet ./...
 cd frontend && bun run check     # svelte-check, which fails on warnings too
 cd frontend && bun test
-cd frontend && bunx prettier --check src   # --write to fix
+cd frontend && bunx prettier --check src tests e2e   # --write to fix
 ```
 
 There is no ESLint configuration: Prettier and svelte-check are the checks.
@@ -196,7 +198,29 @@ Take screenshots with Playwright's headless Chromium:
   (`page.addStyleTag`), or it looks black.
 - Look at every screenshot before saying the UI works.
 
-### End to end, with real apps and a real node
+The demo page doesn't load Wails' own script, which takes part in some things, such
+as dropping files. Test those in the real app.
+
+### Whole calls
+
+`wails3 task e2e` plays calls the way people have them: `frontend/e2e/calls.ts` has
+the tests, and `world.ts` starts a node, an app for each person and their pages. It
+checks who hears whom after decrypting, that pictures move, that calls survive a node's
+restart and go over TCP without UDP, and that no page logs an error. Add a test there
+when a call breaks in a way that the others didn't catch, and see it fail without the fix.
+
+- For one test, build with the task once, and then run
+  `cd frontend && bunx playwright test -g "close up"`. After a change, build again.
+- A failed test leaves a recording and the logs of the node and the apps in
+  `frontend/test-results`. On GitHub that's the file `calls` of the run. Open the
+  recording with `bunx playwright show-trace <trace.zip>`.
+- Playwright brings its own browser: `bunx playwright install --only-shell chromium`.
+- It can't tell how a call sounds, and it knows nothing of real microphones or the web
+  views of Windows and macOS. Try those by hand.
+
+### End to end by hand, with real apps and a real node
+
+For what isn't covered above. The helpers in `frontend/e2e/world.ts` do most of this.
 
 With the `server` build tag, Wails serves the page over HTTP and opens no
 window. A headless browser can then use the real app.

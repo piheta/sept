@@ -26,6 +26,27 @@ jobs:
       - name: Build the node
         run: CGO_ENABLED=0 wails3 task node
 
+  # Whole calls: real apps on a real node, with made-up microphones and cameras.
+  calls:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+
+      - name: Install the browser
+        run: cd frontend && bun install --frozen-lockfile && bunx playwright install --with-deps --only-shell chromium
+
+      - name: Test
+        run: wails3 task e2e
+
+      - name: Keep what failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: calls
+          path: frontend/test-results
+          retention-days: 7
+
   # Files, networks and replacing a running program work differently elsewhere.
   other-systems:
     strategy:

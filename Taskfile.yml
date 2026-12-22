@@ -81,3 +81,12 @@ tasks:
       - go test -short -race ./...
       - cd frontend && bun run check
       - cd frontend && bun test
+
+  e2e:
+    summary: Plays whole calls, with real apps and a real node in headless browsers
+    deps:
+      - task: common:build:frontend
+    cmds:
+      - go build -tags server,production -o "{{.BIN_DIR}}/sept-server{{exeExt}}" .
+      - task: node
+      - cd frontend && bunx playwright test

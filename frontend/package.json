@@ -8,12 +8,13 @@
     "build:dev": "vite build --minify false --mode development",
     "build": "vite build --mode production",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "format": "prettier --write src tests"
+    "format": "prettier --write src tests e2e"
   },
   "dependencies": {
     "@wailsio/runtime": "3.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
     "@tailwindcss/vite": "^4.1.0",
     "prettier": "^3.6.0",
