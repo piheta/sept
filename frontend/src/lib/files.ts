@@ -74,3 +74,15 @@ export async function measure(file: File): Promise<{ width: number; height: numb
 }
 
 export const hasFiles = (data: DataTransfer | null) => !!data?.types.includes("Files");
+
+/**
+ * The files of a drop. A folder comes as an empty file: Chromium gives it a size, but
+ * nothing in it can be read.
+ */
+export function dropped({ items }: DataTransfer): File[] {
+  return [...items].flatMap((item) => {
+    const file = item.getAsFile();
+    if (!file) return [];
+    return item.webkitGetAsEntry()?.isDirectory ? new File([], file.name) : file;
+  });
+}

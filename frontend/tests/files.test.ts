@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fit, kindOf, sizeLabel } from "../src/lib/files";
+import { dropped, fit, kindOf, sizeLabel } from "../src/lib/files";
 import { judge } from "../src/lib/health";
 
 const size = { width: 100, height: 50 };
@@ -22,6 +22,19 @@ test("sizes are readable", () => {
   ]);
   expect(fit(4000, 3000, 400, 320)).toEqual({ width: 400, height: 300 });
   expect(fit(20, 10, 400, 320)).toEqual({ width: 20, height: 10 });
+});
+
+test("a dropped folder has nothing to send", () => {
+  const item = (file: File | null, isDirectory = false) => ({
+    getAsFile: () => file,
+    webkitGetAsEntry: () => file && { isDirectory },
+  });
+  const note = new File(["hello"], "note.txt");
+  const folder = new File(["what Chromium makes up"], "photos");
+  const items = [item(folder, true), item(null), item(note)];
+  const files = dropped({ items } as unknown as DataTransfer);
+  expect(files.map((f) => f.size)).toEqual([0, 5]);
+  expect(files[1]).toBe(note);
 });
 
 test("a connection is judged by its worst part", () => {

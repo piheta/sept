@@ -2,7 +2,7 @@
   import { app } from "../../lib/app.svelte";
   import type { Chat } from "../../lib/chat.svelte";
   import { draftOf } from "../../lib/drafts.svelte";
-  import { hasFiles } from "../../lib/files";
+  import { dropped, hasFiles } from "../../lib/files";
   import { usePane } from "../../lib/pane";
   import type { Channel, Server } from "../../lib/types";
   import MiniPlayer from "../call/MiniPlayer.svelte";
@@ -39,17 +39,22 @@
     !app.split || (e.target instanceof Node && !!panel.closest("[data-pane]")?.contains(e.target));
 
   // Web views disagree on when a drag leaves the window, but all of them keep
-  // sending this event for as long as it is over it.
-  function ondragover(e: DragEvent) {
+  // sending dragover for as long as it is over it.
+  function ondrag(e: DragEvent) {
     if (!hasFiles(e.dataTransfer)) return;
     dropping = mine(e);
     clearTimeout(timer);
-    if (dropping) timer = setTimeout(() => (dropping = false), 600);
+    if (!dropping) return;
+    timer = setTimeout(() => (dropping = false), 600);
+    // Wails has just turned the files down, on this same event: its own drops are off,
+    // as they only give Go the paths. The window hears of it last, so this counts.
+    // Without it, the drop never comes.
+    e.dataTransfer!.dropEffect = "copy";
   }
 
   function ondrop(e: DragEvent) {
     dropping = false;
-    if (hasFiles(e.dataTransfer) && mine(e)) draft.attach(e.dataTransfer!.files);
+    if (hasFiles(e.dataTransfer) && mine(e)) draft.attach(dropped(e.dataTransfer!));
   }
 
   function editLast() {
@@ -73,7 +78,7 @@
   }
 </script>
 
-<svelte:window {ondragover} {ondrop} />
+<svelte:window ondragenter={ondrag} ondragover={ondrag} {ondrop} />
 
 <div bind:this={panel} class="surface relative flex min-h-0 flex-1 flex-col">
   <Header
