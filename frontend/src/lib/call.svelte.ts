@@ -279,6 +279,7 @@ class Call implements CallEngine {
     for (const { stream } of this.#screens) for (const track of stream.getTracks()) track.stop();
     this.#screens.clear();
     this.#rewatch.clear();
+    this.#mediaKey = null; // or the next call would start with it, see #learnKey
     this.status = "idle";
     this.server = this.channel = "";
     if (active) await App.CallLeave().catch(() => {});
@@ -684,10 +685,12 @@ class Call implements CallEngine {
   /**
    * Every stream has its own key, derived from the server's secret, the share
    * id and the sender. If the node passes a stream off as someone else's, the
-   * key comes out wrong and nothing plays.
+   * key comes out wrong and nothing plays. Each is only made once, so not before
+   * we have the secret of this call.
    */
   async #learnKey(share: string, sender: string) {
-    if (!this.#mediaKey || !this.#worker) return;
+    const mediaKey = this.#mediaKey;
+    if (!mediaKey || !this.#worker) return;
     for (const kind of ["audio", "video"]) {
       const name = keyName(share, kind);
       if (this.#keyed.has(name)) continue;
@@ -700,9 +703,10 @@ class Call implements CallEngine {
           salt: text.encode(share),
           info: text.encode(`sept-frame-v1 ${sender} ${kind}`),
         },
-        this.#mediaKey,
+        mediaKey,
         256,
       );
+      if (mediaKey !== this.#mediaKey) return; // we left meanwhile
       if (this.#keyed.has(name)) this.#worker.postMessage({ name, key } satisfies KeyMessage);
     }
   }
