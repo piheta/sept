@@ -128,7 +128,7 @@
 >
   {#if compact}
     <time
-      class="absolute left-1 mt-[0.25rem] text-[0.75rem] text-gray-400 tabular-nums opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
+      class="absolute left-1 mt-[0.25rem] text-[0.75rem] text-gray-400 tabular-nums opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
       datetime={new Date(message.sentAt).toISOString()}
     >
       {shortTimeOf(message.sentAt)}
@@ -234,7 +234,7 @@
     <div
       class="floating absolute -top-4 right-2 z-10 flex gap-0.5 rounded-md p-1 {picking
         ? ''
-        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}"
+        : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-has-focus-visible:opacity-100'}"
     >
       <IconButton
         icon="smile-plus"

@@ -24,7 +24,13 @@ static id withoutWritingTools(id self, SEL _cmd, NSRect frame, WKWebViewConfigur
 	return ((id (*)(id, SEL, NSRect, WKWebViewConfiguration *))makeWebView)(self, _cmd, frame, config);
 }
 
-static void hideWritingTools(void) {
+// A trackpad reports its pressure for as long as it's pressed. While text is selected,
+// WebKit takes that for hovering, and whatever the pointer passes stays lit until it comes
+// back. The page has no use for pressure.
+static void ignorePressure(id self, SEL _cmd, NSEvent *event) {}
+
+static void adjustWebView(void) {
+	class_replaceMethod([WKWebView class], @selector(pressureChangeWithEvent:), (IMP)ignorePressure, "v@:@");
 	Method init = class_getInstanceMethod([WKWebView class], @selector(initWithFrame:configuration:));
 	if (init && !makeWebView) {
 		makeWebView = method_setImplementation(init, (IMP)withoutWritingTools);
@@ -33,6 +39,6 @@ static void hideWritingTools(void) {
 */
 import "C"
 
-// hideWritingTools keeps Writing Tools and the Siri button out of the window. It
-// must run before the window is made.
-func hideWritingTools() { C.hideWritingTools() }
+// adjustWebView keeps Writing Tools and the Siri button out of the window, and hovering
+// right while text is selected. It must run before the window is made.
+func adjustWebView() { C.adjustWebView() }

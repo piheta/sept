@@ -50,7 +50,7 @@ released, and what to keep in mind while doing it.
 
 | Path | What it is |
 |------|------------|
-| `main.go`, `windowdrag_*.go`, `writingtools_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools and the Siri button are turned off in the page |
+| `main.go`, `windowdrag_*.go`, `webview_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools, the Siri button and trackpad pressure are turned off in the page |
 | `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
 | `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
 | `internal/proto` | Frames between apps and nodes |
