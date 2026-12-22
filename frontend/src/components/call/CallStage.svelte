@@ -66,8 +66,6 @@
       ? tiles.filter((t) => !big.includes(t) && (t.screen || showPeople || !screens.length))
       : [],
   );
-  /** One list, in which tiles only move: a video that starts over would flicker. */
-  const placed = $derived(tiles.filter((t) => big.includes(t) || small.includes(t)));
   const layout = $derived(
     arrange(
       big.length,
@@ -77,7 +75,17 @@
       screens.length || large ? 16 / 9 : 4 / 3,
     ),
   );
-  const order = $derived([...big, ...small]);
+  /**
+   * One list, in which tiles only move: a video that starts over would flicker. Each
+   * knows its place, since one that is about to go can't look it up any more.
+   */
+  const placed = $derived.by(() => {
+    const boxes = new Map([...big, ...small].map((t, i) => [t, layout.boxes[i]]));
+    return tiles.flatMap((tile) => {
+      const box = boxes.get(tile);
+      return box ? { tile, box, isBig: big.includes(tile) } : [];
+    });
+  });
 
   // Tiles glide when others become big, but not while the window changes size.
   const bigIds = $derived(big.map((t) => t.id).join());
@@ -181,9 +189,7 @@
       >
         <!-- Big tiles stay in view while the strip below them scrolls sideways. -->
         <ul class="grid h-full" style:width="{layout.width}px">
-          {#each placed as tile (tile.id)}
-            {const box = $derived(layout.boxes[order.indexOf(tile)])}
-            {const isBig = $derived(big.includes(tile))}
+          {#each placed as { tile, box, isBig } (tile.id)}
             {const alone = $derived(isBig && big.length === 1)}
             <li
               data-tile
