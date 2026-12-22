@@ -4,6 +4,7 @@ import type {
   CallStats,
   CallStatus,
   Participant,
+  Share,
   ShareQuality,
 } from "../types";
 import { changed } from "./backend";
@@ -310,11 +311,11 @@ class MockCall implements CallEngine {
     this.streams = rest;
   }
 
-  volume(key: string) {
-    return this.#volumes[key] ?? 1;
+  volume(key: string, of: Share["kind"]) {
+    return this.#volumes[`${key}/${of}`] ?? 1;
   }
-  setVolume(key: string, volume: number) {
-    this.#volumes[key] = volume;
+  setVolume(key: string, of: Share["kind"], volume: number) {
+    this.#volumes[`${key}/${of}`] = volume;
   }
 
   async setAudio(settings: Partial<AudioSettings>) {

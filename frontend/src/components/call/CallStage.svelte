@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { overlay } from "../../lib/overlay.svelte";
   import { arrange } from "../../lib/grid";
   import { call } from "../../lib/services";
   import { load, save } from "../../lib/storage";
@@ -136,9 +137,12 @@
   async function toggleFill(id: string) {
     if (fullscreen) return leaveFullscreen();
     app.picked = id;
-    // A webview can have the API switched off; then the stage fills the window.
+    // The whole page, as nothing outside of what is full screen can be clicked, such as
+    // menus. The stage fills it, also where a webview has the API switched off.
     if (document.fullscreenEnabled) {
-      await app.attempt("Couldn't go full screen", async () => stage?.requestFullscreen());
+      await app.attempt("Couldn't go full screen", () =>
+        document.documentElement.requestFullscreen(),
+      );
     } else {
       fullscreen = true;
     }
@@ -156,7 +160,10 @@
 </script>
 
 <svelte:document
-  onfullscreenchange={() => (fullscreen = document.fullscreenElement === stage)}
+  onfullscreenchange={() => {
+    fullscreen = !!document.fullscreenElement;
+    overlay.menu = null; // what it was opened on has moved
+  }}
   onvisibilitychange={() => (awake = !document.hidden)}
 />
 <svelte:window {onkeydown} />

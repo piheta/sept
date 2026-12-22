@@ -26,8 +26,11 @@
     if (before instanceof HTMLElement) before.focus({ preventScroll: true });
   }
 
+  /** Whether the pointer went down in the menu. Dragging its slider can end anywhere. */
+  let pressedInside = false;
+
   function onclickcapture(e: MouseEvent) {
-    if (!menu || e.ctrlKey || node?.contains(e.target as Node)) return;
+    if (!menu || e.ctrlKey || pressedInside || node?.contains(e.target as Node)) return;
     noteClosed();
     close();
   }
@@ -55,7 +58,12 @@
   }
 </script>
 
-<svelte:window {onclickcapture} onkeydowncapture={onescape} onblur={close} />
+<svelte:window
+  onpointerdowncapture={(e) => (pressedInside = !!node?.contains(e.target as Node))}
+  {onclickcapture}
+  onkeydowncapture={onescape}
+  onblur={close}
+/>
 
 {#if menu}
   {#key menu}
@@ -73,7 +81,7 @@
           {:else if item.type === "profile"}
             <ProfileCard id={item.key} name={item.name} class="-m-1 mb-1 w-72" />
           {:else if item.type === "volume"}
-            <VolumeSlider id={item.key} />
+            <VolumeSlider id={item.key} of={item.of} />
           {:else}
             <button
               type="button"

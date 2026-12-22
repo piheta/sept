@@ -346,9 +346,9 @@ export interface CallEngine {
   /** Says which cameras we show large, so that they are sent sharper. See Participant. */
   setView(view: string): void;
 
-  /** 0 to 2, where 1 is normal. Remembered per person. */
-  volume(key: string): number;
-  setVolume(key: string, volume: number): void;
+  /** 0 to 2, where 1 is normal. Remembered per person, for their voice and their screens apart. */
+  volume(key: string, of: Share["kind"]): number;
+  setVolume(key: string, of: Share["kind"], volume: number): void;
 
   readonly audio: AudioSettings;
   setAudio(settings: Partial<AudioSettings>): Promise<void>;

@@ -1,11 +1,12 @@
 import type { Attachment } from "svelte/attachments";
 import type { IconName } from "./icons";
+import type { Share } from "./types";
 
 export type Anchor = Element | { x: number; y: number };
 
 export type MenuItem =
   | { type: "action"; label: string; icon: IconName; danger?: boolean; run: () => void }
-  | { type: "volume"; key: string }
+  | { type: "volume"; key: string; of: Share["kind"] }
   | { type: "profile"; key: string; name: string }
   | { type: "line" };
 

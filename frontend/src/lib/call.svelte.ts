@@ -24,6 +24,7 @@ import type {
   CallStats,
   CallStatus,
   Participant,
+  Share,
   ShareQuality,
   State,
 } from "./types";
@@ -119,6 +120,9 @@ async function openCamera(chosen: string): Promise<MediaStreamTrack> {
     return open();
   });
 }
+
+/** Where a volume is kept. Voices have no suffix, as they were first. */
+const volumeId = (key: string, of: Share["kind"]) => (of === "mic" ? key : `${key}/${of}`);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1053,12 +1057,12 @@ class Call implements CallEngine {
     }).catch(() => {});
   }
 
-  volume(key: string) {
-    return this.#volumes[key] ?? 1;
+  volume(key: string, of: Share["kind"]) {
+    return this.#volumes[volumeId(key, of)] ?? 1;
   }
 
-  setVolume(key: string, volume: number) {
-    this.#volumes[key] = Math.min(Math.max(volume, 0), 2);
+  setVolume(key: string, of: Share["kind"], volume: number) {
+    this.#volumes[volumeId(key, of)] = Math.min(Math.max(volume, 0), 2);
     save("sept.volumes", this.#volumes);
     this.#adjust(key);
   }
@@ -1073,7 +1077,7 @@ class Call implements CallEngine {
         const direct = this.#peers.get(key)?.incoming.get(id) ?? [];
         for (const entry of [...(this.#incoming.get(id) ?? []), ...direct]) {
           if (!entry.player) continue;
-          entry.player.volume = this.volume(key);
+          entry.player.volume = this.volume(key, kind);
           entry.player.silent = this.deafened || hidden || !playing.includes(entry);
         }
       }

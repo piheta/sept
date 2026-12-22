@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { screenMenu } from "../../lib/menus";
   import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
@@ -29,8 +30,10 @@
   const stop = () => app.attempt("Couldn't stop sharing", () => call.stopShare(id));
 </script>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="group card relative flex size-full items-center justify-center overflow-hidden bg-black/45 [container-type:size]"
+  oncontextmenu={(e) => watching && !own && screenMenu(e, id, owner)}
 >
   {#if own || watching}
     {#if stream}
@@ -68,6 +71,15 @@
       <div
         class="absolute top-1.5 right-1.5 flex gap-0.5 [@container_(max-height:4.5rem)]:hidden rounded-md bg-black/60 p-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
       >
+        {#if !own}
+          <IconButton
+            icon="volume"
+            label="Stream volume"
+            size="sm"
+            aria-haspopup="menu"
+            onclick={(e) => screenMenu(e, id, owner, true)}
+          />
+        {/if}
         {#if onfill}
           <IconButton
             icon={filled ? "minimize" : "maximize"}

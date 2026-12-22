@@ -175,7 +175,11 @@ export function personMenu(
       ),
     );
   } else if (!mine && inCall.length) {
-    items.push({ type: "volume", key });
+    items.push({ type: "volume", key, of: "mic" });
+    if (
+      inCall.some((p) => p.shares.some((s) => call.watching.includes(s.id) && s.kind === "screen"))
+    )
+      items.push({ type: "volume", key, of: "screen" });
     if (inCall.some((p) => p.shares.some((s) => s.kind === "camera"))) {
       const hidden = app.hiddenCameras.includes(key);
       items.push(
@@ -202,4 +206,11 @@ export function personMenu(
   }
   items.push(action("Copy public key", "copy", () => void copy("public key", key)));
   openMenu(event, name, items);
+}
+
+/** For a screen that we watch. Its volume button only opens the slider, `below` itself. */
+export function screenMenu(event: MouseEvent, id: string, owner: string, below = false) {
+  const items: MenuItem[] = [{ type: "volume", key: owner, of: "screen" }];
+  if (!below) items.push(action("Stop watching", "eye-off", () => call.unwatch(id)));
+  openMenu(event, `${app.nameOf(owner, app.callServer)}'s screen`, items, below);
 }
