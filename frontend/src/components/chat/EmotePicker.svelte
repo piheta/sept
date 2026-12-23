@@ -17,8 +17,13 @@
   type Props = { anchor: Anchor; onpick: (pick: Pick) => void; onclose: () => void };
   let { anchor, onpick, onclose }: Props = $props();
 
+  const STEP = 24;
+
   let query = $state("");
   let hovered = $state<Pick | null>(null);
+
+  /** How many picks are on the page. All of them at once would stop what moves in the chat for a moment. */
+  let drawn = $state(STEP);
 
   const groups = $derived(
     query
@@ -32,6 +37,26 @@
           })),
         ],
   );
+
+  const shown = $derived.by(() => {
+    let room = drawn;
+    return groups.map(({ name, items }) => {
+      const part = items.slice(0, Math.max(0, room));
+      room -= part.length;
+      return { name, items: part };
+    });
+  });
+
+  /** Adds some in each frame until the end of the list is out of sight, and again when it comes near. */
+  function more(end: HTMLElement) {
+    if (drawn >= groups.reduce((n, g) => n + g.items.length, 0)) return;
+    const near = new IntersectionObserver(([e]) => e.isIntersecting && (drawn += STEP), {
+      root: end.parentElement,
+      rootMargin: "150px",
+    });
+    near.observe(end);
+    return () => near.disconnect();
+  }
 
   function choose(pick: Pick) {
     rememberPick(pick.value);
@@ -70,7 +95,7 @@
       />
     </label>
     <div class="scroll-hidden mt-1 min-h-0 flex-1 overflow-y-auto">
-      {#each groups as group (group.name)}
+      {#each shown as group (group.name)}
         {#if group.items.length}
           <h3 class="sticky top-0 z-10 bg-raised py-1 pl-1 text-[0.78rem] text-gray-400">
             {group.name}
@@ -94,6 +119,7 @@
       {#if query && !groups[0].items.length}
         <p class="pt-10 text-center text-[0.88rem] text-gray-400">No match for "{query}"</p>
       {/if}
+      <div class="h-px" {@attach more}></div>
     </div>
     <p
       class="flex h-6 shrink-0 items-center gap-2 border-t border-line px-1 pt-1.5 text-[0.8rem] text-gray-400"
