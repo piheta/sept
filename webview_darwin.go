@@ -24,12 +24,18 @@ static id withoutWritingTools(id self, SEL _cmd, NSRect frame, WKWebViewConfigur
 	return ((id (*)(id, SEL, NSRect, WKWebViewConfiguration *))makeWebView)(self, _cmd, frame, config);
 }
 
+// macOS also asks the web view itself before it puts a button next to selected text, and
+// WebKit says yes whatever the setting is.
+static BOOL noWritingToolsButton(id self, SEL _cmd) { return NO; }
+
 // A trackpad reports its pressure for as long as it's pressed. While text is selected,
 // WebKit takes that for hovering, and whatever the pointer passes stays lit until it comes
 // back. The page has no use for pressure.
 static void ignorePressure(id self, SEL _cmd, NSEvent *event) {}
 
 static void adjustWebView(void) {
+	class_replaceMethod([WKWebView class], NSSelectorFromString(@"allowsWritingToolsAffordance"),
+						(IMP)noWritingToolsButton, "B@:");
 	class_replaceMethod([WKWebView class], @selector(pressureChangeWithEvent:), (IMP)ignorePressure, "v@:@");
 	Method init = class_getInstanceMethod([WKWebView class], @selector(initWithFrame:configuration:));
 	if (init && !makeWebView) {
