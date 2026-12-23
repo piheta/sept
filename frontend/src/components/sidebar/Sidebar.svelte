@@ -115,7 +115,6 @@
           class="no-drag relative flex w-full items-center justify-center rounded-md transition-opacity short:h-9 {slim
             ? 'h-12'
             : 'h-10'} {on ? 'bg-white/12 shadow-[var(--edge)]' : 'opacity-65 hover:opacity-100'}"
-          {@attach tip(label)}
           onclick={() => app.showTab(id)}
         >
           <Icon name={icon} size="1.5em" />
