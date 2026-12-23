@@ -52,6 +52,7 @@ released, and what to keep in mind while doing it.
 |------|------------|
 | `main.go`, `windowdrag_*.go`, `webview_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools, the Siri button and trackpad pressure are turned off in the page |
 | `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
+| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login |
 | `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
 | `internal/proto` | Frames between apps and nodes |
 | `internal/client` | Keeps an app connected to a node |
@@ -64,7 +65,7 @@ released, and what to keep in mind while doing it.
 | `frontend/e2e` | Tests that play whole calls, see below |
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
 | `frontend/emotes` | The drawings of the moving emotes. `cd frontend && node emotes/render.mjs [name]` makes the WebP files in `src/assets/emotes` from them, and needs `img2webp`. Moving emotes don't ship as SVG: the Mac's web view keeps moving them out of sight, and draws them wrongly when two sizes are on the page. Still ones do |
-| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them. `appicon.svg` is the icon: render it in a browser to the 1024 px `appicon.png` (ImageMagick draws it wrong), and the build makes the macOS and Windows icons from that. `cmd/dmg` makes the macOS disk image. `darwin/dmg-background.svg` is behind its icons: render it at twice its size to the `.png`, with 144 dpi. `darwin/dmg-disk.svg` is the disk's own icon: render it to a 1024 px picture, and make the `.icns` with `iconutil` |
+| `build/` | Wails build files per platform. `build/version.sh` stamps a release's version into them. `appicon.svg` is the icon (`internal/desktop/icons` has its bubble for the menu bar at 48 px and the tray at 64 px, to render the same way): render it in a browser to the 1024 px `appicon.png` (ImageMagick draws it wrong), and the build makes the macOS and Windows icons from that. `cmd/dmg` makes the macOS disk image. `darwin/dmg-background.svg` is behind its icons: render it at twice its size to the `.png`, with 144 dpi. `darwin/dmg-disk.svg` is the disk's own icon: render it to a 1024 px picture, and make the `.icns` with `iconutil` |
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
 | `docs/` | The website, which GitHub Pages serves from this folder on `main`. `preview.jpg` is also the README's picture |
 
@@ -122,6 +123,22 @@ released, and what to keep in mind while doing it.
   - A chat with yourself holds notes. It has no node (its link never connects),
     and `store.Append` doesn't mark its entries as unsent, so nothing of it
     leaves the device. Its files stay in the files folder.
+- **Outside the window** (`internal/desktop`, and `lib/desktop.svelte.ts` in the page):
+  - Closing the window hides it and leaves the call. Everything else runs on, such as
+    comparing with other members every two minutes.
+  - The page decides what is worth a notification, because it knows what is muted and
+    what someone looks at. With the window in front there is only a sound, and the marks
+    in the sidebar.
+  - Without a tray nobody could see or end a hidden Sept, so closing quits there. Plain
+    GNOME has none.
+  - Wails ends the whole app when its notifications can't start, as in a Mac program
+    outside an app bundle, or on Linux without a session bus. So we start them ourselves
+    and go on without.
+  - The number on the icon is for the Mac's Dock, the Windows taskbar, and docks on Linux
+    that know Unity's signal. A closed window has no taskbar button, so the tray icon
+    gets a dot on Windows and Linux.
+  - At login, Windows and Linux start Sept with `-background`. A Mac can't pass that, and
+    says it in the Apple event that opens the app.
 - **Updates.** Releases carry an `update.json` signed with an Ed25519 key that
   only the maintainer has. Apps check that signature before replacing
   themselves.
@@ -268,6 +285,10 @@ The maintainer uses the Mac while tests run, so tests must not get in their way:
   key bytes to workers instead.
 
 The maintainer's Mac runs macOS 27, and GitHub's Mac runners are older.
+
+Notifications need an app bundle there, and macOS asks once whether to allow them. Only
+try them in a test copy that the maintainer knows about, and keep it out of `/tmp`: macOS
+refuses apps in there without asking anyone.
 
 On macOS 27:
 - `performWindowDragWithEvent:` does nothing, so `windowdrag_darwin.go` moves

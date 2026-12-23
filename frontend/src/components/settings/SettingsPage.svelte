@@ -8,6 +8,7 @@
   import IconButton from "../ui/IconButton.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import AudioSettings from "./AudioSettings.svelte";
+  import NotificationSettings from "./NotificationSettings.svelte";
   import NodeSettings from "./NodeSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
@@ -44,12 +45,7 @@
         />
         <NodeSettings />
       {:else if app.section === "notifications"}
-        <Toggle
-          label="Sounds"
-          hint="New messages, and people joining or leaving your call"
-          checked={app.soundsOn}
-          onchange={(on) => app.setSounds(on)}
-        />
+        <NotificationSettings />
       {:else if app.section === "updates"}
         <UpdateSettings />
       {:else if app.section === "shortcuts"}

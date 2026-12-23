@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 22 22">
+  <!-- For the Mac's menu bar, which colours it: only what is opaque counts. -->
+  <defs><clipPath id="bubble"><path d="M6.6 3.7H15.4Q18.3 3.7 18.3 6.6V11.9Q18.3 14.8 15.4 14.8H9.2L5.3 17.9V14.6Q3.7 13.9 3.7 11.9V6.6Q3.7 3.7 6.6 3.7Z"/></clipPath></defs>
+  <path clip-path="url(#bubble)" d="M3 11.6Q8 8.6 12 10.7T19 9.9V19H3Z"/>
+  <path d="M6.6 3.7H15.4Q18.3 3.7 18.3 6.6V11.9Q18.3 14.8 15.4 14.8H9.2L5.3 17.9V14.6Q3.7 13.9 3.7 11.9V6.6Q3.7 3.7 6.6 3.7Z" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/>
+</svg>

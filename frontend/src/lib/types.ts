@@ -163,6 +163,23 @@ export interface UpdateStatus {
   fixed: boolean;
 }
 
+/** A channel, or the one channel of a private chat. */
+export interface Place {
+  server: string;
+  channel: string;
+}
+
+/** What the system lets Sept do outside its window. */
+export interface DesktopStatus {
+  /** False while the system doesn't let us notify. */
+  notifies: boolean;
+  /** False if it has no menu bar or tray to put our icon in, so that we can't keep running. */
+  tray: boolean;
+  /** Runs on when the window closes. */
+  keeps: boolean;
+  atLogin: boolean;
+}
+
 export interface Events {
   /** Full snapshot, sent whenever anything in it changes. */
   state: State;
@@ -183,6 +200,10 @@ export interface Events {
   /** How many bytes of a file have been fetched so far. */
   file: { id: string; done: number };
   update: UpdateStatus;
+  /** Someone clicked a notification about this place. The window is in front by then. */
+  open: Place;
+  /** The window closed, and Sept keeps running. */
+  closed: null;
 }
 
 export interface Backend {
@@ -266,6 +287,16 @@ export interface Backend {
   typing(server: string, channel: string): Promise<void>;
   /** Newest first, across every text channel of the server. */
   search(server: string, query: string): Promise<Message[]>;
+
+  desktopStatus(): Promise<DesktopStatus>;
+  /** Asks the system to let us notify, and returns its answer. */
+  allowNotifications(): Promise<boolean>;
+  /** Shows a notification without a sound. Fails where the system doesn't let us. */
+  notify(place: Place, title: string, text: string): Promise<void>;
+  /** The number on Sept's icon. */
+  setUnread(count: number): Promise<void>;
+  keepRunning(on: boolean): Promise<void>;
+  startAtLogin(on: boolean): Promise<void>;
 
   updateStatus(): Promise<UpdateStatus>;
   checkUpdate(): Promise<void>;

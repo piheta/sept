@@ -1,0 +1,312 @@
+// Package desktop is Sept outside its window: notifications, the number of unread
+// messages on its icon, and the icon in the menu bar or tray that keeps it within reach
+// while the window is closed. The page decides what is worth telling, as it knows what is
+// muted and what someone is looking at.
+package desktop
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"html"
+	"log/slog"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+)
+
+// Events to the page.
+const (
+	EventOpen   = "open"   // someone clicked a notification about this Place
+	EventClosed = "closed" // the window closed, and Sept keeps running
+)
+
+// background is what the system passes when it starts Sept at login. A Mac passes
+// nothing, see login_darwin.go.
+const background = "-background"
+
+//go:embed icons/menubar.png
+var menuBarIcon []byte
+
+//go:embed icons/tray.png
+var trayIcon []byte
+
+//go:embed icons/tray-unread.png
+var unreadIcon []byte
+
+// Place is a channel, or the one channel of a private chat.
+type Place struct {
+	Server  string `json:"server"`
+	Channel string `json:"channel"`
+}
+
+// Status is what the settings show.
+type Status struct {
+	// Notifies is false while the system doesn't let us.
+	Notifies bool `json:"notifies"`
+	// Tray is false on a desktop without a place for our icon. Sept can't keep running
+	// there, as nobody could tell or end it.
+	Tray    bool `json:"tray"`
+	Keeps   bool `json:"keeps"`   // running when the window closes
+	AtLogin bool `json:"atLogin"` // starts then
+}
+
+// Settings remembers whether Sept keeps running when its window closes.
+type Settings interface {
+	KeepsRunning() bool
+	SetKeepsRunning(on bool) error
+}
+
+type Desktop struct {
+	settings Settings
+	emit     func(event string, data any)
+	window   *application.WebviewWindow
+	hidden   bool                               // starts without showing the window
+	notes    *notifications.NotificationService // nil where the system has none for us
+
+	mu     sync.Mutex
+	tray   *application.SystemTray // while Sept keeps running when the window closes
+	unread int
+}
+
+func New(settings Settings, emit func(event string, data any)) *Desktop {
+	return &Desktop{settings: settings, emit: emit}
+}
+
+// ServiceStartup connects to the system's notifications. Wails would give up on the whole
+// app without them, and they are missing from a program that isn't in an app on a Mac, or
+// in a session without D-Bus on Linux.
+func (d *Desktop) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
+	notes := notifications.New()
+	if err := notes.ServiceStartup(ctx, options); err != nil {
+		slog.Info("no notifications", "error", err)
+	} else {
+		d.notes = notes
+		notes.OnNotificationResponse(d.clicked)
+		nameHidden()
+	}
+	startBadge(ctx, options)
+	return nil
+}
+
+func (d *Desktop) ServiceShutdown() error {
+	if d.notes == nil {
+		return nil
+	}
+	return d.notes.ServiceShutdown()
+}
+
+// Hidden tells whether to start without showing the window, as at login.
+//
+//wails:ignore
+func (d *Desktop) Hidden() bool {
+	d.hidden = d.keeps() && startsHidden()
+	return d.hidden
+}
+
+// Attach takes over what closing the window does. It must run before the app does.
+//
+//wails:ignore
+func (d *Desktop) Attach(window *application.WebviewWindow) {
+	d.window = window
+	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		if !d.keeps() {
+			application.Get().Quit()
+			return
+		}
+		d.addTray() // if the desktop had no place for it when we started
+		d.hide()
+		d.emit(EventClosed, nil)
+	})
+	window.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+		// Windows makes a new button in the taskbar, which takes a moment.
+		time.AfterFunc(time.Second, d.mark)
+	})
+	window.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) {
+		if d.notes != nil { // whoever is here sees what is unread. Windows can't take them back.
+			_ = d.notes.RemoveAllDeliveredNotifications()
+		}
+	})
+	if d.keeps() {
+		d.addTray()
+	}
+	if d.hidden {
+		whenOpened(d.Show)
+	}
+}
+
+// Show brings the window to the front, also when it is closed.
+//
+//wails:ignore
+func (d *Desktop) Show() {
+	d.window.UnMinimise()
+	d.window.Show()
+	d.window.Focus()
+}
+
+func (d *Desktop) hide() {
+	if runtime.GOOS != "darwin" || !d.window.IsFullscreen() {
+		d.window.Hide()
+		return
+	}
+	// A Mac would keep showing the empty screen that the window had to itself.
+	var off func()
+	off = d.window.OnWindowEvent(events.Mac.WindowDidExitFullScreen, func(*application.WindowEvent) {
+		off()
+		d.window.Hide()
+	})
+	d.window.UnFullscreen()
+}
+
+func (d *Desktop) keeps() bool { return d.settings.KeepsRunning() && hasTray() }
+
+func (d *Desktop) addTray() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.tray != nil {
+		return
+	}
+	menu := application.NewMenu()
+	menu.Add("Open Sept").OnClick(func(*application.Context) { d.Show() })
+	menu.AddSeparator()
+	menu.Add("Quit Sept").OnClick(func(*application.Context) { application.Get().Quit() })
+	d.tray = application.Get().SystemTray.New()
+	d.tray.SetMenu(menu)
+	if runtime.GOOS == "darwin" { // where a click opens the menu, and a label is shown
+		d.tray.SetTemplateIcon(menuBarIcon)
+		return
+	}
+	d.tray.SetLabel("Sept")
+	d.tray.OnClick(d.Show)
+	d.markTray()
+}
+
+func (d *Desktop) Status() (Status, error) {
+	s := Status{Tray: hasTray(), Keeps: d.settings.KeepsRunning()}
+	var err error
+	if d.notes != nil {
+		if s.Notifies, err = d.notes.CheckNotificationAuthorization(); err != nil {
+			return s, err
+		}
+	}
+	s.AtLogin, err = application.Get().Autostart.IsEnabled()
+	if errors.Is(err, application.ErrAutostartNotSupported) {
+		err = nil
+	}
+	return s, err
+}
+
+// Allow asks to be let to notify, which a Mac does once. It returns the answer.
+func (d *Desktop) Allow() (bool, error) {
+	if d.notes == nil {
+		return false, nil
+	}
+	ok, err := d.notes.RequestNotificationAuthorization()
+	if err != nil {
+		slog.Warn("ask for notifications", "error", err)
+	}
+	return ok, err
+}
+
+// Notify shows a notification, in place of an earlier one about the same Place where the
+// system can do that. It makes no sound: the page plays Sept's own.
+func (d *Desktop) Notify(place Place, title, text string) error {
+	if d.notes == nil {
+		return errors.New("there are no notifications here")
+	}
+	if runtime.GOOS == "linux" {
+		text = html.EscapeString(text) // or others could write links and pictures into it
+	}
+	options := notifications.NotificationOptions{
+		ID: place.Server + "/" + place.Channel, Title: title, Body: text,
+		Data:  map[string]any{"server": place.Server, "channel": place.Channel},
+		Sound: &notifications.NotificationSound{Silent: true},
+	}
+	if runtime.GOOS == "darwin" {
+		options.CategoryID = "message"                      // see nameHidden
+		return d.notes.SendNotificationWithActions(options) // the one that looks at the category
+	}
+	return d.notes.SendNotification(options)
+}
+
+func (d *Desktop) clicked(r notifications.NotificationResult) {
+	if r.Error != nil {
+		slog.Warn("notification", "error", r.Error)
+	}
+	if r.Error != nil || r.Response.ActionIdentifier != notifications.DefaultActionIdentifier {
+		return
+	}
+	d.Show()
+	server, _ := r.Response.UserInfo["server"].(string)
+	channel, _ := r.Response.UserInfo["channel"].(string)
+	if server != "" {
+		d.emit(EventOpen, Place{server, channel})
+	}
+}
+
+// SetUnread puts the number of unread messages on Sept's icon, and nothing for none.
+func (d *Desktop) SetUnread(count int) {
+	d.mu.Lock()
+	d.unread = count
+	d.mu.Unlock()
+	d.mark()
+}
+
+func (d *Desktop) mark() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := setBadge(d.unread); err != nil {
+		slog.Info("show the number of unread messages", "error", err)
+	}
+	if d.tray != nil && runtime.GOOS != "darwin" {
+		d.markTray()
+	}
+}
+
+// markTray expects d.mu. A closed window has nothing in the taskbar to put the number on.
+// A Mac's Dock does.
+func (d *Desktop) markTray() {
+	if d.unread > 0 {
+		d.tray.SetIcon(unreadIcon)
+	} else {
+		d.tray.SetIcon(trayIcon)
+	}
+}
+
+// KeepRunning chooses whether Sept goes on when its window closes.
+func (d *Desktop) KeepRunning(on bool) error {
+	if err := d.settings.SetKeepsRunning(on); err != nil {
+		return err
+	}
+	if d.keeps() {
+		d.addTray()
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.tray != nil {
+		d.tray.Destroy()
+		d.tray = nil
+	}
+	return nil
+}
+
+// StartAtLogin makes the system start Sept when this person logs in, or stops that.
+func (d *Desktop) StartAtLogin(on bool) error {
+	login := application.Get().Autostart
+	if !on {
+		return login.Disable()
+	}
+	if err := login.EnableWithOptions(application.AutostartOptions{Arguments: []string{background}}); err != nil {
+		return err
+	}
+	if set, err := login.IsEnabled(); err != nil || set {
+		return err
+	}
+	return errors.New("allow Sept in System Settings, under General and Login Items")
+}

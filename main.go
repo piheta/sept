@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 
 	"github.com/piheta/sept/internal/app"
+	"github.com/piheta/sept/internal/desktop"
 	"github.com/piheta/sept/internal/update"
 )
 
@@ -36,6 +37,8 @@ func init() {
 	application.RegisterEvent[app.CallEvent](app.EventCall)
 	application.RegisterEvent[app.FileEvent](app.EventFile)
 	application.RegisterEvent[update.Status](update.Event)
+	application.RegisterEvent[desktop.Place](desktop.EventOpen)
+	application.RegisterEvent[application.Void](desktop.EventClosed)
 }
 
 func main() {
@@ -46,14 +49,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	core, err := app.New(dir, func(event string, data any) {
-		application.Get().Event.Emit(event, data)
-	})
+	emit := func(event string, data any) { application.Get().Event.Emit(event, data) }
+	core, err := app.New(dir, emit)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	updates := update.New(version, func(s update.Status) { application.Get().Event.Emit(update.Event, s) })
+	updates := update.New(version, func(s update.Status) { emit(update.Event, s) })
+	desk := desktop.New(core, emit)
 
 	pages := http.NewServeMux()
 	pages.Handle("/", application.AssetFileServerFS(assets))
@@ -77,16 +80,16 @@ func main() {
 	ui := application.New(application.Options{
 		Name:        "Sept",
 		Description: "Chat and calls without a central service",
-		Services:    []application.Service{application.NewService(core), application.NewService(updates)},
-		Assets:      application.AssetOptions{Handler: pages},
-		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Services: []application.Service{
+			application.NewService(core), application.NewService(updates), application.NewService(desk),
+		},
+		Assets: application.AssetOptions{Handler: pages},
 		// Two processes writing to the same log would corrupt it.
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "com.github.piheta.sept." + hex.EncodeToString(lock[:8]),
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if window != nil {
-					window.Restore()
-					window.Focus()
+					desk.Show()
 				}
 			},
 		},
@@ -116,6 +119,7 @@ func main() {
 		MinWidth:         400,
 		MinHeight:        250,
 		URL:              "/",
+		Hidden:           desk.Hidden(),
 		BackgroundType:   background,
 		BackgroundColour: colour,
 		Mac: application.MacWindow{
@@ -143,6 +147,8 @@ func main() {
 			application.PermissionCamera:     application.PermissionAllow,
 		},
 	})
+
+	desk.Attach(window)
 
 	if err := core.Start(); err != nil {
 		log.Fatal(err)

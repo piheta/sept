@@ -24,19 +24,10 @@
         name={toast.tone === "error" ? "alert" : "bell"}
         class="mt-0.5 {toast.tone === 'error' ? 'text-bad' : 'text-gray-400'}"
       />
-      <svelte:element
-        this={toast.open ? "button" : "div"}
-        class="min-w-0 flex-1 text-left text-[0.88rem] leading-snug"
-        onclick={toast.open &&
-          (() => {
-            toast.open?.();
-            app.dismiss(toast.id);
-          })}
-        role={toast.open ? "button" : undefined}
-      >
+      <div class="min-w-0 flex-1 text-[0.88rem] leading-snug">
         <strong class="block font-semibold">{toast.title}</strong>
         <span class="line-clamp-3 text-gray-300">{toast.text}</span>
-      </svelte:element>
+      </div>
       <IconButton icon="x" label="Dismiss" size="sm" onclick={() => app.dismiss(toast.id)} />
     </div>
   {/each}

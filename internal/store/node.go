@@ -210,12 +210,8 @@ type Nodes struct {
 }
 
 func (s *Store) Nodes() (n Nodes, err error) {
-	var value string
-	err = s.db.QueryRow(`SELECT value FROM settings WHERE name = 'nodes'`).Scan(&value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return n, nil
-	}
-	if err == nil {
+	value, err := s.setting("nodes")
+	if err == nil && value != "" {
 		err = json.Unmarshal([]byte(value), &n)
 	}
 	return n, err
@@ -226,6 +222,5 @@ func (s *Store) SetNodes(n Nodes) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO settings (name, value) VALUES ('nodes', ?1) ON CONFLICT DO UPDATE SET value = ?1`, string(value))
-	return err
+	return s.set("nodes", string(value))
 }

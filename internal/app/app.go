@@ -173,6 +173,20 @@ func (a *App) Close() error {
 	return a.store.Close()
 }
 
+// KeepsRunning tells whether Sept goes on when its window closes.
+//
+//wails:ignore
+func (a *App) KeepsRunning() bool {
+	on, err := a.store.KeepsRunning()
+	if err != nil {
+		slog.Error("read setting", "error", err)
+	}
+	return on
+}
+
+//wails:ignore
+func (a *App) SetKeepsRunning(on bool) error { return a.store.SetKeepsRunning(on) }
+
 // attach starts tracking a server and connects to its node. Expects a.mu.
 func (a *App) attach(s store.Server) error {
 	keys, err := invite.Derive(s.Secret, s.Owner)

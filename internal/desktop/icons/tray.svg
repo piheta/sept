@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="17 18 66 66">
+  <!-- The bubble of Sept's icon, for the tray of Windows and Linux. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="24" x2="0" y2="79" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#182039"/><stop offset="0.3" stop-color="#2a2b4b"/><stop offset="0.48" stop-color="#4a3a58"/><stop offset="0.6" stop-color="#7d5a64"/></linearGradient><radialGradient id="glow"><stop offset="0" stop-color="#ffc6a8" stop-opacity="0.75"/><stop offset="0.45" stop-color="#e8907e" stop-opacity="0.3"/><stop offset="1" stop-color="#e8907e" stop-opacity="0"/></radialGradient>
+    <clipPath id="bubble"><path d="M33 24H67Q79 24 79 36V56Q79 68 67 68H43L28 79V67Q21 64 21 56V36Q21 24 33 24Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#bubble)">
+      <rect x="20" y="23" width="61" height="57" fill="url(#sky)"/>
+      <ellipse cx="55" cy="56" rx="30" ry="15" fill="url(#glow)"/>
+      <path fill="#46496b" d="M20 58Q34 49 50 55T80 52V80H20Z"/>
+      <path fill="#2d3150" d="M20 63Q40 56 58 62T80 59V80H20Z"/>
+      <path fill="#1a2036" d="M20 68Q44 62 80 66V80H20Z"/>
+    </g>
+  <path d="M33 24H67Q79 24 79 36V56Q79 68 67 68H43L28 79V67Q21 64 21 56V36Q21 24 33 24Z" fill="none" stroke="#c9cbe0" stroke-width="4" stroke-linejoin="round"/>
+</svg>

@@ -1,5 +1,6 @@
 import { Events as Wails } from "@wailsio/runtime";
 import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
+import * as Desktop from "../../bindings/github.com/piheta/sept/internal/desktop/desktop";
 import * as Updates from "../../bindings/github.com/piheta/sept/internal/update/updates";
 import { kindOf } from "./files";
 import type { Backend, Events, Message, State, UpdateStatus } from "./types";
@@ -130,6 +131,13 @@ export const backend: Backend = {
   markRead: App.MarkRead,
   typing: App.Typing,
   search: (...args) => messages(App.Search(...args)),
+
+  desktopStatus: Desktop.Status,
+  allowNotifications: Desktop.Allow,
+  notify: Desktop.Notify,
+  setUnread: Desktop.SetUnread,
+  keepRunning: Desktop.KeepRunning,
+  startAtLogin: Desktop.StartAtLogin,
 
   updateStatus: () => Updates.Status() as Promise<UpdateStatus>,
   checkUpdate: Updates.Check,

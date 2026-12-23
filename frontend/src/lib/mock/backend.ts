@@ -1,4 +1,14 @@
-import type { Backend, Channel, Events, Message, Profile, Server, UpdateStatus } from "../types";
+import type {
+  Backend,
+  Channel,
+  DesktopStatus,
+  Events,
+  Message,
+  Place,
+  Profile,
+  Server,
+  UpdateStatus,
+} from "../types";
 import { broken, chat, files, me, message, messages, newId, people, pictures, state } from "./data";
 
 type Handlers = { [K in keyof Events]: Set<(data: Events[K]) => void> };
@@ -9,6 +19,8 @@ const handlers: Handlers = {
   typing: new Set(),
   file: new Set(),
   update: new Set(),
+  open: new Set(),
+  closed: new Set(),
 };
 
 const uploads = new Map<string, { file: File; width: number; height: number }>();
@@ -70,6 +82,10 @@ function filming(who: string, on = true) {
 }
 
 let nextId = 1;
+
+/** What the system would show. `mock.notes` has it. */
+const notes: { place: Place; title: string; text: string }[] = [];
+const desktop: DesktopStatus = { notifies: true, tray: true, keeps: true, atLogin: false };
 
 const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", done: 0, fixed: false };
 
@@ -371,6 +387,25 @@ export const backend: Backend = {
       .sort((x, y) => y.sentAt - x.sentAt)
       .slice(0, 100);
   },
+  async desktopStatus() {
+    return { ...desktop };
+  },
+  async allowNotifications() {
+    return desktop.notifies;
+  },
+  async notify(place, title, text) {
+    if (!desktop.notifies) throw new Error("notifications are not allowed for this application");
+    notes.push({ place, title, text });
+  },
+  async setUnread(count) {
+    document.title = count ? `Sept (${count})` : "Sept";
+  },
+  async keepRunning(on) {
+    desktop.keeps = on;
+  },
+  async startAtLogin(on) {
+    desktop.atLogin = on;
+  },
   async updateStatus() {
     return { ...update };
   },
@@ -396,4 +431,6 @@ export const backend: Backend = {
 };
 
 // Lets tests and the console play other people.
-Object.assign(window, { mock: { incoming, emit, state, changed, people, updating, filming } });
+Object.assign(window, {
+  mock: { incoming, emit, state, changed, people, updating, filming, notes, desktop },
+});

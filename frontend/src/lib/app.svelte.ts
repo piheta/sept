@@ -1,8 +1,10 @@
 import { reason } from "./reason";
 import { Chat } from "./chat.svelte";
 import { LiveScreens } from "./live";
+import { desktop } from "./desktop.svelte";
 import { plain } from "./markdown";
-import { isMuted } from "./muted.svelte";
+import { isMuted, unreadEverywhere } from "./muted.svelte";
+import { isMac } from "./platform";
 import { backend, call } from "./services";
 import { play, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
@@ -51,8 +53,10 @@ export interface Toast {
   tone: "error" | "info";
   title: string;
   text: string;
-  open?: () => void;
 }
+
+/** Whether someone is at our window. A closed one may still claim to have the focus. */
+const inFront = () => document.hasFocus() && !document.hidden;
 
 const TYPING_MS = 6000;
 let nextToast = 1;
@@ -262,7 +266,14 @@ class App {
       }, TYPING_MS + 50);
     });
     backend.on("notify", (n) => this.#notify(n));
-    $effect.root(() => this.#hearCall());
+    backend.on("open", ({ server, channel }) => {
+      if (this.find(server)) this.open(server, channel);
+    });
+    backend.on("closed", () => void this.#closed());
+    $effect.root(() => {
+      this.#hearCall();
+      this.#tellSystem();
+    });
     await this.reload();
   }
 
@@ -275,6 +286,28 @@ class App {
       before = call.status;
       if (wasIn && before === "idle" && !this.#moving) this.#play("hangup");
     });
+  }
+
+  /** Keeps the number on Sept's icon right, and asks for notifications once someone has a name. */
+  #tellSystem() {
+    const unread = $derived(unreadEverywhere(this.#all));
+    const ready = $derived(!!this.me && desktop.wanted);
+    $effect(() => void backend.setUnread(unread).catch(() => {}));
+    $effect(() => {
+      if (ready) desktop.ask().catch(() => {}); // the settings show what is wrong
+    });
+  }
+
+  /**
+   * The window closed. Nobody should be heard or seen without knowing, so that ends a call.
+   * Sept itself keeps running, which people expect on a Mac and hear of once elsewhere.
+   */
+  async #closed() {
+    if (call.status !== "idle") void this.leaveCall();
+    if (isMac || load("closed", false)) return;
+    const nowhere = { server: "", channel: "" };
+    const text = "To quit it, use its icon next to the clock.";
+    save("closed", await desktop.tell(nowhere, "Sept keeps running", text));
   }
 
   async reload() {
@@ -478,9 +511,7 @@ class App {
 
   /** Whether the newest messages in a pane are in front of someone. */
   #looking(pane: Pane) {
-    return (
-      pane.atPresent && this.shown.includes(pane) && this.tab !== "settings" && document.hasFocus()
-    );
+    return pane.atPresent && this.shown.includes(pane) && this.tab !== "settings" && inFront();
   }
 
   /** Marks the channels on screen read, but only if someone is actually looking. */
@@ -512,27 +543,29 @@ class App {
     );
   }
 
+  /** The system tells people who look elsewhere. Those who are here hear it, and see it in the sidebar. */
   #notify(n: Events["notify"]) {
+    const looking = inFront();
     const here = this.shown.some((p) => p.shows(n.server, n.channel));
-    if (here && this.tab !== "settings" && document.hasFocus()) return;
+    if (here && this.tab !== "settings" && looking) return;
     if (isMuted(n.server, n.channel) && (n.chat || !n.mention)) return;
     this.#play(n.mention || n.chat ? "mention" : "message");
-    if (n.chat) {
-      const title = n.request ? `Message request from ${n.name}` : n.name;
-      this.toast("info", title, plain(n.text), () => this.open(n.server, n.channel));
-      return;
-    }
-    if (!n.mention) return;
-    const server = this.servers.find((s) => s.id === n.server);
-    const channel = server?.channels.find((c) => c.id === n.channel);
-    this.toast("info", `${n.name} in #${channel?.name ?? "a channel"}`, plain(n.text), () =>
-      this.open(n.server, n.channel),
-    );
+    if (looking) return;
+
+    const server = this.find(n.server);
+    const channel = server?.channels.find((c) => c.id === n.channel)?.name ?? "a channel";
+    const title = n.request
+      ? `Message request from ${n.name}`
+      : n.chat
+        ? n.name
+        : `${n.name} in #${channel}, ${server?.name ?? "a server"}`;
+    const place = { server: n.server, channel: n.channel };
+    void desktop.tell(place, title, plain(n.text));
   }
 
-  toast(tone: Toast["tone"], title: string, text: string, open?: () => void) {
+  toast(tone: Toast["tone"], title: string, text: string) {
     const id = nextToast++;
-    this.toasts = [...this.toasts.slice(-3), { id, tone, title, text, open }];
+    this.toasts = [...this.toasts.slice(-3), { id, tone, title, text }];
     setTimeout(() => this.dismiss(id), tone === "error" ? 8000 : 5000);
   }
 

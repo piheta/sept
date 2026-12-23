@@ -77,6 +77,11 @@ hand.
   large, and the background to give everything the same size. Your own camera is
   off until you turn it on in a call. Sound and video are encrypted a second
   time inside the app, so the node only forwards them.
+- **Closing the window** ends the call you're in, but Sept keeps running, with an icon
+  in the menu bar or the tray, so you still get messages. You quit it from that icon.
+  Your system tells you about new messages while you look elsewhere, and Sept's icon
+  shows how many are unread. Settings → Notifications has all of this, and can start
+  Sept when you log in. On a Linux desktop without a tray, closing the window quits.
 - **Direct connections** are off until you turn them on under Settings →
   Connection. Two members who both did that reach each other without the node:
   with messages, files, and calls of up to four people who all allow it. The

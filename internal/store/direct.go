@@ -2,27 +2,21 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"strings"
 )
 
 // Direct tells whether the user wants to be connected to others directly.
 func (s *Store) Direct() (bool, error) {
-	var value string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE name = 'direct'`).Scan(&value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	value, err := s.setting("direct")
 	return value == "on", err
 }
 
 // SetDirect also forgets where others are when it is turned off.
 func (s *Store) SetDirect(on bool) error {
+	if on {
+		return s.set("direct", "on")
+	}
 	return s.tx(func(tx *sql.Tx) error {
-		if on {
-			_, err := tx.Exec(`INSERT INTO settings (name, value) VALUES ('direct', 'on') ON CONFLICT DO UPDATE SET value = 'on'`)
-			return err
-		}
 		_, err := tx.Exec(`DELETE FROM settings WHERE name = 'direct'; DELETE FROM addresses`)
 		return err
 	})

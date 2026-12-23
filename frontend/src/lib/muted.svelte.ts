@@ -20,3 +20,12 @@ export function setMuted(muted: boolean, server: string, channel = "") {
 /** Unread messages that deserve a mark. In a muted channel only mentions do. */
 export const unreadIn = (server: Server, channel: Channel) =>
   isMuted(server.id, channel.id) ? channel.mentions : channel.unread;
+
+/**
+ * The number on Sept's icon: every message that deserves a mark. A message request counts
+ * even while what they wrote waits for our answer.
+ */
+export const unreadEverywhere = (servers: Server[]) =>
+  servers
+    .map((s) => s.channels.reduce((n, c) => n + unreadIn(s, c), 0) || Number(s.request))
+    .reduce((a, b) => a + b, 0);
