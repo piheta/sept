@@ -85,7 +85,7 @@ let nextId = 1;
 
 /** What the system would show. `mock.notes` has it. */
 const notes: { place: Place; title: string; text: string }[] = [];
-const desktop: DesktopStatus = { notifies: true, tray: true, keeps: true, atLogin: false };
+const desktop: DesktopStatus = { notifies: !!state.me, tray: true, keeps: true, atLogin: false };
 
 const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", done: 0, fixed: false };
 
@@ -100,7 +100,7 @@ function nodesChanged() {
 }
 
 function show(change: Partial<Profile>) {
-  const { key, profile } = state.me!;
+  const { key, profile } = state.me ?? me;
   Object.assign(profile, change);
   for (const s of state.servers)
     for (const m of s.members) if (m.key === key) m.profile = { ...profile };
@@ -391,7 +391,8 @@ export const backend: Backend = {
     return { ...desktop };
   },
   async allowNotifications() {
-    return desktop.notifies;
+    await wait(600);
+    return (desktop.notifies = true);
   },
   async notify(place, title, text) {
     if (!desktop.notifies) throw new Error("notifications are not allowed for this application");

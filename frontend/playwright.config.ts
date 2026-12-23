@@ -1,9 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
-/** Whole calls, see e2e/world.ts. `wails3 task e2e` builds what they need and runs them. */
+/**
+ * Whole calls and the first setup, see e2e/world.ts. `wails3 task e2e` builds what they need
+ * and runs them.
+ */
 export default defineConfig({
   testDir: "e2e",
-  testMatch: "calls.ts",
+  testMatch: ["calls.ts", "setup.ts"],
   fullyParallel: true,
   workers: 2,
   timeout: 90_000,

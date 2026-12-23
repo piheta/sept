@@ -391,7 +391,17 @@ export class World {
    * Starts an app for someone new. Without `udp`, their network blocks it. With `line`, they
    * have a line to the node that can be bad.
    */
-  async person(name: string, { udp = true, line = false } = {}): Promise<Person> {
+  async person(name: string, options?: Parameters<World["newcomer"]>[1]): Promise<Person> {
+    const person = await this.newcomer(name, options);
+    await person.button("Skip").click();
+    await person.page.getByPlaceholder("Name").fill(name);
+    await person.button("Continue").click();
+    await expect(person.page.getByPlaceholder("Name")).toBeHidden();
+    return person;
+  }
+
+  /** The same, before they set Sept up. The page can believe that it's on another `system`. */
+  async newcomer(name: string, { udp = true, line = false, system = "" } = {}): Promise<Person> {
     const url = `http://127.0.0.1:${this.#port + ++this.#ports}/`;
     this.#run("sept-server", [], name, {
       SEPT_DATA: `${this.dir}/${name}`,
@@ -399,14 +409,14 @@ export class World {
       WAILS_SERVER_PORT: new URL(url).port,
     });
     await this.#answers(url);
-    const page = await (await this.browser.newContext()).newPage();
+    const userAgent = system && `Mozilla/5.0 (${system}) AppleWebKit/537.36 Chrome/140.0.0.0`;
+    const context = await this.browser.newContext(userAgent ? { userAgent } : {});
+    const page = await context.newPage();
     page.on("pageerror", (e) => this.errors.push(`${name}: ${e.message}`));
     if (line) this.#lines.push(new Line(this.#port + ++this.#ports, this.#port));
     const own = line ? this.#lines.at(-1) : undefined;
     await page.addInitScript(prepare, { udp, port: own?.port ?? 0 });
     await page.goto(url);
-    await page.getByPlaceholder("Name").fill(name);
-    await page.getByRole("button", { name: "Continue" }).click();
     return new Person(name, page, own);
   }
 

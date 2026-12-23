@@ -291,10 +291,10 @@ class App {
   /** Keeps the number on Sept's icon right, and asks for notifications once someone has a name. */
   #tellSystem() {
     const unread = $derived(unreadEverywhere(this.#all));
-    const ready = $derived(!!this.me && desktop.wanted);
+    const known = $derived(!!this.me);
     $effect(() => void backend.setUnread(unread).catch(() => {}));
     $effect(() => {
-      if (ready) desktop.ask().catch(() => {}); // the settings show what is wrong
+      if (known) desktop.meet().catch(() => {}); // the settings show what is wrong
     });
   }
 

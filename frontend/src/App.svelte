@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade } from "svelte/transition";
   import { app } from "./lib/app.svelte";
   import { hasFiles } from "./lib/files";
   import { onshortcut } from "./lib/shortcuts";
@@ -17,7 +18,7 @@
   import Icon from "./components/ui/Icon.svelte";
   import Toasts from "./components/ui/Toasts.svelte";
   import Tooltip from "./components/ui/Tooltip.svelte";
-  import Welcome from "./components/Welcome.svelte";
+  import Setup from "./components/setup/Setup.svelte";
 
   const MIN = 180;
   const SLIM = 70;
@@ -42,6 +43,14 @@
     if (!slim) app.drawer = false;
     else if (app.wantsSearch) app.drawer = true;
   });
+
+  /** Whether someone new is here. The app then appears around the picture they set up. */
+  let fresh = false;
+  $effect.pre(() => {
+    if (app.snapshot && !app.me) fresh = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+  const arrive = (node: Element) =>
+    fade(node, fresh ? { delay: 450, duration: 500 } : { duration: 0 });
 
   function resize(next: number, done: boolean) {
     collapsed = next < SNAP;
@@ -77,11 +86,11 @@
     <Button look="main" onclick={() => app.reload()}>Try again</Button>
   </main>
 {:else if app.snapshot && !app.me}
-  <Welcome />
+  <Setup />
 {:else if app.snapshot}
   <!-- Above everything, but ends where the buttons begin. See main.go for the Mac. -->
   <div class="drag absolute inset-x-0 top-0 z-10 h-4.5 short:h-3"></div>
-  <div class="flex h-full">
+  <div class="flex h-full" in:arrive>
     {#if slim && app.drawer}
       <button
         type="button"

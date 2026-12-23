@@ -256,7 +256,7 @@ window. A headless browser can then use the real app.
 3. Start each person with their own `SEPT_DATA=<dir>` and `WAILS_SERVER_PORT=<port>`.
 4. Drive each page with Playwright, the way a person would, through roles and
    labels. Setting up looks like this:
-   - Alice: enter a name and click **Continue**.
+   - Alice: click **Skip**, enter a name and click **Continue**.
    - Alice: add `127.0.0.1:<p>` under Settings → **Connection**, or the server ends
      up on the official node. Then **Create a server**.
    - Copy the `sept://join/…` invite from the dialog.
