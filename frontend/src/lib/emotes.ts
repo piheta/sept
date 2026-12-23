@@ -1,7 +1,7 @@
 import { allEmoji } from "./emoji";
 import { load, save } from "./storage";
 
-const files = import.meta.glob<string>("../assets/emotes/*.webp", {
+const files = import.meta.glob<string>("../assets/emotes/*.{svg,webp}", {
   eager: true,
   query: "?url",
   import: "default",
@@ -10,7 +10,13 @@ const files = import.meta.glob<string>("../assets/emotes/*.webp", {
 /** Emote name → image address. Messages carry the name, never the address. */
 export const emotes: ReadonlyMap<string, string> = new Map(
   Object.entries(files)
-    .map(([path, url]): [string, string] => [path.split("/").pop()!.replace(".webp", ""), url])
+    .map(([path, url]): [string, string] => [
+      path
+        .split("/")
+        .pop()!
+        .replace(/\.\w+$/, ""),
+      url,
+    ])
     .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" })),
 );
 
