@@ -12,8 +12,8 @@ import (
 	"github.com/piheta/sept/internal/identity"
 )
 
-// Entry kinds. Channel, Server, Node and Part entries only count when the owner
-// wrote them.
+// Entry kinds. Channel, Server, Node, Key and Part entries only count when the
+// owner wrote them.
 const (
 	KindText    = "text"
 	KindEdit    = "edit"
@@ -22,6 +22,7 @@ const (
 	KindChannel = "channel"
 	KindServer  = "server"
 	KindNode    = "node"
+	KindKey     = "key"
 	KindProfile = "profile"
 	KindPart    = "part"
 )
@@ -59,6 +60,8 @@ type Entry struct {
 	Nodes []string `json:"nodes,omitempty"`
 	// Order is the ids of a server's channels, in the order the owner put them.
 	Order []string `json:"order,omitempty"`
+	// Key is the server's new key, see key.go.
+	Key *KeyChange `json:"key,omitempty"`
 }
 
 // Signed is an entry as it travels: the exact bytes that were signed, so any
@@ -72,6 +75,9 @@ const entryContext = "sept-entry-v1"
 
 func sign(id *identity.Identity, server string, e Entry) (Signed, error) {
 	body, err := json.Marshal(e)
+	if err == nil && len(body) > maxBody { // everything else has limits of its own
+		err = errors.New("there are too many people in this server for that")
+	}
 	if err != nil {
 		return Signed{}, err
 	}
@@ -152,6 +158,13 @@ func (e Entry) validate() error {
 			if len(node) > maxAddress {
 				return errors.New("node address too long")
 			}
+		}
+	case KindKey:
+		if e.Key == nil || e.Key.N < 1 {
+			return errors.New("bad key")
+		}
+		if _, self := e.Key.Removed[e.Author]; self {
+			return errors.New("the owner can't be removed")
 		}
 	case KindProfile:
 		if e.Type == PartPicture || e.Type == PartBackground {

@@ -20,7 +20,11 @@ CREATE TABLE IF NOT EXISTS servers (
     node      TEXT NOT NULL,            -- where it is now
     node_ord  TEXT NOT NULL DEFAULT '', -- of the entry that moved it there, if it ever moved
     owner     TEXT NOT NULL,
-    secret    BLOB NOT NULL,
+    secret    BLOB NOT NULL,            -- the first, which the id comes from
+    key       BLOB,                     -- the one it uses now, once the owner replaced that. NULL if we got no copy
+    key_n     INTEGER NOT NULL DEFAULT 0, -- how often they did, and the rest of invite.Key
+    key_at    INTEGER NOT NULL DEFAULT 0,
+    key_sig   BLOB,
     storage   TEXT NOT NULL DEFAULT '',   -- the node's database that cursor belongs to
     cursor    INTEGER NOT NULL DEFAULT 0, -- last stored payload fetched from the node
     joined_at INTEGER NOT NULL,
@@ -38,6 +42,7 @@ CREATE TABLE IF NOT EXISTS members (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     key    TEXT NOT NULL,
     name   TEXT NOT NULL,
+    until  INTEGER, -- once the owner removed them: the date of the newest entry of theirs that counts
     PRIMARY KEY (server, key)
 ) WITHOUT ROWID;
 
@@ -135,8 +140,21 @@ CREATE TABLE IF NOT EXISTS reads (
     PRIMARY KEY (server, channel)
 ) WITHOUT ROWID;
 
--- Nodes that servers moved away from. Members who were offline look for the server
--- there first, so its owner leaves word. "told" is the id of the entry they left.
+-- Rooms that our own servers moved out of, to another node or because of a new key.
+-- Members who were offline look for the server there first, so we leave word: "word"
+-- is the entry that says where it went, and "told" when we last left that there.
+CREATE TABLE IF NOT EXISTS left_rooms (
+    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    node   TEXT NOT NULL,
+    key    BLOB NOT NULL, -- the secret that it used there
+    at     INTEGER NOT NULL,
+    word   TEXT NOT NULL,
+    told   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (server, node, key)
+) WITHOUT ROWID;
+
+-- What there was instead of left_rooms before version 6, see prepare. It stays for a
+-- release, for those who go back to the one before.
 CREATE TABLE IF NOT EXISTS left_nodes (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     node   TEXT NOT NULL,

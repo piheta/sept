@@ -20,6 +20,7 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 
 	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/invite"
 )
 
 //go:embed schema.sql
@@ -51,15 +52,15 @@ func Open(dir string, id *identity.Identity) (*Store, error) {
 // so everything here may run again on the same database.
 func (s *Store) prepare() error {
 	// 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of
-	// servers, 5 only known parts of profiles, 6 deleting from the file as well
+	// servers, 5 only known parts of profiles, 6 new keys
 	const current = 6
 	var version int
 	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
 	if version < 6 {
-		// What was deleted before is still in the file. This needs room for a copy of the
-		// rest, and we can do without.
+		// What was deleted until then is still in the file. This needs room for a copy of
+		// the rest, and we can do without.
 		_, _ = s.db.Exec(`VACUUM`)
 	}
 	return s.tx(func(tx *sql.Tx) error {
@@ -69,21 +70,26 @@ func (s *Store) prepare() error {
 			}
 		}
 		for _, column := range []string{
-			"node_ord TEXT NOT NULL DEFAULT ''",
-			"peer TEXT NOT NULL DEFAULT ''",
-			"request INTEGER NOT NULL DEFAULT 0",
-			"knock TEXT NOT NULL DEFAULT ''",
-			"knocked INTEGER NOT NULL DEFAULT 0",
-			"offer TEXT NOT NULL DEFAULT ''",
+			"servers ADD node_ord TEXT NOT NULL DEFAULT ''",
+			"servers ADD peer TEXT NOT NULL DEFAULT ''",
+			"servers ADD request INTEGER NOT NULL DEFAULT 0",
+			"servers ADD knock TEXT NOT NULL DEFAULT ''",
+			"servers ADD knocked INTEGER NOT NULL DEFAULT 0",
+			"servers ADD offer TEXT NOT NULL DEFAULT ''",
+			"servers ADD key BLOB",
+			"servers ADD key_n INTEGER NOT NULL DEFAULT 0",
+			"servers ADD key_at INTEGER NOT NULL DEFAULT 0",
+			"servers ADD key_sig BLOB",
+			"members ADD until INTEGER",
 		} {
 			var missing bool
-			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('servers'))
-				AND NOT EXISTS (SELECT 1 FROM pragma_table_info('servers') WHERE name = ?)`,
-				strings.Fields(column)[0]).Scan(&missing); err != nil {
+			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1))
+				AND NOT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)`,
+				strings.Fields(column)[0], strings.Fields(column)[2]).Scan(&missing); err != nil {
 				return err
 			}
 			if missing {
-				if _, err := tx.Exec(`ALTER TABLE servers ADD COLUMN ` + column); err != nil {
+				if _, err := tx.Exec(`ALTER TABLE ` + column); err != nil {
 					return err
 				}
 			}
@@ -97,38 +103,20 @@ func (s *Store) prepare() error {
 			UPDATE profiles SET data = NULL, file = NULL WHERE part = 'about'`); err != nil {
 			return err
 		}
-		rows, err := tx.Query(`SELECT server, id, body FROM entries
+		// Before 6, left_nodes had the places that our servers left. If we went back to such
+		// a version for a while, moves from then are only in there.
+		if _, err := tx.Exec(`INSERT INTO left_rooms (server, node, key, at, word)
+			SELECT l.server, l.node, coalesce(v.key, v.secret), l.at, substr(v.node_ord, 18)
+			FROM left_nodes l JOIN servers v ON v.id = l.server WHERE v.owner = ? AND l.at > v.key_at
+			ON CONFLICT DO UPDATE SET at = excluded.at, word = excluded.word, told = 0`, s.id.Key()); err != nil {
+			return err
+		}
+		if err := s.replay(tx, `SELECT server, id, body FROM entries
 			WHERE instr(body, CAST('"profile"' AS BLOB)) OR instr(body, CAST('"node"' AS BLOB))
-				OR instr(body, CAST('"part"' AS BLOB))`)
-		if err != nil {
+				OR instr(body, CAST('"part"' AS BLOB)) OR instr(body, CAST('"copies"' AS BLOB))`); err != nil {
 			return err
 		}
-		defer rows.Close()
-		missed := map[string][]Entry{}
-		for rows.Next() {
-			var server, id string
-			var body []byte
-			if err := rows.Scan(&server, &id, &body); err != nil {
-				return err
-			}
-			var e Entry
-			if json.Unmarshal(body, &e) == nil && (e.Kind == KindProfile || e.Kind == KindNode || e.Kind == KindPart) && e.validate() == nil {
-				e.ID = id
-				missed[server] = append(missed[server], e)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows.Close()
-		for server, entries := range missed {
-			for _, e := range entries {
-				if err := s.apply(tx, server, e); err != nil {
-					return err
-				}
-			}
-		}
-		_, err = tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, current))
+		_, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, current))
 		return err
 	})
 }
@@ -173,7 +161,10 @@ type Server struct {
 	Name   string
 	Node   string
 	Owner  string
-	Secret []byte
+	Secret []byte     // the first, see invite.Key
+	Key    invite.Key // the one it uses now
+	// Removed means that the owner removed us.
+	Removed bool
 	// Cursor is how far we have read what the node stored, and Storage says in
 	// which of its databases.
 	Storage string
@@ -187,9 +178,32 @@ type Server struct {
 	Offer   string
 }
 
-func (s *Store) Servers() ([]Server, error) {
-	rows, err := s.db.Query(`SELECT id, name, node, owner, secret, storage, cursor, peer, request, knock, knocked, offer
-		FROM servers ORDER BY joined_at, id`)
+// Out tells whether the owner replaced the key and we got no copy of the new one.
+func (v Server) Out() bool { return v.Key.N > 0 && len(v.Key.Secret) == 0 }
+
+func (s *Store) Servers() ([]Server, error) { return s.servers(s.db, `ORDER BY joined_at, id`) }
+
+func (s *Store) Server(id string) (Server, error) {
+	found, err := s.servers(s.db, `WHERE id = ?`, id)
+	if err != nil {
+		return Server{}, err
+	}
+	if len(found) == 0 {
+		return Server{}, errors.New("that server is gone")
+	}
+	return found[0], nil
+}
+
+// querier is the database, or a transaction in it.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func (s *Store) servers(db querier, which string, args ...any) ([]Server, error) {
+	rows, err := db.Query(`SELECT id, name, node, owner, secret, iif(key_n = 0, secret, key), key_n, key_at, key_sig,
+			EXISTS (SELECT 1 FROM members m WHERE m.server = v.id AND m.key = ? AND until IS NOT NULL),
+			storage, cursor, peer, request, knock, knocked, offer
+		FROM servers v `+which, append([]any{s.id.Key()}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,8 +211,8 @@ func (s *Store) Servers() ([]Server, error) {
 	var out []Server
 	for rows.Next() {
 		var v Server
-		if err := rows.Scan(&v.ID, &v.Name, &v.Node, &v.Owner, &v.Secret, &v.Storage, &v.Cursor,
-			&v.Peer, &v.Request, &v.Knock, &v.Knocked, &v.Offer); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.Node, &v.Owner, &v.Secret, &v.Key.Secret, &v.Key.N, &v.Key.At, &v.Key.Sig,
+			&v.Removed, &v.Storage, &v.Cursor, &v.Peer, &v.Request, &v.Knock, &v.Knocked, &v.Offer); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -214,8 +228,9 @@ func (s *Store) AddServer(v Server) error {
 		return err
 	}
 	return s.tx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT OR IGNORE INTO servers (id, name, node, owner, secret, joined_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			v.ID, v.Name, v.Node, v.Owner, v.Secret, time.Now().UnixMilli())
+		res, err := tx.Exec(`INSERT OR IGNORE INTO servers (id, name, node, owner, secret, key, key_n, key_at, key_sig, joined_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			v.ID, v.Name, v.Node, v.Owner, v.Secret, v.Key.Secret, v.Key.N, v.Key.At, v.Key.Sig, time.Now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -250,15 +265,17 @@ func (s *Store) SetCursor(server, storage string, n int64) error {
 type Member struct {
 	Key, Name string
 	Profile   Profile
+	Removed   bool // by the owner
 }
 
-// Members lists everyone in a server. People look the same in all servers, even
-// if their latest changes only arrived in one of them yet.
+// Members lists everyone in a server, and who isn't any more. People look the same
+// in all servers, even if their latest changes only arrived in one of them yet.
 func (s *Store) Members(server string) ([]Member, error) {
 	rows, err := s.db.Query(`SELECT key, name,
 			coalesce((SELECT value FROM profiles p WHERE p.key = m.key AND part = 'picture' ORDER BY ord DESC LIMIT 1), ''),
 			coalesce((SELECT value FROM profiles p WHERE p.key = m.key AND part = 'background' ORDER BY ord DESC LIMIT 1), ''),
-			coalesce((SELECT value FROM profiles p WHERE p.key = m.key AND part = 'about' ORDER BY ord DESC LIMIT 1), '')
+			coalesce((SELECT value FROM profiles p WHERE p.key = m.key AND part = 'about' ORDER BY ord DESC LIMIT 1), ''),
+			until IS NOT NULL
 		FROM members m WHERE server = ? ORDER BY name COLLATE NOCASE, key`, server)
 	if err != nil {
 		return nil, err
@@ -267,7 +284,7 @@ func (s *Store) Members(server string) ([]Member, error) {
 	var out []Member
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.Key, &m.Name, &m.Profile.Picture, &m.Profile.Background, &m.Profile.About); err != nil {
+		if err := rows.Scan(&m.Key, &m.Name, &m.Profile.Picture, &m.Profile.Background, &m.Profile.About, &m.Removed); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -275,10 +292,10 @@ func (s *Store) Members(server string) ([]Member, error) {
 	return out, rows.Err()
 }
 
-// NameOf returns a member's name, or "" if we don't know them.
+// NameOf returns a member's name, or "" if we don't know them or they were removed.
 func (s *Store) NameOf(server, key string) (string, error) {
 	var name string
-	err := s.db.QueryRow(`SELECT name FROM members WHERE server = ? AND key = ?`, server, key).Scan(&name)
+	err := s.db.QueryRow(`SELECT name FROM members WHERE server = ? AND key = ? AND until IS NULL`, server, key).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -357,10 +374,15 @@ func (s *Store) Append(server string, e Entry) (Signed, error) {
 			return err
 		}
 		e.SentAt = max(e.SentAt, last+1)
+		var err error
+		if e.Kind == KindKey {
+			if e.Key, err = s.newKey(tx, server, e); err != nil {
+				return err
+			}
+		}
 		if err := e.validate(); err != nil {
 			return err
 		}
-		var err error
 		if signed, err = sign(s.id, server, e); err != nil {
 			return err
 		}
@@ -381,7 +403,8 @@ func (s *Store) Append(server string, e Entry) (Signed, error) {
 }
 
 // Receive verifies and applies an entry from another member. The entry is
-// returned with fresh = false if we already had it.
+// returned with fresh = false if we already had it, or if its author had been
+// removed when they wrote it.
 func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err error) {
 	if e, err = open(server, signed); err != nil {
 		return e, false, err
@@ -390,7 +413,8 @@ func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err 
 		return e, false, errors.New("entry from the future")
 	}
 	err = s.tx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT OR IGNORE INTO entries (server, id, author, at, body, sig) VALUES (?, ?, ?, ?, ?, ?)`,
+		res, err := tx.Exec(`INSERT OR IGNORE INTO entries (server, id, author, at, body, sig) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+			WHERE NOT EXISTS (SELECT 1 FROM members WHERE server = ?1 AND key = ?3 AND until < ?4)`,
 			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig)
 		if err != nil {
 			return err
@@ -439,6 +463,8 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 			server, e.Author, e.Name, e.order())
 	case KindNode:
 		err = s.move(tx, server, e)
+	case KindKey:
+		err = s.rekey(tx, server, e)
 	case KindPart:
 		err = applyPart(tx, server, e)
 	case KindProfile:
@@ -469,6 +495,39 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 	return err
 }
 
+// replay applies entries again, from rows with their server, id and body.
+func (s *Store) replay(tx *sql.Tx, query string, args ...any) error {
+	rows, err := tx.Query(query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var servers []string
+	var entries []Entry
+	for rows.Next() {
+		var server, id string
+		var body []byte
+		if err := rows.Scan(&server, &id, &body); err != nil {
+			return err
+		}
+		var e Entry
+		if json.Unmarshal(body, &e) == nil && e.validate() == nil {
+			e.ID = id
+			servers, entries = append(servers, server), append(entries, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for i, e := range entries {
+		if err := s.apply(tx, servers[i], e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // meet adds the author of an entry to the members. Presence is the better source
 // for names; this covers people we have only ever met through synced history.
 func meet(tx *sql.Tx, server string, e Entry) error {
@@ -476,7 +535,8 @@ func meet(tx *sql.Tx, server string, e Entry) error {
 	if err != nil {
 		return nil
 	}
-	_, err = tx.Exec(`INSERT OR IGNORE INTO members (server, key, name) VALUES (?, ?, ?)`, server, e.Author, name)
+	_, err = tx.Exec(`INSERT INTO members (server, key, name) VALUES (?1, ?2, ?3)
+		ON CONFLICT DO UPDATE SET name = ?3 WHERE name = ''`, server, e.Author, name)
 	return err
 }
 

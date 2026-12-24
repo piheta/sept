@@ -113,8 +113,8 @@ func (s *Store) MoveChat(chat, node string) error {
 // Shared lists the servers that we and the person with this key are in, those
 // we joined first first. Private chats aren't among them.
 func (s *Store) Shared(key string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT v.id FROM servers v JOIN members m ON m.server = v.id AND m.key = ?
-		WHERE v.peer = '' ORDER BY v.joined_at, v.id`, key)
+	rows, err := s.db.Query(`SELECT v.id FROM servers v JOIN members m ON m.server = v.id AND m.key = ? AND m.until IS NULL
+		WHERE v.peer = '' AND (v.key_n = 0 OR v.key IS NOT NULL) ORDER BY v.joined_at, v.id`, key)
 	if err != nil {
 		return nil, err
 	}

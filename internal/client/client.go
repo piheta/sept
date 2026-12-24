@@ -69,7 +69,7 @@ func Check(ctx context.Context, address string, id *identity.Identity) error {
 }
 
 // Leave stores a payload in a room on a node that we don't stay connected to.
-func Leave(ctx context.Context, address string, id *identity.Identity, room string, profile, data []byte) error {
+func Leave(ctx context.Context, address string, id *identity.Identity, room string, data []byte) error {
 	ws, _, err := dial(ctx, address, id, rand.Text())
 	if err != nil {
 		return err
@@ -77,8 +77,8 @@ func Leave(ctx context.Context, address string, id *identity.Identity, room stri
 	defer ws.CloseNow()
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	// What is stored there already doesn't matter.
-	join := proto.Join{Room: room, Profile: profile, Since: math.MaxInt64}
+	// What is stored there already doesn't matter, and nobody has to know that we came.
+	join := proto.Join{Room: room, Since: math.MaxInt64}
 	if err := writeFrame(ctx, ws, proto.TJoin, join); err != nil {
 		return err
 	}

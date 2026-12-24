@@ -35,10 +35,13 @@ const (
 var ErrInvalid = errors.New("this invite is not valid")
 
 type Invite struct {
-	Name   string `json:"n"`
-	Node   string `json:"a"`
-	Owner  string `json:"o"`
+	Name  string `json:"n"`
+	Node  string `json:"a"`
+	Owner string `json:"o"`
+	// Secret is the one the server started with, which its id comes from. Key is there
+	// once the owner replaced it.
 	Secret []byte `json:"s"`
+	Key    *Key   `json:"k,omitempty"`
 	// Move is the owner's entry that put the server on Node, if it was on another
 	// one before. Members who lost it there find it again with this.
 	Move json.RawMessage `json:"m,omitempty"`
@@ -58,6 +61,12 @@ func (i Invite) String() string {
 	return prefix + base64.RawURLEncoding.EncodeToString(data)
 }
 
+// Server is the id of the server that a valid invite is for.
+func (i Invite) Server() string {
+	keys, _ := Derive(i.Secret, i.Owner)
+	return keys.Room()
+}
+
 func Parse(text string) (Invite, error) {
 	encoded, ok := strings.CutPrefix(strings.TrimSpace(text), prefix)
 	if !ok {
@@ -72,6 +81,9 @@ func Parse(text string) (Invite, error) {
 		return Invite{}, ErrInvalid
 	}
 	if len(inv.Secret) != secretSize || !identity.ValidKey(inv.Owner) {
+		return Invite{}, ErrInvalid
+	}
+	if inv.Key != nil && !inv.Key.Valid(inv.Server(), inv.Owner) {
 		return Invite{}, ErrInvalid
 	}
 	if inv.Node, err = NormalizeNode(inv.Node); err != nil {

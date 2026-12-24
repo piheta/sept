@@ -23,9 +23,13 @@ const (
 
 const (
 	maxAddress = 512
-	// KeepFor is how long nodes keep things. What is older isn't moved, and nobody
-	// looks for a server in its old place after that.
+	// KeepFor is how long nodes keep things. What is older isn't moved.
 	KeepFor = 30 * 24 * time.Hour
+	// Members find a server in its old place for as long as lookFor. Word of where it
+	// went is left there again now and then, because nodes don't keep it for as long,
+	// and someone who was removed could push it out.
+	lookFor   = 180 * 24 * time.Hour
+	tellAgain = 24 * time.Hour
 )
 
 // Before marks a Server.Storage that is the one from before the server moved. If the
@@ -49,19 +53,19 @@ func (s *Store) move(tx *sql.Tx, server string, e Entry) error {
 	if node == "" {
 		return nil
 	}
-	var old, owner string
-	err := tx.QueryRow(`SELECT node, owner FROM servers WHERE id = ? AND owner = ? AND node_ord < ?`,
-		server, e.Author, e.order()).Scan(&old, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	found, err := s.servers(tx, `WHERE id = ? AND owner = ? AND node_ord < ?`, server, e.Author, e.order())
+	if err != nil || len(found) == 0 {
 		return err
 	}
+	old := found[0]
 	if _, err := tx.Exec(`UPDATE servers SET node = ?, node_ord = ? WHERE id = ?`, node, e.order(), server); err != nil {
 		return err
 	}
-	_, from := invite.SplitToken(old)
+	// From the nodes before that, members get here directly.
+	if _, err := tx.Exec(`UPDATE left_rooms SET word = ?, told = 0 WHERE server = ? AND key = ?`, e.ID, server, old.Key.Secret); err != nil {
+		return err
+	}
+	_, from := invite.SplitToken(old.Node)
 	_, to := invite.SplitToken(node)
 	if from == to {
 		return nil // only the token changed
@@ -71,22 +75,32 @@ func (s *Store) move(tx *sql.Tx, server string, e Entry) error {
 		server, waiting, Before); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM left_nodes WHERE server = ? AND node = ?`, server, node); err != nil {
+	if _, err := tx.Exec(`DELETE FROM left_rooms WHERE server = ? AND node = ? AND key = ?`, server, node, old.Key.Secret); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO left_nodes (server, node, at) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET at = ?3, told = ''`,
-		server, old, e.SentAt); err != nil {
-		return err
+	return s.leave(tx, old, e)
+}
+
+// leave records that a server isn't any more where it was before e, and what is
+// missing in its new place. That one starts out empty.
+func (s *Store) leave(tx *sql.Tx, before Server, e Entry) error {
+	if before.Owner == s.id.Key() && !before.Out() { // only the owner leaves word, and only where they were
+		if _, err := tx.Exec(`INSERT INTO left_rooms (server, node, key, at, word) VALUES (?1, ?2, ?3, ?4, ?5)
+			ON CONFLICT DO UPDATE SET at = ?4, word = ?5, told = 0`,
+			before.ID, before.Node, before.Key.Secret, e.SentAt, e.ID); err != nil {
+			return err
+		}
 	}
 	// Of profiles only the latest parts matter. The id comes last in Entry.order.
-	_, err = tx.Exec(`UPDATE entries SET unsent = CASE
+	_, err := tx.Exec(`UPDATE entries SET unsent = CASE
 			WHEN author = ?2 AND instr(body, CAST('"kind":"text"' AS BLOB)) AND instr(body, CAST('"files":' AS BLOB)) THEN ?6
 			ELSE ?5 END
 		WHERE server = ?1 AND (author = ?2 OR ?2 = ?3) AND unsent <> ?7 AND (at > ?4
 			OR instr(body, CAST('"kind":"channel"' AS BLOB)) OR instr(body, CAST('"kind":"server"' AS BLOB))
-			OR instr(body, CAST('"kind":"node"' AS BLOB)) OR instr(body, CAST('"kind":"part"' AS BLOB))
+			OR instr(body, CAST('"kind":"node"' AS BLOB)) OR instr(body, CAST('"kind":"key"' AS BLOB))
+			OR instr(body, CAST('"kind":"part"' AS BLOB))
 			OR id IN (SELECT substr(ord, 18) FROM profiles WHERE server = ?1))`,
-		server, s.id.Key(), owner, time.Now().Add(-KeepFor).UnixMilli(), again, parked, waiting)
+		before.ID, s.id.Key(), before.Owner, time.Now().Add(-KeepFor).UnixMilli(), again, parked, waiting)
 	return err
 }
 
@@ -140,12 +154,6 @@ func (s *Store) Unpark(row int64) error {
 	return err
 }
 
-// NodeOf returns the address of the node a server is on, and Server.Storage.
-func (s *Store) NodeOf(server string) (node, storage string, err error) {
-	err = s.db.QueryRow(`SELECT node, storage FROM servers WHERE id = ?`, server).Scan(&node, &storage)
-	return node, storage, err
-}
-
 // LacksNothing records that a server only got a new address, see Before.
 func (s *Store) LacksNothing(server string) error {
 	return s.tx(func(tx *sql.Tx) error {
@@ -157,30 +165,34 @@ func (s *Store) LacksNothing(server string) error {
 	})
 }
 
-// Moved returns the entry that put a server where it is now and the id of that, or
-// nil if it's still where it was created.
-func (s *Store) Moved(server string) (*Signed, string, error) {
+// Moved returns the entry that put a server on the node where it is now, or nil if
+// it's still where it was created.
+func (s *Store) Moved(server string) (*Signed, error) {
 	var e Signed
-	var id string
-	err := s.db.QueryRow(`SELECT e.id, e.body, e.sig FROM servers v JOIN entries e ON e.server = v.id AND e.id = substr(v.node_ord, 18)
-		WHERE v.id = ?`, server).Scan(&id, &e.Body, &e.Sig)
+	err := s.db.QueryRow(`SELECT e.body, e.sig FROM servers v JOIN entries e ON e.server = v.id AND e.id = substr(v.node_ord, 18)
+		WHERE v.id = ?`, server).Scan(&e.Body, &e.Sig)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", nil
+		return nil, nil
 	}
-	return &e, id, err
+	return &e, err
 }
 
-// Left is a node that one of our own servers moved away from.
-type Left struct{ Server, Node string }
+// Left is a room that one of our own servers moved out of.
+type Left struct {
+	Server, Node string
+	Key          []byte // the secret that it used there
+	Word         string // the id of the entry that says where it went
+}
 
-// Uninformed lists the nodes that don't know yet where a server of ours went. It
-// gives up on those that we left too long ago.
+// Uninformed lists the rooms in which word of where a server of ours went has to be
+// left, for the first time or again. It gives up on those that we left too long ago.
 func (s *Store) Uninformed() ([]Left, error) {
-	if _, err := s.db.Exec(`DELETE FROM left_nodes WHERE at < ?`, time.Now().Add(-KeepFor).UnixMilli()); err != nil {
+	now := time.Now()
+	if _, err := s.db.Exec(`DELETE FROM left_rooms WHERE at < ?`, now.Add(-lookFor).UnixMilli()); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT l.server, l.node FROM left_nodes l JOIN servers v ON v.id = l.server
-		WHERE v.owner = ? AND l.told <> substr(v.node_ord, 18)`, s.id.Key())
+	rows, err := s.db.Query(`SELECT server, node, key, word FROM left_rooms WHERE word <> '' AND told < ?`,
+		now.Add(-tellAgain).UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +200,7 @@ func (s *Store) Uninformed() ([]Left, error) {
 	var out []Left
 	for rows.Next() {
 		var l Left
-		if err := rows.Scan(&l.Server, &l.Node); err != nil {
+		if err := rows.Scan(&l.Server, &l.Node, &l.Key, &l.Word); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -196,9 +208,10 @@ func (s *Store) Uninformed() ([]Left, error) {
 	return out, rows.Err()
 }
 
-// Informed records that a node has the entry with the given id.
-func (s *Store) Informed(l Left, id string) error {
-	_, err := s.db.Exec(`UPDATE left_nodes SET told = ? WHERE server = ? AND node = ?`, id, l.Server, l.Node)
+// Informed records that word was left in a room.
+func (s *Store) Informed(l Left) error {
+	_, err := s.db.Exec(`UPDATE left_rooms SET told = ? WHERE server = ? AND node = ? AND key = ? AND word = ?`,
+		time.Now().UnixMilli(), l.Server, l.Node, l.Key, l.Word)
 	return err
 }
 

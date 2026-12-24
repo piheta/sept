@@ -600,7 +600,7 @@ func (a *App) Invite(id string) (string, error) {
 			continue
 		}
 		inv := invite.Invite{Name: s.Name, Node: s.Node, Owner: s.Owner, Secret: s.Secret}
-		move, _, err := a.store.Moved(id)
+		move, err := a.store.Moved(id)
 		if err == nil && move != nil {
 			inv.Move, err = json.Marshal(move)
 		}

@@ -165,7 +165,7 @@ func (a *App) MoveServer(id, host string) error {
 	if err := a.requireOwner(id); err != nil {
 		return err
 	}
-	old, _, err := a.store.NodeOf(id)
+	now, err := a.store.Server(id)
 	if err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (a *App) MoveServer(id, host string) error {
 		return errors.New("that node is gone")
 	}
 	address := nodes[at]
-	if address == old {
+	if address == now.Node {
 		return errors.New("the server is on that node already")
 	}
 	if err := client.Check(a.ctx, address, a.id); err != nil {
@@ -204,19 +204,19 @@ func (a *App) follow(id string) {
 	if s == nil || a.ctx.Err() != nil {
 		return
 	}
-	node, storage, err := a.store.NodeOf(id)
+	now, err := a.store.Server(id)
 	if err != nil {
-		slog.Error("read node", "error", err)
+		slog.Error("read server", "error", err)
 		return
 	}
-	if node == s.Node {
+	if now.Node == s.Node {
 		return
 	}
-	slog.Info("server moved", "server", s.Name, "node", hostOf(node))
+	slog.Info("server moved", "server", s.Name, "node", hostOf(now.Node))
 	a.send(s, proto.TLeave, proto.Leave{Room: id})
 	a.away(s)
 	old := s.link
-	s.Node, s.Storage = node, storage
+	s.Node, s.Storage = now.Node, now.Storage
 	s.link = a.linkTo(a.addressFor(s.Server))
 	a.release(old)
 	a.enter(s)
@@ -311,18 +311,18 @@ func (a *App) handOver(s *server) {
 	})
 }
 
-// leaveWord tells the nodes that servers of ours were on where those are now, until
-// each has heard it. Members who were offline come looking there.
+// leaveWord tells members who were offline where servers of ours went. They look in
+// the old rooms, so it leaves word there, and again every day.
 func (a *App) leaveWord() {
 	wait := tellEvery[0]
 	for {
 		left, err := a.store.Uninformed()
 		if err != nil {
-			slog.Error("read old nodes", "error", err)
+			slog.Error("read old rooms", "error", err)
 		}
 		for _, l := range left {
 			if err := a.inform(l); err != nil {
-				slog.Info("old node not informed", "node", hostOf(l.Node), "error", err)
+				slog.Info("no word left in old room", "node", hostOf(l.Node), "error", err)
 			}
 		}
 		select {
@@ -337,27 +337,18 @@ func (a *App) leaveWord() {
 }
 
 func (a *App) inform(l store.Left) error {
-	entry, id, err := a.store.Moved(l.Server)
-	if err != nil || entry == nil {
+	word, err := a.store.Entries(l.Server, []string{l.Word}, batchBytes)
+	if err != nil || len(word) == 0 {
 		return err
 	}
-	name, err := a.store.Name()
+	keys, err := invite.Derive(l.Key, a.id.Key())
 	if err != nil {
 		return err
 	}
-	a.mu.Lock()
-	s := a.servers[l.Server]
-	if s == nil {
-		a.mu.Unlock()
-		return nil
-	}
-	profile, _ := json.Marshal(a.profile(s, name))
-	hello, word := s.keys.Seal(profile), s.seal(packet{Entries: []store.Signed{*entry}})
-	a.mu.Unlock()
-	if err := client.Leave(a.ctx, l.Node, a.id, l.Server, hello, word); err != nil {
+	if err := client.Leave(a.ctx, l.Node, a.id, keys.Room(), seal(keys, packet{Entries: word})); err != nil {
 		return err
 	}
-	return a.store.Informed(l, id)
+	return a.store.Informed(l)
 }
 
 // moveOf reads the part of an invite that tells where the server moved to.
