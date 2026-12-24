@@ -3,9 +3,12 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -566,5 +569,51 @@ func TestLackingNothing(t *testing.T) {
 		if lacking, err := s.Lacking(server, ids); err != nil || len(lacking) != 0 {
 			t.Errorf("Lacking(%v) = %v, %v", ids, lacking, err)
 		}
+	}
+}
+
+// Older versions left what they deleted in the file.
+func TestDeletedBeforeUpdating(t *testing.T) {
+	dir := t.TempDir()
+	id, err := identity.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.db.SetMaxOpenConns(1) // for the next line to count
+	if _, err := s.db.Exec(`PRAGMA secure_delete = off`); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(s.SetName("Bob"), s.AddServer(Server{ID: server, Owner: id.Key(), Secret: []byte("x")})); err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		add(t, s, Entry{Kind: KindText, Channel: "general", Text: "between us"})
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version = 5`); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(s.RemoveServer(server), s.Close()); err != nil {
+		t.Fatal(err)
+	}
+	found := func() bool {
+		data, err := os.ReadFile(filepath.Join(dir, "sept.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Contains(data, []byte("between us"))
+	}
+	if !found() {
+		t.Fatal("this looks in the wrong place")
+	}
+	if s, err = Open(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if found() {
+		t.Error("it's still there after updating")
 	}
 }

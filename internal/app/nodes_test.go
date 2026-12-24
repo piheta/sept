@@ -3,12 +3,14 @@ package app
 import (
 	"bytes"
 	"database/sql"
+	"encoding/base64"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
@@ -349,6 +351,38 @@ func TestBusy(t *testing.T) {
 	is(true, "in a call")
 	alice.CallLeave()
 	is(false, "after the call")
+}
+
+// The rest of an upload doesn't wait for a node that the server left.
+func TestUploadingWhileMoving(t *testing.T) {
+	old, next := startNode(t, ""), startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", old.addr))(t)
+	joinBy(t, alice, bob, server)
+	eventually(t, "connected", func() bool { return alice.isOn(server, old) })
+	data := randomBytes(store.PieceSize + 10)
+	id := must(alice.NewFile(server, "a.bin", "", int64(len(data)), 0, 0))(t)
+	add := func(n int, piece []byte) {
+		t.Helper()
+		if err := alice.AddPiece(id, n, base64.StdEncoding.EncodeToString(piece)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(0, data[:store.PieceSize])
+	alice.move(server, next)
+	eventually(t, "both moved", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
+	start := time.Now()
+	add(1, data[store.PieceSize:])
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the second piece took %v", took)
+	}
+	if err := alice.Send(server, alice.general(server), "", "", []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Bob has the message", func() bool { return len(bob.texts(server)) == 1 })
+	if !bytes.Equal(bob.fetched(server), data) {
+		t.Error("the file arrived differently")
+	}
 }
 
 // A file that its author removed doesn't hold up the rest.

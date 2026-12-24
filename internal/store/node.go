@@ -84,7 +84,7 @@ func (s *Store) move(tx *sql.Tx, server string, e Entry) error {
 			ELSE ?5 END
 		WHERE server = ?1 AND (author = ?2 OR ?2 = ?3) AND unsent <> ?7 AND (at > ?4
 			OR instr(body, CAST('"kind":"channel"' AS BLOB)) OR instr(body, CAST('"kind":"server"' AS BLOB))
-			OR instr(body, CAST('"kind":"node"' AS BLOB))
+			OR instr(body, CAST('"kind":"node"' AS BLOB)) OR instr(body, CAST('"kind":"part"' AS BLOB))
 			OR id IN (SELECT substr(ord, 18) FROM profiles WHERE server = ?1))`,
 		server, s.id.Key(), owner, time.Now().Add(-KeepFor).UnixMilli(), again, parked, waiting)
 	return err

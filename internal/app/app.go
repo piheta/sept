@@ -556,10 +556,14 @@ func (a *App) drop(s *server) {
 	for _, p := range a.peers {
 		delete(p.greeted, s.ID) // in case we come back
 	}
+	if err := a.store.Scrub(); err != nil {
+		slog.Error("clean up the database", "error", err)
+	}
 	if err := os.RemoveAll(filepath.Join(a.files.dir, s.ID)); err != nil {
 		slog.Error("remove files", "error", err)
 	}
 	delete(a.servers, s.ID)
+	a.partWays()
 	a.tidy()
 	a.touch()
 	a.release(s.link)
