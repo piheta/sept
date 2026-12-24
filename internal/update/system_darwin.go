@@ -33,7 +33,7 @@ func hide(string) {} // the name does that
 // opens tells whether macOS opens an app of ours. It refuses one that wants a newer system,
 // even if its program runs.
 func opens(app string) bool {
-	wants, err := exec.Command("plutil", "-extract", "LSMinimumSystemVersion", "raw", filepath.Join(app, "Contents", "Info.plist")).Output()
+	wants, err := exec.Command("/usr/bin/plutil", "-extract", "LSMinimumSystemVersion", "raw", filepath.Join(app, "Contents", "Info.plist")).Output()
 	if err != nil {
 		return true // it takes any
 	}
@@ -53,5 +53,5 @@ func opening(app string, args []string, wait bool) *exec.Cmd {
 	if slices.Contains(args, Background) {
 		open = append(open, "-g") // leaves the focus where it is
 	}
-	return exec.Command("open", slices.Concat(open, []string{app, "--args"}, args)...)
+	return exec.Command("/usr/bin/open", slices.Concat(open, []string{app, "--args"}, args)...)
 }
