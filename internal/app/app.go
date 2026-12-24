@@ -635,7 +635,7 @@ func (a *App) cleanUp(server string) {
 func (a *App) hangUp(s *server, why string) {
 	if a.part.server == s.ID {
 		a.call, a.part = "", part{}
-		a.emit(EventCall, CallEvent{Type: "failed", Reason: why})
+		a.emit(EventCall, CallEvent{Type: "ended", Reason: why})
 	}
 }
 
@@ -888,28 +888,17 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 
 func newID() string { return uuid.NewString() }
 
-// MediaKey is the key the webview derives its frame encryption keys from, for a
-// call in the given channel.
-func (a *App) MediaKey(id, channel string) (string, error) {
+// CallJoin enters a call, and leaves any other. An event says when we are in. It
+// returns the key that the webview derives its frame encryption keys from.
+func (a *App) CallJoin(id, channel string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, err := a.joined(id)
 	if err != nil {
 		return "", err
 	}
-	return base64.StdEncoding.EncodeToString(s.keys.Media(channel)), nil
-}
-
-// CallJoin enters a call, and leaves any other. An event says when we are in.
-func (a *App) CallJoin(id, channel string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s, err := a.joined(id)
-	if err != nil {
-		return err
-	}
 	if !s.reachable() {
-		return errors.New("not connected to this server's node")
+		return "", errors.New("not connected to this server's node")
 	}
 	if prev := a.servers[a.call]; prev != nil && (prev.link != s.link || !s.caughtUp) {
 		a.send(prev, proto.TCallLeave, struct{}{})
@@ -919,14 +908,15 @@ func (a *App) CallJoin(id, channel string) error {
 	if before != nil && before != s {
 		a.announce(before)
 	}
+	key := base64.StdEncoding.EncodeToString(s.keys.Media(channel))
 	if s.caughtUp {
-		return a.joinOnNode(s)
+		return key, a.joinOnNode(s)
 	}
 	a.call = ""
 	a.announce(s)
 	a.touch()
 	a.emit(EventCall, CallEvent{Type: "joined", Direct: true})
-	return nil
+	return key, nil
 }
 
 // CallReturn joins the call we are in on the node as well, after that was gone.

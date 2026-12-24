@@ -240,7 +240,7 @@ func (a *App) follow(s *server) {
 	}
 	switch {
 	case now.Out():
-		a.hangUp(s, "You aren't in this server any more.")
+		a.hangUp(s, "You aren't in "+s.Name+" any more.")
 		if now.Removed {
 			a.cleanUp(s.ID)
 		}

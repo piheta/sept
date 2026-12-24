@@ -178,14 +178,12 @@ test("nobody gets into a call without encryption", async ({ world }) => {
 test("nothing keeps a computer awake after a call", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);
-  const running = () =>
-    ann.page.evaluate(() => window.contexts.filter((c) => c.state === "running").length);
   await bob.join();
   for (let i = 0; i < 2; i++) {
     await ann.join();
     await expect.poll(() => ann.hearing()).toBe(1);
     await ann.leave();
-    await expect.poll(running, { timeout: 5000 }).toBe(0);
+    await expect.poll(() => ann.running(), { timeout: 5000 }).toBe(0);
   }
 });
 
@@ -237,4 +235,72 @@ test("going straight to another call brings its sound, screens and cameras", asy
   await ann.join("Lounge");
   await ann.sees(ann.tile("Cat").locator("video"));
   await expect(screen).toBeHidden(); // also when we watched it before
+});
+
+test("someone who is removed is out of the call, and the others go on", async ({ world }) => {
+  const people = [
+    await world.person("Ann"),
+    await world.person("Bob"),
+    await world.person("Mallory"),
+  ];
+  const [ann, bob, mallory] = people;
+  await world.server(ann, bob, mallory);
+  for (const person of people) await person.join();
+  for (const person of people) await expect.poll(() => person.hearing()).toBe(2);
+  await ann.share();
+  await bob.button("Watch").click();
+  const screen = bob.page.getByLabel("Ann's screen", { exact: true });
+  await bob.sees(screen);
+  await mallory.tile("Bob").click();
+  await mallory.page.getByRole("menuitem", { name: "Open beside" }).click();
+  const remove = async (who: string) => {
+    await ann.tile(who).click();
+    await ann.page.getByRole("menuitem", { name: "Remove from Den" }).click();
+    await ann.button("Remove").click();
+    await expect(ann.tile(who)).toBeHidden();
+  };
+  const notice = { name: "You were removed from Den" };
+
+  await remove("Mallory");
+  await expect(mallory.page.getByText("You aren't in Den any more.")).toBeVisible();
+  await expect.poll(() => mallory.running()).toBe(0);
+  await expect(mallory.button("Leave call")).toBeHidden();
+  await expect(mallory.channel("general")).toBeHidden();
+  await expect(mallory.page.getByRole("heading", notice)).toBeVisible();
+  await mallory.button("Remove from sidebar").click();
+  await expect(mallory.button("Den options")).toBeHidden();
+  for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
+  await bob.sees(screen);
+
+  await remove("Bob");
+  await expect(bob.page.getByRole("heading", notice)).toBeVisible();
+  await expect.poll(() => bob.running()).toBe(0);
+  await ann.button("Den options").click();
+  await ann.page.getByRole("menuitem", { name: "Members" }).click();
+  for (const who of [mallory, bob])
+    await expect(ann.button(`Let back in: ${who.name}`)).toBeVisible();
+});
+
+test("a call goes on with a new key, also for someone with a slow page", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  for (const person of [ann, bob]) await person.join();
+  for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
+
+  // Bob is in the new call long before Ann's page has its key.
+  await ann.page.route("**/wails/runtime", async (route) => {
+    await ann.page.waitForTimeout(1500);
+    await route.continue();
+  });
+  await ann.button("Den options").click();
+  await ann.page.getByRole("menuitem", { name: "Reset invites" }).click();
+  await ann.button("Reset").click();
+  await expect(ann.page.getByText("Old ones don't work any more.")).toBeVisible();
+  for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
+
+  // Whoever joins now only knows the new key, so the others have to use it too.
+  await bob.leave();
+  await bob.join();
+  for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
+  await ann.page.unrouteAll({ behavior: "wait" });
 });

@@ -106,6 +106,7 @@ export const backend: Backend = {
   createServer: App.CreateServer,
   joinServer: App.JoinServer,
   moveServer: App.MoveServer,
+  newKey: App.NewKey,
   leaveServer: App.LeaveServer,
   renameServer: App.RenameServer,
   setServerIcon,

@@ -353,7 +353,7 @@ messages.set("fresh-general", []);
 
 type Plain = Omit<
   Server,
-  "peer" | "request" | "asks" | "latest" | "icon" | "refused" | "cameras"
+  "peer" | "request" | "asks" | "latest" | "icon" | "refused" | "cameras" | "out" | "removed"
 > & {
   icon?: string;
 };
@@ -454,6 +454,8 @@ const servers: Server[] = (<Plain[]>[
   latest: 0,
   refused: "",
   cameras: true,
+  out: "",
+  removed: [],
 }));
 
 /** A private chat with someone, with messages in a channel of the same id. */
@@ -472,8 +474,10 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     nodeUp: true,
     refused: "",
     cameras: true,
+    out: "",
     channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
     members: who === "piheta" ? [member(who)] : [member("piheta"), member(who, who !== "sindre")],
+    removed: [],
     calls: [],
   };
 }

@@ -3,10 +3,12 @@
   import type { Chat } from "../../lib/chat.svelte";
   import { draftOf } from "../../lib/drafts.svelte";
   import { dropped, hasFiles } from "../../lib/files";
+  import { leave } from "../../lib/menus";
   import { usePane } from "../../lib/pane";
   import type { Channel, Server } from "../../lib/types";
   import MiniPlayer from "../call/MiniPlayer.svelte";
   import Header from "../Header.svelte";
+  import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
@@ -36,7 +38,9 @@
 
   /** Files dropped anywhere go to the chat, or with two side by side, to the one below. */
   const mine = (e: DragEvent) =>
-    !app.split || (e.target instanceof Node && !!panel.closest("[data-pane]")?.contains(e.target));
+    !server.out &&
+    (!app.split ||
+      (e.target instanceof Node && !!panel.closest("[data-pane]")?.contains(e.target)));
 
   // Web views disagree on when a drag leaves the window, but all of them keep
   // sending dragover for as long as it is over it.
@@ -113,5 +117,14 @@
 <div class="shrink-0" {@attach measureBelow}>
   <div class="h-2"></div>
   {#if server.request || server.asks}<RequestBar chat={server} name={title} />{/if}
-  <Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
+  {#if server.out}
+    <div class="card flex flex-wrap items-center gap-x-3 gap-y-2 bg-panel px-3 py-2">
+      <p class="min-w-52 flex-1 text-[0.9rem] break-words text-gray-300" role="status">
+        You need a new invite to {server.name}. Ask someone in the server.
+      </p>
+      <Button look="glass" onclick={() => leave(server)}>Remove from sidebar</Button>
+    </div>
+  {:else}
+    <Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
+  {/if}
 </div>

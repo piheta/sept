@@ -26,15 +26,19 @@ function mute(what: "server" | "channel" | "chat", server: string, channel = "")
 }
 
 export function serverMenu(event: MouseEvent, server: Server, below = false) {
-  const items: MenuItem[] = [
-    action(
-      "Invite people",
-      "user-plus",
-      () => (app.dialog = { kind: "invite", server: server.id }),
-    ),
-  ];
+  const items: MenuItem[] = [];
+  if (!server.out) {
+    items.push(
+      action(
+        "Invite people",
+        "user-plus",
+        () => (app.dialog = { kind: "invite", server: server.id }),
+      ),
+    );
+  }
   if (server.owner) {
     items.push(
+      action("Members", "users", () => (app.dialog = { kind: "members", server: server.id })),
       action("New channel", "plus", () => newChannel(server, "text")),
       action(
         "Rename server",
@@ -58,6 +62,11 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
         "server",
         () => (app.dialog = { kind: "move-server", server: server.id }),
       ),
+      action(
+        "Reset invites",
+        "reset",
+        () => (app.dialog = { kind: "reset-invites", server: server.id }),
+      ),
     );
   }
   if (canMoveServer(server, -1)) {
@@ -69,14 +78,30 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
   items.push(
     mute("server", server.id),
     { type: "line" },
-    action(
-      "Leave server",
-      "log-out",
-      () => (app.dialog = { kind: "leave-server", server: server.id }),
-      true,
-    ),
+    server.out
+      ? action("Remove from sidebar", "trash", () => leave(server), true)
+      : action("Leave server", "log-out", () => leave(server), true),
   );
   openMenu(event, server.name, items, below);
+}
+
+/** Asks first, unless we are out of the server and there's nothing left of it here. */
+export function leave(server: Server) {
+  if (server.out && !server.channels.length) {
+    void app.attempt("Couldn't remove the server", () => backend.leaveServer(server.id));
+  } else {
+    app.dialog = { kind: "leave-server", server: server.id };
+  }
+}
+
+/** For someone who was removed. The invites they know don't work any more, so they need a new one. */
+export async function letBackIn(server: Server, key: string) {
+  const whom = app.nameOf(key, server);
+  const removed = server.removed.map((m) => m.key).filter((k) => k !== key);
+  const run = () => backend.newKey(server.id, removed);
+  if (await app.attempt(`Couldn't let ${whom} back in`, run)) {
+    app.dialog = { kind: "invite", server: server.id, whom };
+  }
 }
 
 export function newChannel(server: Server, channelKind: "text" | "voice") {
@@ -189,12 +214,14 @@ export function personMenu(
       );
     }
   }
-  if (!mine && !isShown({ person: key })) {
-    items.push(action("Message", "message", () => void app.openChat(key)));
+  const person = app.people.find((p) => p.key === key);
+  if (person) {
+    if (!mine && !isShown({ person: key })) {
+      items.push(action("Message", "message", () => void app.openChat(key)));
+    }
+    items.push(...beside({ person: key }));
+    if (!mine && person.chat) items.push(mute("chat", person.chat.id));
   }
-  items.push(...beside({ person: key }));
-  const chat = app.people.find((p) => p.key === key)?.chat;
-  if (!mine && chat) items.push(mute("chat", chat.id));
   const member = server?.members.find((m) => m.key === key);
   if (!mine && member && pane.mention && server === pane.server && !server?.peer) {
     items.push(
@@ -205,6 +232,18 @@ export function personMenu(
     );
   }
   items.push(action("Copy public key", "copy", () => void copy("public key", key)));
+  if (!mine && server?.owner) {
+    const remove = () => (app.dialog = { kind: "remove-member", server: server.id, person: key });
+    if (member) {
+      items.push(
+        { type: "line" },
+        action(`Remove from ${server.name}`, "user-minus", remove, true),
+      );
+    } else if (server.removed.some((m) => m.key === key)) {
+      const back = () => void letBackIn(server, key);
+      items.push({ type: "line" }, action(`Let back into ${server.name}`, "user-plus", back));
+    }
+  }
   openMenu(event, name, items);
 }
 

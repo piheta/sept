@@ -38,12 +38,17 @@
         title={server.name}
         dim={!server.online}
         muted={isMuted(server.id)}
+        onclick={server.channels.length ? undefined : () => app.openServer(server.id)}
         oncontextmenu={(e) => serverMenu(e, server)}
         onpointerdown={(e) => dragServer(e, server)}
       >
         {#snippet icon()}<ServerIcon {server} />{/snippet}
 
         {#snippet marks(open)}
+          {#if server.out}
+            <span class="ml-1.5 shrink-0"><Icon name="user-x" size="1rem" /></span>
+            <span class="sr-only">You aren't in it any more</span>
+          {/if}
           {#if !open}
             <Marks
               unread={server.channels.reduce((n, c) => n + unreadIn(server, c), 0)}
@@ -53,15 +58,17 @@
         {/snippet}
 
         {#snippet actions()}
-          <IconButton
-            icon={server.owner ? "plus" : "user-plus"}
-            label={server.owner ? "New channel" : "Invite people"}
-            size="xs"
-            onclick={() =>
-              server.owner
-                ? newChannel(server, "text")
-                : (app.dialog = { kind: "invite", server: server.id })}
-          />
+          {#if !server.out}
+            <IconButton
+              icon={server.owner ? "plus" : "user-plus"}
+              label={server.owner ? "New channel" : "Invite people"}
+              size="xs"
+              onclick={() =>
+                server.owner
+                  ? newChannel(server, "text")
+                  : (app.dialog = { kind: "invite", server: server.id })}
+            />
+          {/if}
           <IconButton
             icon="more"
             label="{server.name} options"
@@ -72,7 +79,7 @@
         {/snippet}
 
         {#snippet children(open)}
-          {#if !server.nodeUp}
+          {#if !server.nodeUp && !server.out}
             <p class="mb-1 ml-4 text-[0.8rem] break-words text-gray-400" role="status">
               {#if server.refused}
                 The node refused: {server.refused}
@@ -83,6 +90,11 @@
               {/if}
             </p>
           {/if}
+          {#each server.removed.filter((m) => m.online) as { key } (key)}
+            <p class="mb-1 ml-4 text-[0.8rem] break-words text-amber-200" role="status">
+              {app.nameOf(key, server)} was removed, but still reads along
+            </p>
+          {/each}
           <ul class="ml-2" data-channels={server.id}>
             {#each arranged(server) as channel (channel.id)}
               {const selected = $derived(isOpen(server, channel))}

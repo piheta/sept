@@ -10,6 +10,7 @@
   import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import ChannelTile from "../ui/ChannelTile.svelte";
+  import Icon from "../ui/Icon.svelte";
   import ServerIcon from "../ui/ServerIcon.svelte";
 
   let { people }: { people: boolean } = $props();
@@ -68,6 +69,23 @@
       <ServerIcon {server} size="1.5rem" />
     </div>
     <ul class="mr-1.5 mb-2 ml-3.5" aria-label={server.name} data-channels={server.id}>
+      {#if server.out}
+        {const text = $derived(`You aren't in ${server.name} any more`)}
+        <li>
+          <button
+            type="button"
+            data-row
+            aria-label={text}
+            class={item}
+            {@attach tip(text)}
+            onclick={() => app.openServer(server.id)}
+          >
+            <span class="flex size-10 items-center justify-center text-gray-300">
+              <Icon name="user-x" size="1.25rem" />
+            </span>
+          </button>
+        </li>
+      {/if}
       {#each arranged(server) as channel (channel.id)}
         {const selected = $derived(app.pane.shows(server.id, channel.id))}
         {const shown = $derived(app.elsewhere(server.id, channel.id))}

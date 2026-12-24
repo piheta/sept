@@ -29,7 +29,7 @@
           ? await backend.createServer(name.trim())
           : await backend.joinServer(invite.trim());
       onclose();
-      app.openServer(id);
+      await app.openServer(id);
       if (tab === "create") app.dialog = { kind: "invite", server: id };
     } catch (err) {
       error = reason(err);

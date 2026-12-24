@@ -5,8 +5,10 @@
   import AddServer from "./AddServer.svelte";
   import Confirm from "./Confirm.svelte";
   import Invite from "./Invite.svelte";
+  import Members from "./Members.svelte";
   import MoveServer from "./MoveServer.svelte";
   import NameDialog from "./NameDialog.svelte";
+  import RemoveMember from "./RemoveMember.svelte";
 
   const dialog = $derived(app.dialog);
   const server = $derived(
@@ -21,7 +23,7 @@
     {#if dialog.kind === "add-server"}
       <AddServer tab={dialog.tab} {onclose} />
     {:else if dialog.kind === "invite"}
-      <Invite server={dialog.server} {onclose} />
+      <Invite server={dialog.server} whom={dialog.whom} {onclose} />
     {:else if dialog.kind === "rename-server"}
       <NameDialog
         title="Rename server"
@@ -32,6 +34,24 @@
       />
     {:else if dialog.kind === "move-server" && server}
       <MoveServer {server} {onclose} />
+    {:else if dialog.kind === "members" && server}
+      <Members {server} {onclose} />
+    {:else if dialog.kind === "remove-member" && server}
+      <RemoveMember {server} person={dialog.person} {onclose} />
+    {:else if dialog.kind === "reset-invites" && server}
+      <Confirm
+        title="Reset invites for {server.name}?"
+        confirm="Reset"
+        look="main"
+        onconfirm={async () => {
+          const removed = server.removed.map((m) => m.key);
+          await backend.newKey(server.id, removed);
+          app.toast("info", "Invites reset", "Old ones don't work any more.");
+        }}
+        {onclose}
+      >
+        Old invites stop working. Everyone here stays.
+      </Confirm>
     {:else if dialog.kind === "channel"}
       <NameDialog
         title={dialog.id ? "Rename channel" : "New channel"}
@@ -72,8 +92,8 @@
       </Confirm>
     {:else if dialog.kind === "leave-server"}
       <Confirm
-        title="Leave {server?.name ?? 'this server'}?"
-        confirm="Leave"
+        title={server?.out ? `Remove ${server.name}?` : `Leave ${server?.name ?? "this server"}?`}
+        confirm={server?.out ? "Remove" : "Leave"}
         onconfirm={async () => {
           if (call.server === dialog.server) await call.leave();
           await backend.leaveServer(dialog.server);
@@ -83,7 +103,7 @@
         Its messages are removed from this device. You need an invite to come back.
         {#if server?.owner}
           <p class="mt-2 text-amber-200">
-            You created this server. Nobody else can manage its channels after you leave.
+            You created this server. Nobody else can manage it after you leave.
           </p>
         {/if}
       </Confirm>

@@ -847,36 +847,27 @@ func TestCallDuringNewKey(t *testing.T) {
 			})
 		}
 	}
-	for _, a := range []*testApp{alice, bob, mallory} {
-		if err := a.CallJoin(server, lounge); err != nil {
-			t.Fatal(err)
-		}
-	}
+	before := must(alice.CallJoin(server, lounge))(t)
+	must(bob.CallJoin(server, lounge))(t)
+	must(mallory.CallJoin(server, lounge))(t)
 	eventually(t, "all three are in the call", inCall(3, alice, bob, mallory))
-	before := must(bob.MediaKey(server, lounge))(t)
 	alice.newKey(server, mallory)
 	told := func(a *testApp, kind string) bool {
 		return a.saw(func(e any) bool { c, ok := e.(CallEvent); return ok && c.Type == kind })
 	}
 	eventually(t, "Alice and Bob are told to start over", func() bool { return told(alice, "moved") && told(bob, "moved") })
-	eventually(t, "Mallory's call ends", func() bool { return told(mallory, "failed") })
-	if told(mallory, "moved") || told(bob, "failed") || told(bob, "lost") {
+	eventually(t, "Mallory's call ends", func() bool { return told(mallory, "ended") })
+	if told(mallory, "moved") || told(bob, "ended") || told(bob, "lost") {
 		t.Error("the wrong ones were told")
 	}
 	eventually(t, "they go on", func() bool { return together(server, 1, alice, bob) })
 	for _, a := range []*testApp{alice, bob} { // as the page does then
-		if err := a.CallJoin(server, lounge); err != nil {
-			t.Fatal(err)
+		if key := must(a.CallJoin(server, lounge))(t); key == before {
+			t.Error("the call still uses the old key")
 		}
 	}
 	eventually(t, "two are in the new call", inCall(2, alice, bob))
-	if after := must(bob.MediaKey(server, lounge))(t); after == before {
-		t.Error("the call still uses the old key")
-	}
-	if _, err := mallory.MediaKey(server, lounge); !errors.Is(err, errOut) {
-		t.Errorf("Mallory gets a key: %v", err)
-	}
-	if err := mallory.CallJoin(server, lounge); !errors.Is(err, errOut) {
+	if _, err := mallory.CallJoin(server, lounge); !errors.Is(err, errOut) {
 		t.Errorf("Mallory joins the call: %v", err)
 	}
 }
