@@ -566,6 +566,33 @@ func TestNodeWithNewDatabase(t *testing.T) {
 	eventually(t, "Bob gets it from the node", func() bool { return len(bob.texts(server)) == 11 })
 }
 
+// A connection can be open before we have heard which database the node has. Asking for
+// what is new since our place in another one gives us nothing, and the node only answers once.
+func TestEnteringEarly(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+	_, port, _ := net.SplitHostPort(n.addr)
+	bob.locked(func() { // nothing that the node says arrives until the end of this
+		s := bob.servers[server]
+		old := s.link
+		s.link = bob.linkTo("localhost:" + port)
+		bob.release(old)
+		s.Storage, s.Cursor = "another", 1000
+		alice.say(server, "hi")
+		eventually(t, "it is on the node", func() bool {
+			return !must(alice.Messages(server, alice.general(server), "", 1))(t)[0].Pending
+		})
+		alice.shutdown() // or Bob gets it from her
+		eventually(t, "the connection is open", func() bool {
+			return s.link.conn.Send(proto.TLeave, proto.Leave{Room: "none"}) == nil
+		})
+		bob.enter(s)
+	})
+	eventually(t, "Bob gets it from the node", func() bool { return slices.Equal(bob.texts(server), []string{"hi"}) })
+}
+
 // Adding a server connects to its node an extra time, also under another name
 // for the same node. Neither may interrupt the connection there already is.
 func TestTwoServersOnOneNode(t *testing.T) {

@@ -157,7 +157,7 @@ func (a *App) online(l *link, ready proto.Ready) {
 func (a *App) offline(l *link) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.addrs = nil
+	l.session, l.addrs = "", nil
 	for _, s := range a.servers {
 		if s.link == l {
 			a.away(s)
