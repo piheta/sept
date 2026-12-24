@@ -469,6 +469,37 @@ func TestKnockNamingAnotherNode(t *testing.T) {
 	}
 }
 
+// Alice's app closes before it noted how far it had read, so it gets its own knock from the
+// node again. That isn't Bob's answer.
+func TestOwnKnockAgain(t *testing.T) {
+	n, far := startNode(t, ""), startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	_, port, _ := net.SplitHostPort(n.addr)
+	server := must(alice.CreateServer("Den", "localhost:"+port))(t)
+	joinBy(t, alice, bob, server)
+	chat := must(alice.OpenChat(bob.id.Key()))(t)
+	alice.write(chat, "hi")
+	eventually(t, "Bob has it", func() bool { return slices.Equal(bob.chatTexts(chat), []string{"hi"}) })
+	asked := func() bool { c, _ := alice.chatWith(bob); return c.Asks == far.addr }
+	eventually(t, "Alice is asked about Bob's node", func() bool {
+		knockAs(t, server, bob, alice, far.addr)
+		return asked()
+	})
+	alice.locked(func() {
+		alice.servers[server].Cursor = 0
+		alice.saveCursor(alice.servers[server])
+	})
+	alice.shutdown()
+	alice.start()
+	eventually(t, "Alice has read everything", func() (ok bool) {
+		alice.locked(func() { ok = alice.servers[server].caughtUp })
+		return ok
+	})
+	if !asked() {
+		t.Error("Alice isn't asked any more")
+	}
+}
+
 // Someone who names our own node in a knock doesn't learn its token from us.
 func TestKnockNamingOwnNode(t *testing.T) {
 	own, n := startNode(t, "secret"), startNode(t, "")
