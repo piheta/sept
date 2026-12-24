@@ -242,6 +242,10 @@ not in mocks. Always run with `-race`.
 when it runs alongside all the other packages; run it alone before concluding
 anything.
 
+`internal/update`'s `TestSeptItself` lets the real app update itself in the tray of a
+Windows computer. It only runs on GitHub, as the job `update`, because it needs the page
+and ends every `sept.exe`.
+
 ### The page on invented data
 
 Use this for anything visual, without Go:
