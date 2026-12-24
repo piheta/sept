@@ -39,6 +39,9 @@ released, and what to keep in mind while doing it.
   - When an app has to know what its node can do, have the node say so in
     `Ready`, as `cameras` does. Nodes up to 0.3 refuse cameras, and the app
     explains that instead of trying. Older apps don't show cameras.
+  - When older apps can't keep up any more, raise `proto.Version`. Nodes turn away
+    apps that are older than they are. The app then says so, and calls `App.TooOld`.
+    It takes an update for everyone, so do it rarely.
   - Release notes say which side needs the new version.
 - **Look and feel.** Keep the original minimal, translucent design:
   - one sidebar with three icon tabs (people, servers, settings)
@@ -80,19 +83,32 @@ released, and what to keep in mind while doing it.
 
 - **Identity.** There are no accounts: each install creates an Ed25519 key pair,
   and the public key is who you are. Names can repeat; keys can't.
-- **Servers.** A server is a secret. `invite.Derive(secret, owner)` gives:
+- **Servers.** A server starts with a secret, and its id comes from that for good. The
+  owner can replace the secret. `invite.Derive(secret, owner)` gives, from the one in use:
   - the room id the node knows it by
   - the keys that seal entries (ChaCha20-Poly1305)
   - the keys for calls
 
   Everything in a server is an entry: messages, edits, reactions, profiles,
   channels. Each entry is signed by its author, never changed, and stored by
-  every member. Entries that change the server itself (channels, name, node,
+  every member. Entries that change the server itself (channels, name, node, key,
   icon, channel order) count only when the owner wrote them. The icon and the
   order are `part` entries, which apps before 0.2.3 keep without showing.
   Only pictures (a profile's picture and background, a server's icon) may carry
   data or files, because only they are checked. Other parts are text, and apps
   keep the ones they don't know without applying them.
+- **New keys** (`internal/store/key.go`, `internal/app/key.go`) are how the owner
+  removes someone, lets them back in, or makes a leaked invite useless. The page says it
+  in these words, and never "key". All three are `App.NewKey`:
+  - `s.ID` never changes, and is for entries, files and the page. Everything for a node
+    uses `s.keys.Room()`. The two are the same until the first new key.
+  - A `key` entry has the new secret for each member, sealed for them, and lists who is
+    removed. It deletes what a removed person has. So it counts only from the owner, and
+    only for people it names: whoever just got no copy keeps everything.
+  - The owner's app leaves that entry in every room that the server left, in place of
+    everything else there (`Send.Alone`), and again every day for 180 days
+    (`left_rooms`). Until someone who comes back there has read it, their app answers
+    nobody, because a stranger may be waiting.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
   are offline. They can't read them. When the node is missing something,
   members fill the gap from each other by comparing digests. A node uses one
@@ -102,7 +118,7 @@ released, and what to keep in mind while doing it.
   their own, or when none of theirs works. Servers keep its address, so its name and
   key have to outlive every release that names it. Go tests never use it.
 - **Calls** go through the node's SFU. The page encrypts sound and video again,
-  with keys from `App.MediaKey`, so the node only forwards them. People choose
+  with keys from `App.CallJoin`, so the node only forwards them. People choose
   which screens they receive. Cameras come by themselves, but only while their
   tile is on screen. A camera is never turned on without a click, and its track
   stops before anything else when it's turned off or the call ends. Each app says
@@ -392,8 +408,7 @@ check. Those that have it need a newer version.
    - macOS (universal): a `.dmg` for people, and a `.zip` that installed apps update
      from
    - Windows and Linux, amd64 and arm64 (`.exe`, `.deb`, `.tar.gz`)
-   - the node binaries and the image `ghcr.io/piheta/sept-node:X.Y.Z` (and
-     `latest`)
+   - the node binaries and the image `ghcr.io/piheta/sept-node:X.Y.Z`
 
    It attests where every file came from, and opens the app on Windows, Linux
    and macOS to take a screenshot of it. The result is a draft release, made
@@ -413,14 +428,18 @@ check. Those that have it need a newer version.
 
    Never print, copy or commit that key. If it's lost, installed apps can no
    longer update.
+
+   `latest.yml` then makes the node's image `latest`. The official node and others take
+   that by themselves, and can turn older apps away, so it has to come after the update.
+   If it fails, start it again: `gh workflow run latest.yml -f tag=vX.Y.Z`.
 7. **Check that an older app finds the update:** start `internal/update` posing
    as the previous version, and let it download and verify the release. For a
    few minutes after publishing, GitHub's `releases/latest` link can still
    serve the previous release. If the check finds nothing, wait and try again.
    Apps do the same an hour later.
-8. **Update the nodes.** Install the new `sept-node` from the release, or pull
-   the new image, and restart it. The address and token stay the same. Then
-   check that a call goes through it, over UDP and over TCP.
+8. **Update the nodes.** The official one does it by itself. For others, install the new
+   `sept-node` from the release, or pull the new image, and restart it. The address and
+   token stay the same. Then check that a call goes through it, over UDP and over TCP.
 
 There is no Apple Developer ID and no Windows certificate. macOS and Windows warn
 the first time someone opens Sept (the README explains what to do), and macOS
