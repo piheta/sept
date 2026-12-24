@@ -404,6 +404,7 @@ func TestSignal(t *testing.T) {
 		"to": func(s *Signal) { s.To = me.Key() }, "time": func(s *Signal) { s.At++ }, "user": func(s *Signal) { s.User = "v" },
 		"password": func(s *Signal) { s.Pass = "q" }, "certificate": func(s *Signal) { s.Print = bytes.Repeat([]byte{1}, 32) },
 		"addresses": func(s *Signal) { s.Addrs = []string{"1.2.3.4:6"} }, "no certificate": func(s *Signal) { s.Print = nil },
+		"version": func(s *Signal) { s.Sig = me.Sign("sept-direct-v1", s.parts("server")...) }, // as apps up to 0.6 do
 	} {
 		c := s
 		if change(&c); c.Valid("server") {

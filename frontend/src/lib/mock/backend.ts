@@ -203,6 +203,7 @@ export const backend: Backend = {
       owner: true,
       online: true,
       nodeUp: true,
+      refused: "",
       cameras: true,
       channels: [general, voice],
       members: [{ ...state.me!, online: true, owner: true, direct: false }],

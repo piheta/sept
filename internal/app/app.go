@@ -34,6 +34,9 @@ type App struct {
 	// AskWhere asks the user where to save a file with the given name. It returns
 	// "" if they don't want to after all.
 	AskWhere func(name string) (path string, err error)
+	// TooOld is called once when a node starts to turn us away because this version of
+	// Sept is too old for it. Only an update helps.
+	TooOld func()
 
 	store *store.Store
 	files *files
@@ -74,8 +77,9 @@ type part struct {
 
 // link is the connection to one node, shared by all servers on it.
 type link struct {
-	conn   *client.Conn
-	cancel context.CancelFunc
+	conn    *client.Conn
+	cancel  context.CancelFunc
+	refused string // why the node doesn't let us in, or ""
 	// What the node said when we connected.
 	storage string   // its database
 	session string   // us
@@ -338,7 +342,7 @@ func (a *App) GetState() (State, error) {
 		}
 		out := Server{
 			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s),
-			NodeUp: s.caughtUp, Cameras: !s.caughtUp || s.link.cameras,
+			NodeUp: s.caughtUp, Refused: s.link.refused, Cameras: !s.caughtUp || s.link.cameras,
 			Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
 		}
 		if v.Peer != "" {
@@ -495,6 +499,9 @@ func (a *App) JoinServer(text string) (string, error) {
 	a.mu.Unlock()
 	if err := client.Check(a.ctx, inv.Node, a.id); err != nil {
 		slog.Info("join server", "node", hostOf(inv.Node), "error", err)
+		if refused, ok := errors.AsType[*client.Refused](err); ok && refused.TooOld {
+			return "", err
+		}
 		return "", errors.New("this server can't be reached. Check your connection, or ask for a new invite")
 	}
 	id, err := a.add(inv)

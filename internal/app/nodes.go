@@ -245,6 +245,7 @@ func (a *App) linkTo(node string) *link {
 		Address: node, ID: a.id,
 		OnOnline:  func(ready proto.Ready) { a.online(l, ready) },
 		OnOffline: func() { a.offline(l) },
+		OnRefused: func(why *client.Refused) { a.refused(l, why) },
 		OnFrame:   func(f proto.Frame) { a.frame(l, f) },
 	}
 	a.links[node] = l

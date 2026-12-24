@@ -53,8 +53,8 @@ func TestPin(t *testing.T) {
 	id := newIdentity(t)
 	for _, c := range []struct{ what, address, problem string }{
 		{"the right pin", "s3cret~" + pin + "@" + host, ""},
-		{"the wrong token", "guess~" + pin + "@" + host, "doesn't accept the access token"},
-		{"no token", "~" + pin + "@" + host, "wants an access token"},
+		{"the wrong token", "guess~" + pin + "@" + host, "wrong access token"},
+		{"no token", "~" + pin + "@" + host, "needs an access token"},
 		{"the pin of another key", "s3cret~" + other + "@" + host, errOtherKey.Error()},
 		{"no pin, so no TLS either on this machine", "s3cret@" + host, "isn't a Sept node"},
 	} {

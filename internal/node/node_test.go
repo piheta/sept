@@ -95,7 +95,7 @@ func dial(t *testing.T, addr string) (*app, proto.Hello) {
 func connect(t *testing.T, addr string, id *identity.Identity, instance string) *app {
 	t.Helper()
 	a, hello := dial(t, addr)
-	a.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	a.send(proto.TAuth, proto.Auth{Version: proto.Version, Key: id.Key(), Host: addr, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
 	next[proto.Ready](a, proto.TReady)
 	return a
 }
@@ -136,12 +136,23 @@ func TestLogin(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, hello := dial(t, addr)
-			a.send(proto.TAuth, proto.Auth{Key: c.key, Host: c.host, Sig: id.SignRaw(proto.AuthMessage(c.signed, hello.Nonce))})
+			a.send(proto.TAuth, proto.Auth{Version: proto.Version, Key: c.key, Host: c.host, Sig: id.SignRaw(proto.AuthMessage(c.signed, hello.Nonce))})
 			f, err := a.read()
 			if ok := err == nil && f.Type == proto.TReady; ok != c.ok {
 				t.Errorf("accepted = %v, want %v (%v)", ok, c.ok, err)
 			}
 		})
+	}
+}
+
+// An app from before new keys would stay behind when a server gets one.
+func TestOlderApp(t *testing.T) {
+	_, addr := start(t, Config{})
+	id := newIdentity(t)
+	a, hello := dial(t, addr)
+	a.send(proto.TAuth, proto.Auth{Version: proto.Version - 1, Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	if _, err := a.read(); websocket.CloseStatus(err) != proto.TooOld || !strings.Contains(err.Error(), "too old, update it") {
+		t.Errorf("an older app was told: %v", err)
 	}
 }
 
@@ -670,7 +681,7 @@ func TestFlood(t *testing.T) {
 	_, addr := start(t, Config{})
 	bob, hello := dial(t, addr)
 	id := newIdentity(t)
-	bob.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	bob.send(proto.TAuth, proto.Auth{Version: proto.Version, Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
 	target := next[proto.Ready](bob, proto.TReady).Session
 	bob.catchUp("room")
 
@@ -719,7 +730,7 @@ func TestCamera(t *testing.T) {
 	_, addr := start(t, Config{SFU: media})
 	alice, hello := dial(t, addr)
 	id := newIdentity(t)
-	alice.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	alice.send(proto.TAuth, proto.Auth{Version: proto.Version, Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
 	if !next[proto.Ready](alice, proto.TReady).Cameras {
 		t.Error("the node doesn't say that it carries cameras")
 	}

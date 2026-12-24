@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/piheta/sept/internal/client"
 	"github.com/piheta/sept/internal/direct"
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
@@ -144,7 +145,7 @@ func (a *App) flush(s *server) {
 func (a *App) online(l *link, ready proto.Ready) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.storage, l.session, l.addrs, l.cameras = ready.Storage, ready.Session, ready.Addrs, ready.Cameras
+	l.storage, l.session, l.addrs, l.cameras, l.refused = ready.Storage, ready.Session, ready.Addrs, ready.Cameras, ""
 	for _, s := range a.servers {
 		if s.link == l {
 			a.enter(s)
@@ -162,6 +163,19 @@ func (a *App) offline(l *link) {
 		}
 	}
 	a.touch()
+}
+
+func (a *App) refused(l *link, why *client.Refused) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if l.refused == why.Reason {
+		return // we keep trying, and it keeps saying so
+	}
+	l.refused = why.Reason
+	a.touch()
+	if why.TooOld && a.TooOld != nil {
+		go a.TooOld()
+	}
 }
 
 // away forgets what we know from the node of a server. Expects a.mu.

@@ -41,10 +41,12 @@ var ErrOffline = errors.New("not connected")
 type Conn struct {
 	Address string // [token][~pin]@host:port, see invite.NormalizeNode
 	ID      *identity.Identity
-	// OnOnline, OnFrame and OnOffline are called from one goroutine, in order.
+	// These are called from one goroutine, in order. OnRefused is for each time that a
+	// node doesn't let us in, and not for one that can't be reached.
 	OnOnline  func(proto.Ready)
 	OnFrame   func(proto.Frame)
 	OnOffline func()
+	OnRefused func(*Refused)
 
 	mu     sync.Mutex
 	out    chan outgoing // nil while offline
@@ -54,6 +56,16 @@ type Conn struct {
 type outgoing struct {
 	kind string
 	data any
+}
+
+// Refused is the error of a node that doesn't let us in.
+type Refused struct {
+	Host, Reason string // in words for people
+	TooOld       bool   // this version of Sept is, for the node
+}
+
+func (r *Refused) Error() string {
+	return fmt.Sprintf("the node at %s refused the connection: %s", r.Host, r.Reason)
 }
 
 // queueSize is how many frames may wait for a slow network.
@@ -110,6 +122,9 @@ func (c *Conn) Run(ctx context.Context) {
 			return
 		}
 		slog.Info("disconnected from node", "node", host, "error", err)
+		if refused, ok := errors.AsType[*Refused](err); ok {
+			c.OnRefused(refused)
+		}
 		select {
 		case <-time.After(backoff/2 + mathrand.N(backoff)):
 		case <-ctx.Done():
@@ -199,9 +214,9 @@ func dial(ctx context.Context, address string, id *identity.Identity, instance s
 	if err != nil {
 		if res != nil && res.StatusCode == http.StatusUnauthorized {
 			if token != "" {
-				return nil, proto.Ready{}, fmt.Errorf("the node at %s doesn't accept the access token in this address", host)
+				return nil, proto.Ready{}, &Refused{Host: host, Reason: "wrong access token"}
 			}
-			return nil, proto.Ready{}, errors.New("the node wants an access token: use token@" + host)
+			return nil, proto.Ready{}, &Refused{Host: host, Reason: "it needs an access token, as in token@" + host}
 		}
 		if res != nil {
 			return nil, proto.Ready{}, fmt.Errorf("something answers at %s, but it isn't a Sept node (HTTP %d)", host, res.StatusCode)
@@ -214,7 +229,7 @@ func dial(ctx context.Context, address string, id *identity.Identity, instance s
 		ws.CloseNow()
 		var closed websocket.CloseError
 		if errors.As(err, &closed) && closed.Reason != "" {
-			err = errors.New(closed.Reason)
+			return nil, ready, &Refused{Host: host, Reason: closed.Reason, TooOld: closed.Code == proto.TooOld}
 		}
 		return nil, ready, fmt.Errorf("the node at %s refused the connection: %w", host, err)
 	}
@@ -257,7 +272,7 @@ func login(ctx context.Context, ws *websocket.Conn, host string, id *identity.Id
 		return ready, errors.New("it doesn't speak our protocol")
 	}
 	if err := writeFrame(ctx, ws, proto.TAuth, proto.Auth{
-		Key: id.Key(), Host: host, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(host, hello.Nonce)),
+		Version: proto.Version, Key: id.Key(), Host: host, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(host, hello.Nonce)),
 	}); err != nil {
 		return ready, err
 	}

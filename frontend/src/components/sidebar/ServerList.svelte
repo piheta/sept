@@ -74,7 +74,9 @@
         {#snippet children(open)}
           {#if !server.nodeUp}
             <p class="mb-1 ml-4 text-[0.8rem] break-words text-gray-400" role="status">
-              {#if server.online}
+              {#if server.refused}
+                The node refused: {server.refused}
+              {:else if server.online}
                 The node is down, you're connected directly
               {:else}
                 Reconnecting

@@ -23,7 +23,7 @@ func enter(t *testing.T, addr string, id *identity.Identity, room string) (*app,
 func enterAs(t *testing.T, addr string, id *identity.Identity, instance, room string) (*app, string) {
 	t.Helper()
 	a, hello := dial(t, addr)
-	a.send(proto.TAuth, proto.Auth{Key: id.Key(), Host: addr, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	a.send(proto.TAuth, proto.Auth{Version: proto.Version, Key: id.Key(), Host: addr, Instance: instance, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
 	ticket := next[proto.Ready](a, proto.TReady).Files
 	a.catchUp(room)
 	return a, ticket

@@ -199,8 +199,11 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 	defer kick(nil)
 	auth, err := n.authenticate(ctx, ws, r)
 	if err != nil {
-		reason := err.Error()
-		ws.Close(websocket.StatusPolicyViolation, reason[:min(len(reason), 120)]) // 123 is the most a close frame holds
+		code, reason := websocket.StatusPolicyViolation, err.Error()
+		if errors.Is(err, errTooOld) {
+			code = proto.TooOld
+		}
+		ws.Close(code, reason[:min(len(reason), 120)]) // 123 is the most a close frame holds
 		return
 	}
 
@@ -235,7 +238,7 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 		slog.Info("disconnected", "session", s.id, "reason", context.Cause(ctx))
 	}()
 
-	ready := proto.Ready{Session: s.id, Storage: n.backlog.id, Files: ticket}
+	ready := proto.Ready{Version: proto.Version, Session: s.id, Storage: n.backlog.id, Files: ticket}
 	if n.cfg.SFU != nil {
 		ready.Addrs, ready.Cameras = n.cfg.SFU.Addrs(), true
 	}
@@ -266,6 +269,8 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var errTooOld = errors.New("this version of Sept is too old, update it")
+
 func (n *Node) authenticate(ctx context.Context, ws *websocket.Conn, r *http.Request) (auth proto.Auth, err error) {
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
@@ -283,6 +288,9 @@ func (n *Node) authenticate(ctx context.Context, ws *websocket.Conn, r *http.Req
 	}
 	if !identity.VerifyRaw(auth.Key, proto.AuthMessage(auth.Host, nonce), auth.Sig) {
 		return auth, errors.New("the login has a bad signature")
+	}
+	if auth.Version < proto.Version {
+		return auth, errTooOld
 	}
 	host := auth.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
