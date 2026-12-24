@@ -34,6 +34,9 @@ type chatKnock struct {
 type knockData struct {
 	// Node is where the chat is, as [token@]host:port.
 	Node string `json:"node"`
+	// From is who knocks. A node also gives us what we left there ourselves. Up to 0.7,
+	// apps didn't say.
+	From string `json:"from,omitempty"`
 }
 
 // pair returns the keys of our private chat with someone, and its secret.
@@ -324,7 +327,7 @@ func (a *App) knockLive(chat, s *server) {
 }
 
 func (a *App) knockFor(chat *server) (packet, error) {
-	data, err := json.Marshal(knockData{Node: chat.Node})
+	data, err := json.Marshal(knockData{Node: chat.Node, From: a.id.Key()})
 	if err != nil {
 		return packet{}, err
 	}
@@ -378,6 +381,9 @@ func (a *App) knockedAt(s *server, k chatKnock) {
 		}
 		if clean, _ := invite.NormalizeNode(d.Node); err != nil || clean != d.Node {
 			slog.Warn("bad knock", "error", err)
+			return
+		}
+		if d.From == a.id.Key() {
 			return
 		}
 		a.answer(store.Server{ID: keys.Room(), Node: d.Node, Secret: secret, Peer: m.Key, Request: true}, m.Name)
