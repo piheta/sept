@@ -204,7 +204,7 @@ You need Go 1.26+, [Bun](https://bun.sh) and the
 [Wails](https://v3.wails.io) command line tool:
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 dev        # run with live reload
 wails3 package    # build the app into bin/
 wails3 task test  # check and test everything

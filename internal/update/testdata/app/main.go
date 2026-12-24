@@ -17,8 +17,8 @@ var version, crashes string
 
 var data = os.Getenv("SEPT_DATA")
 
-// alone keeps others with the same data out, until this process ends.
-var alone net.Listener
+// first is the lock of Wails, which a second start finds. It opens when the first one quits.
+var first net.Listener
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "-try" {
@@ -34,8 +34,12 @@ func main() {
 		time.Sleep(time.Second)
 	}
 	var err error
-	if alone, err = net.Listen("tcp", os.Getenv("SEPT_TEST_LOCK")); err != nil {
+	if first, err = net.Listen("tcp", os.Getenv("SEPT_TEST_LOCK")); err != nil {
 		say("%s is second", version)
+		return
+	}
+	if err := u.Alone(); err != nil {
+		say("%s isn't alone: %v", version, err)
 		return
 	}
 	u.Begin()
@@ -55,11 +59,12 @@ func main() {
 		}
 		os.Exit(3)
 	}
-	quit := make(chan struct{})
+	quit, slow := make(chan struct{}), false
 	u.Quit = sync.OnceFunc(func() { close(quit) })
 	u.Reopen = func() []string { return os.Args[1:] }
-	s := u.Shown()
-	say("%s failed: %q", version, s.Failed)
+	if len(os.Args) < 2 || os.Args[1] != "blank" { // as if its page wasn't up yet
+		say("%s failed: %q", version, u.Shown().Failed)
+	}
 	go func() {
 		for ; ; time.Sleep(20 * time.Millisecond) {
 			do, err := os.ReadFile(filepath.Join(data, "do"))
@@ -74,7 +79,8 @@ func main() {
 				if err := u.Restart(); err != nil {
 					say("%s restart: %v", version, err)
 				}
-			case "quit":
+			case "quit", "linger":
+				slow = string(do) == "linger"
 				u.Quit()
 			case "crash":
 				os.Exit(3)
@@ -86,8 +92,11 @@ func main() {
 	case <-time.After(2 * time.Minute): // the test is gone
 		return
 	}
-	// Wails closes the windows when it quits, so nobody can tell then how they were.
-	u.Reopen = func() []string { return []string{"asked", "too", "late"} }
+	first.Close()
+	if slow {
+		say("%s is closing", version)
+		time.Sleep(2 * time.Second)
+	}
 	u.Close()
 	u.Finish()
 	say("%s closed", version)

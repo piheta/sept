@@ -79,8 +79,7 @@ func New(settings Settings, emit func(event string, data any)) *Desktop {
 }
 
 // ServiceStartup connects to the system's notifications. Wails would give up on the whole
-// app without them, and they are missing from a program that isn't in an app on a Mac, or
-// in a session without D-Bus on Linux.
+// app without them, and they are missing from a program that isn't in an app on a Mac.
 func (d *Desktop) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
 	notes := notifications.New()
 	if err := notes.ServiceStartup(ctx, options); err != nil {

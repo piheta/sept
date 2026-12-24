@@ -26,6 +26,7 @@ const (
 	waitingJSON = "waiting.json" // its manifest, with the signature
 	notesJSON   = "notes.json"
 	startsFile  = "starts" // one byte for each start since the last one that went well
+	lockFile    = "lock"   // next to the data, and locked while a Sept uses that
 	unfinished  = ".part"
 	// aside starts the names of folders next to the app, which hold the new version for a
 	// moment, and the one before until the new one has shown that it works.
@@ -85,6 +86,23 @@ func identify(path string) (os.FileInfo, error) {
 }
 
 func (p place) file(name string) string { return filepath.Join(p.dir, name) }
+
+// alone waits until no other Sept uses the data, and keeps the others out until the file it
+// returns is closed.
+func (p place) alone(wait time.Duration) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(p.dir), lockFile), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for until := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		if err = lock(f); err == nil {
+			return f, nil
+		}
+		if time.Now().After(until) {
+			return nil, errors.Join(errors.New("another Sept uses the data"), err, f.Close())
+		}
+	}
+}
 
 // stored is the app in a folder of ours. On a Mac it has no extension there, or the system
 // would find it when it looks for Sept.
@@ -508,18 +526,13 @@ func Watch(data, app string, args []string) {
 		case <-time.After(time.Second):
 		case <-ended:
 			// Ours ended at once if someone else opened Sept just before. Then theirs is the
-			// one on trial, and has said so by now.
+			// one on trial, and has the data by now.
 			time.Sleep(time.Second)
-			_, gone := os.Lstat(app) // a virus scanner may have taken it
-			switch run := p.notes().Run; {
-			case run == closed:
+			data, err := p.alone(0)
+			if err != nil || p.notes().Run == closed || p.undo() != nil {
 				return
-			case run == "" || gone != nil: // it can't go back by itself
-				if p.undo() != nil {
-					return
-				}
 			}
-			// Begin goes back if it has to. Nobody else has the data then.
+			data.Close()
 			opening(app, args, false).Start()
 			return
 		}

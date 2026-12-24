@@ -9,6 +9,8 @@ import (
 	"syscall"
 )
 
+func lock(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) }
+
 // launch starts a program that goes on when this one ends.
 func launch(program string, args []string, in *os.File) error {
 	cmd := exec.Command(program, args...)
