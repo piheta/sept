@@ -81,6 +81,7 @@ type link struct {
 	cancel  context.CancelFunc
 	refused string // why the node doesn't let us in, or ""
 	// What the node said when we connected.
+	version int      // see proto.Version, 0 for nodes up to 0.6
 	storage string   // its database
 	session string   // us
 	addrs   []string // where it can tell us our own address, see whereabouts
@@ -157,7 +158,7 @@ func (a *App) Start() error {
 		}
 	}
 	for _, s := range servers {
-		if err := a.attach(s); err != nil {
+		if err := a.attach(s.ID); err != nil {
 			slog.Error("open server", "server", s.Name, "error", err)
 		}
 	}
@@ -203,9 +204,13 @@ func (a *App) KeepsRunning() bool {
 //wails:ignore
 func (a *App) SetKeepsRunning(on bool) error { return a.store.SetKeepsRunning(on) }
 
-// attach starts tracking a server and connects to its node. Expects a.mu.
-func (a *App) attach(s store.Server) error {
-	keys, err := invite.Derive(s.Secret, s.Owner)
+// attach starts tracking a stored server and connects to its node. Expects a.mu.
+func (a *App) attach(id string) error {
+	s, err := a.store.Server(id)
+	if err != nil {
+		return err
+	}
+	keys, err := keysOf(s)
 	if err != nil {
 		return err
 	}
@@ -214,10 +219,27 @@ func (a *App) attach(s store.Server) error {
 		present: map[string]string{}, willing: map[string]bool{}, near: map[string]*near{}, passed: map[string]bool{},
 		told: map[string]bool{},
 	}
-	a.servers[s.ID] = v
+	a.servers[id] = v
 	a.enter(v)
 	return nil
 }
+
+// keysOf returns the keys that a server uses now. If we got no copy of its new one,
+// they are keys that nobody else has.
+func keysOf(s store.Server) (*invite.Keys, error) {
+	if s.Out() {
+		return invite.Derive(invite.NewSecret(), s.Owner)
+	}
+	return invite.Derive(s.Key.Secret, s.Owner)
+}
+
+// room is where a server is on a node. Its owner can change either.
+type room struct {
+	conn *client.Conn
+	id   string
+}
+
+func (s *server) room() room { return room{s.link.conn, s.keys.Room()} }
 
 // enter joins the server's room on the node. Harmless while offline: the link
 // enters all of its rooms whenever it connects.
@@ -237,7 +259,7 @@ func (a *App) enter(s *server) {
 		a.saveCursor(s)
 	}
 	profile, _ := json.Marshal(a.profile(s, name))
-	a.send(s, proto.TJoin, proto.Join{Room: s.ID, Profile: s.keys.Seal(profile), Since: s.Cursor})
+	a.send(s, proto.TJoin, proto.Join{Room: s.keys.Room(), Profile: s.keys.Seal(profile), Since: s.Cursor})
 }
 
 func (a *App) profile(s *server, name string) profile {
@@ -255,6 +277,15 @@ func (a *App) server(id string) (*server, error) {
 		return s, nil
 	}
 	return nil, errors.New("that server is gone")
+}
+
+// joined returns a server if we are still in it.
+func (a *App) joined(id string) (*server, error) {
+	s, err := a.server(id)
+	if err == nil && s.Out() {
+		return nil, errOut
+	}
+	return s, err
 }
 
 // touch schedules a new state event. Bursts of changes become one event.
@@ -343,7 +374,12 @@ func (a *App) GetState() (State, error) {
 		out := Server{
 			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s),
 			NodeUp: s.caughtUp, Refused: s.link.refused, Cameras: !s.caughtUp || s.link.cameras,
-			Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{},
+			Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{}, Removed: []Member{},
+		}
+		if v.Removed {
+			out.Out = "removed"
+		} else if v.Out() {
+			out.Out = "key"
 		}
 		if v.Peer != "" {
 			if out.Latest, err = a.store.Latest(v.ID); err != nil {
@@ -377,10 +413,15 @@ func (a *App) GetState() (State, error) {
 			return state, err
 		}
 		for _, m := range members {
-			out.Members = append(out.Members, Member{
+			member := Member{
 				Key: m.Key, Name: m.Name, Profile: Profile(m.Profile), Online: online[m.Key], Owner: m.Key == v.Owner,
 				Direct: s.near[m.Key] != nil,
-			})
+			}
+			if m.Removed {
+				out.Removed = append(out.Removed, member)
+			} else {
+				out.Members = append(out.Members, member)
+			}
 		}
 		state.Servers = append(state.Servers, out)
 	}
@@ -477,24 +518,14 @@ func (a *App) JoinServer(text string) (string, error) {
 	if inv.Name, err = store.CleanName(inv.Name); err != nil {
 		return "", invite.ErrInvalid
 	}
-	keys, err := invite.Derive(inv.Secret, inv.Owner)
-	if err != nil {
-		return "", err
-	}
 	move, err := moveOf(inv)
 	if err != nil {
 		return "", err
 	}
 	a.mu.Lock()
-	s := a.servers[keys.Room()]
-	if s != nil {
+	if s := a.servers[inv.Server()]; s != nil {
 		defer a.mu.Unlock()
-		_, news := a.accept(s, move, false)
-		if len(news) == 0 {
-			return "", store.ErrAlreadyJoined
-		}
-		a.spread(s, news, "")
-		return s.ID, nil
+		return s.ID, a.rejoin(s, inv.Key, move)
 	}
 	a.mu.Unlock()
 	if err := client.Check(a.ctx, inv.Node, a.id); err != nil {
@@ -512,8 +543,33 @@ func (a *App) JoinServer(text string) (string, error) {
 	defer a.mu.Unlock()
 	if s := a.servers[id]; s != nil {
 		a.accept(s, move, false)
+		a.follow(s)
 	}
 	return id, nil
+}
+
+// rejoin takes from an invite what we don't know yet about a server that we joined
+// before: its key, and where it moved to.
+func (a *App) rejoin(s *server, key *invite.Key, move []store.Signed) error {
+	_, news := a.accept(s, move, false)
+	if len(news) > 0 {
+		a.spread(s, news, "")
+	}
+	var newer bool
+	var err error
+	if key != nil {
+		newer, err = a.store.Adopt(s.ID, *key)
+	}
+	a.follow(s)
+	switch {
+	case err != nil:
+		return err
+	case s.Out():
+		return errors.New("this invite doesn't work any more. Ask for a new one")
+	case len(news) == 0 && !newer:
+		return store.ErrAlreadyJoined
+	}
+	return nil
 }
 
 // add puts us in a server whose node was found to work.
@@ -521,18 +577,17 @@ func (a *App) add(inv invite.Invite) (string, error) {
 	if name, err := a.store.Name(); err != nil || name == "" {
 		return "", errors.Join(err, errors.New("pick a name first"))
 	}
-	keys, err := invite.Derive(inv.Secret, inv.Owner)
-	if err != nil {
-		return "", err
+	s := store.Server{ID: inv.Server(), Name: inv.Name, Node: inv.Node, Owner: inv.Owner, Secret: inv.Secret}
+	if inv.Key != nil {
+		s.Key = *inv.Key
 	}
-	s := store.Server{ID: keys.Room(), Name: inv.Name, Node: inv.Node, Owner: inv.Owner, Secret: inv.Secret}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.store.AddServer(s); err != nil {
 		return "", err
 	}
 	a.touch()
-	return s.ID, a.attach(s)
+	return s.ID, a.attach(s.ID)
 }
 
 func (a *App) LeaveServer(id string) error {
@@ -552,17 +607,8 @@ func (a *App) LeaveServer(id string) error {
 // drop lets go of a server that is gone from the store: it tells the node and
 // everyone near, and removes its files. Expects a.mu.
 func (a *App) drop(s *server) {
-	if a.part.server == s.ID {
-		a.call, a.part = "", part{}
-		a.emit(EventCall, CallEvent{Type: "failed", Reason: "You left the server."})
-	}
-	a.send(s, proto.TLeave, proto.Leave{Room: s.ID})
-	for _, n := range s.near {
-		a.over(s, n.link, packet{Bye: true})
-	}
-	for _, p := range a.peers {
-		delete(p.greeted, s.ID) // in case we come back
-	}
+	a.hangUp(s, "You left the server.")
+	a.quit(s)
 	if err := a.store.Scrub(); err != nil {
 		slog.Error("clean up the database", "error", err)
 	}
@@ -574,6 +620,27 @@ func (a *App) drop(s *server) {
 	a.tidy()
 	a.touch()
 	a.release(s.link)
+}
+
+// hangUp ends the call we are in, if it is in this server.
+func (a *App) hangUp(s *server, why string) {
+	if a.part.server == s.ID {
+		a.call, a.part = "", part{}
+		a.emit(EventCall, CallEvent{Type: "failed", Reason: why})
+	}
+}
+
+// quit leaves the room of a server, on the node and with everyone near.
+func (a *App) quit(s *server) {
+	a.send(s, proto.TLeave, proto.Leave{Room: s.keys.Room()})
+	for _, n := range s.near {
+		a.over(s, n.link, packet{Bye: true})
+	}
+	clear(s.near)
+	s.fetch = nil
+	for _, p := range a.peers {
+		delete(p.greeted, s.ID) // in case we come back
+	}
 }
 
 func (a *App) RenameServer(id, name string) error {
@@ -598,22 +665,22 @@ func (a *App) requireOwner(id string) error {
 }
 
 func (a *App) Invite(id string) (string, error) {
-	servers, err := a.store.Servers() // for the current name
+	s, err := a.store.Server(id) // for the current name
 	if err != nil {
 		return "", err
 	}
-	for _, s := range servers {
-		if s.ID != id {
-			continue
-		}
-		inv := invite.Invite{Name: s.Name, Node: s.Node, Owner: s.Owner, Secret: s.Secret}
-		move, err := a.store.Moved(id)
-		if err == nil && move != nil {
-			inv.Move, err = json.Marshal(move)
-		}
-		return inv.String(), err
+	if s.Out() {
+		return "", errOut
 	}
-	return "", errors.New("that server is gone")
+	inv := invite.Invite{Name: s.Name, Node: s.Node, Owner: s.Owner, Secret: s.Secret}
+	if s.Key.N > 0 {
+		inv.Key = &s.Key
+	}
+	move, err := a.store.Moved(id)
+	if err == nil && move != nil {
+		inv.Move, err = json.Marshal(move)
+	}
+	return inv.String(), err
 }
 
 func (a *App) SaveChannel(server, id, name, kind string) (string, error) {
@@ -699,7 +766,7 @@ func (a *App) Send(server, channel, text, replyTo string, files []string) error 
 // them if it only just came back, or the server moved to it.
 func (a *App) flushWith(files []string) func(s *server) {
 	return func(s *server) {
-		if s.caughtUp && !a.files.allOn(s.link.conn, files) {
+		if s.caughtUp && !a.files.allIn(s.room(), files) {
 			a.catchUp(s)
 		} else {
 			a.flush(s)
@@ -784,7 +851,7 @@ func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *se
 
 // writeLocked is writeAnd for those that hold a.mu already.
 func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s *server)) error {
-	s, err := a.server(id)
+	s, err := a.joined(id)
 	if err != nil {
 		return err
 	}
@@ -817,7 +884,7 @@ func newID() string { return uuid.NewString() }
 func (a *App) MediaKey(id, channel string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s, err := a.server(id)
+	s, err := a.joined(id)
 	if err != nil {
 		return "", err
 	}
@@ -828,7 +895,7 @@ func (a *App) MediaKey(id, channel string) (string, error) {
 func (a *App) CallJoin(id, channel string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s, err := a.server(id)
+	s, err := a.joined(id)
 	if err != nil {
 		return err
 	}
@@ -868,7 +935,7 @@ func (a *App) joinOnNode(s *server) error {
 	a.call, a.part.Session = s.ID, s.link.session
 	a.announce(s)
 	a.look() // people in our call come first
-	return s.link.conn.Send(proto.TCallJoin, proto.CallJoin{Room: s.ID, Call: s.keys.Call(a.part.Channel)})
+	return s.link.conn.Send(proto.TCallJoin, proto.CallJoin{Room: s.keys.Room(), Call: s.keys.Call(a.part.Channel)})
 }
 
 // inCall sends a frame about the call we are in.

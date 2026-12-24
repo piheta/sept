@@ -48,6 +48,9 @@ func (e Entry) node() string {
 	return ""
 }
 
+// Moves tells whether an entry can put a server in another room.
+func (e Entry) Moves() bool { return e.Kind == KindNode || e.Kind == KindKey }
+
 func (s *Store) move(tx *sql.Tx, server string, e Entry) error {
 	node := e.node()
 	if node == "" {

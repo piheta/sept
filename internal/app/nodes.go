@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,10 +186,27 @@ func (a *App) MoveServer(id, host string) error {
 	if err := client.Check(a.ctx, address, a.id); err != nil {
 		return err
 	}
-	if err := a.write(id, store.Entry{Kind: store.KindNode, Nodes: []string{address}}, ""); err != nil {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, err := a.server(id)
+	if err != nil {
 		return err
 	}
-	a.follow(id)
+	return a.relocate(s, store.Entry{Kind: store.KindNode, Nodes: []string{address}})
+}
+
+// relocate writes an entry that puts a server of ours in another room, and goes there.
+// Expects a.mu.
+func (a *App) relocate(s *server, e store.Entry) error {
+	signed, err := a.store.Append(s.ID, e)
+	if err != nil {
+		return err
+	}
+	// The old room gets nothing else that it lacks, as not everyone there may come along.
+	word := []store.Signed{signed}
+	a.spread(s, word, "")
+	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: word}), Keep: true})
+	a.follow(s)
 	select {
 	case a.moved <- struct{}{}:
 	default:
@@ -196,32 +214,51 @@ func (a *App) MoveServer(id, host string) error {
 	return nil
 }
 
-// follow connects to the node that a server is on, if that isn't the one we know.
-func (a *App) follow(id string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.servers[id]
-	if s == nil || a.ctx.Err() != nil {
-		return
-	}
-	now, err := a.store.Server(id)
+// follow goes to the room that a server is in now, if we are still in another one:
+// on another node, or from before it got a new key. Expects a.mu.
+func (a *App) follow(s *server) {
+	now, err := a.store.Server(s.ID)
 	if err != nil {
 		slog.Error("read server", "error", err)
 		return
 	}
-	if now.Node == s.Node {
+	rekeyed := !bytes.Equal(now.Key.Secret, s.Key.Secret)
+	if (now.Node == s.Node && !rekeyed) || a.ctx.Err() != nil {
 		return
 	}
-	slog.Info("server moved", "server", s.Name, "node", hostOf(now.Node))
-	a.send(s, proto.TLeave, proto.Leave{Room: id})
+	keys, err := keysOf(now)
+	if err != nil {
+		slog.Error("read key", "error", err)
+		return
+	}
+	slog.Info("server moved", "server", s.Name, "node", hostOf(now.Node), "key", now.Key.N)
+	if rekeyed {
+		a.quit(s)    // people near use the key as well
+		a.refresh(s) // what someone wrote after they were removed is gone
+	} else {
+		a.send(s, proto.TLeave, proto.Leave{Room: s.keys.Room()})
+	}
+	switch {
+	case now.Out():
+		a.hangUp(s, "You aren't in this server any more.")
+	case rekeyed && a.part.server == s.ID:
+		a.call = "" // it went with the room
+		a.emit(EventCall, CallEvent{Type: "moved"})
+	}
 	a.away(s)
 	old := s.link
-	s.Node, s.Storage = now.Node, now.Storage
-	s.link = a.linkTo(a.addressFor(s.Server))
+	s.Server, s.keys = now, keys
+	s.link = a.linkTo(a.addressFor(now))
 	a.release(old)
 	a.enter(s)
+	a.partWays()
+	for _, p := range a.peers {
+		if a.isMember(s, p.key) {
+			a.greet(s, p)
+		}
+	}
 	for _, chat := range a.servers {
-		if chat.Knock == s.ID && chat.Knocked { // the new node doesn't have it
+		if chat.Knock == s.ID && chat.Knocked { // the new room doesn't have it
 			chat.Knocked = false
 			if err := a.store.SetKnock(chat.ID, s.ID, false); err != nil {
 				slog.Error("save knock", "error", err)
@@ -277,13 +314,13 @@ func (a *App) handOver(s *server) {
 		return
 	}
 	s.moving = true
-	conn := s.link.conn
+	at := s.room()
 	a.running.Go(func() {
 		for {
 			row, files, err := a.store.Parked(s.ID)
 			for _, f := range files {
 				if err == nil {
-					err = a.giveFile(conn, s.ID, a.files.path(s.ID, f.ID()), f)
+					err = a.giveFile(at, a.files.path(s.ID, f.ID()), f)
 				}
 				if errors.Is(err, os.ErrNotExist) {
 					err = nil // we deleted it, or removed it from this device
@@ -293,7 +330,7 @@ func (a *App) handOver(s *server) {
 			if err != nil {
 				slog.Info("hand over files", "server", s.Name, "error", err)
 			}
-			if row == 0 || a.ctx.Err() != nil || a.servers[s.ID] != s || s.link.conn != conn || !s.caughtUp {
+			if row == 0 || a.ctx.Err() != nil || a.servers[s.ID] != s || s.room() != at || !s.caughtUp {
 				// What is left has its turn when we are connected again.
 				s.moving = false
 				again := row != 0 && a.servers[s.ID] == s && s.caughtUp
