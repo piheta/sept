@@ -137,6 +137,8 @@ jobs:
           echo "visible after $i seconds"
           sleep 2; [ "$(colours)" -gt 100 ]
           kill -0 $app && test -s "$SEPT_DATA/sept.db"
+          # The data folder is part of an id that D-Bus has rules for. This one gives another kind.
+          SEPT_DATA="${SEPT_DATA}2" timeout 10 dbus-run-session sept || [ $? = 124 ]
 
       - name: Open on macOS
         if: runner.os == 'macOS'

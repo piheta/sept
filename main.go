@@ -77,6 +77,10 @@ func main() {
 		return path, err
 	}
 	lock := sha256.Sum256([]byte(dir))
+	id := hex.EncodeToString(lock[:8])
+	if runtime.GOOS == "linux" && id[0] <= '9' {
+		id = "n" + id // D-Bus refuses a digit there. Any other id stays, so that an older Sept is found.
+	}
 	ui := application.New(application.Options{
 		Name:        "Sept",
 		Description: "Chat and calls without a central service",
@@ -86,7 +90,7 @@ func main() {
 		Assets: application.AssetOptions{Handler: pages},
 		// Two processes writing to the same log would corrupt it.
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "com.github.piheta.sept." + hex.EncodeToString(lock[:8]),
+			UniqueID: "com.github.piheta.sept." + id,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if window != nil {
 					desk.Show()
