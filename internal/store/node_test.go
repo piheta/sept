@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,11 +13,11 @@ import (
 
 func nodeOf(t *testing.T, s *Store) string {
 	t.Helper()
-	node, _, err := s.NodeOf(server)
+	v, err := s.Server(server)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return node
+	return v.Node
 }
 
 func movedTo(nodes ...string) Entry { return Entry{Kind: KindNode, Nodes: nodes} }
@@ -42,11 +43,11 @@ func TestMoving(t *testing.T) {
 		t.Errorf("moved to an address we don't understand: %q", node)
 	}
 
-	entry, id, err := bob.Moved(server)
-	if err != nil || entry == nil || id != second.ID(server) || string(entry.Body) != string(second.Body) {
-		t.Errorf("the entry that counts: %v %q %v", entry, id, err)
+	entry, err := bob.Moved(server)
+	if err != nil || entry == nil || entry.ID(server) != second.ID(server) {
+		t.Errorf("the entry that counts: %v %v", entry, err)
 	}
-	if entry, _, err := newStore(t, "Carol", "").Moved(server); entry != nil || err != nil {
+	if entry, err := newStore(t, "Carol", "").Moved(server); entry != nil || err != nil {
 		t.Errorf("never moved, but got %v %v", entry, err)
 	}
 
@@ -81,8 +82,13 @@ func TestOldNodes(t *testing.T) {
 	}
 	inform := func(node string) {
 		t.Helper()
-		_, id, err := alice.Moved(server)
-		if err := errors.Join(err, alice.Informed(Left{server, node}, id)); err != nil {
+		list, err := alice.Uninformed()
+		for _, l := range list {
+			if l.Node == node {
+				err = alice.Informed(l)
+			}
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,11 +100,13 @@ func TestOldNodes(t *testing.T) {
 	is(alice)
 	add(t, alice, movedTo("c.example:443"))
 	is(alice, "b.example:443", "localhost:7378") // what the first heard is out of date
+	inform("b.example:443")
+	inform("localhost:7378")
 	add(t, alice, movedTo("token@c.example:443"))
-	is(alice, "b.example:443", "localhost:7378") // still the same place
+	is(alice, "b.example:443", "localhost:7378") // the same place, but nobody gets in without the token
 	add(t, alice, movedTo("b.example:443"))
 	is(alice, "localhost:7378", "token@c.example:443")
-	if _, err := alice.db.Exec(`UPDATE left_nodes SET at = ? WHERE node = 'localhost:7378'`, time.Now().Add(-KeepFor-time.Hour).UnixMilli()); err != nil {
+	if _, err := alice.db.Exec(`UPDATE left_rooms SET at = ? WHERE node = 'localhost:7378'`, time.Now().Add(-lookFor-time.Hour).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	is(alice, "token@c.example:443")
@@ -217,7 +225,7 @@ func TestMovedBeforeUpdating(t *testing.T) {
 		server, move.ID(server), alice.id.Key(), move.Body, move.Sig); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`ALTER TABLE servers DROP COLUMN node_ord; DROP TABLE left_nodes; DROP INDEX entries_waiting;
+	if _, err := s.db.Exec(`ALTER TABLE servers DROP COLUMN node_ord; DROP TABLE left_rooms; DROP INDEX entries_waiting;
 		CREATE INDEX entries_unsent ON entries (server, at) WHERE unsent; PRAGMA user_version = 2`); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +239,57 @@ func TestMovedBeforeUpdating(t *testing.T) {
 		}
 		s.Close()
 	}
+}
+
+// The owner still leaves word where a server was before they updated. That also goes for
+// moves in an older version that they went back to for a while.
+func TestLeftBeforeUpdating(t *testing.T) {
+	dir := t.TempDir()
+	id, err := identity.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(s.SetName("Alice"),
+		s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: id.Key(), Secret: []byte("x")})); err != nil {
+		t.Fatal(err)
+	}
+	for i, node := range []string{"b.example:443", "c.example:443", "token@c.example:443", "d.example:443"} {
+		if i == 3 {
+			add(t, s, without()) // from here on, the others are in rooms with another key
+			time.Sleep(3 * time.Millisecond)
+		}
+		if _, err := s.db.Exec(`CREATE TABLE before AS SELECT * FROM left_rooms`); err != nil {
+			t.Fatal(err)
+		}
+		add(t, s, movedTo(node))
+		want, err := s.Uninformed()
+		if err != nil || len(want) == 0 {
+			t.Fatalf("nothing to compare with: %v", err)
+		}
+		// An older version has them in its own table, and leaves ours as it was.
+		if _, err := s.db.Exec(`REPLACE INTO left_nodes (server, node, at) SELECT server, node, max(at) FROM left_rooms GROUP BY node;
+			DELETE FROM left_rooms; INSERT INTO left_rooms SELECT * FROM before; DROP TABLE before; PRAGMA user_version = 5`); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if s, err = Open(dir, id); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Uninformed()
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("after moving to %s and updating: %+v (%v), want %+v", node, got, err, want)
+		}
+		for _, l := range got {
+			if err := s.Informed(l); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.Close()
 }
 
 // The icon and the order of the channels go along, however old they are.

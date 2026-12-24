@@ -197,8 +197,8 @@ func (a *App) addressFor(v store.Server) string {
 		slog.Error("read servers", "error", err)
 	}
 	for _, id := range shared {
-		if node, _, err := a.store.NodeOf(id); err == nil && hostOf(node) == hostOf(v.Node) {
-			return node
+		if s, err := a.store.Server(id); err == nil && hostOf(s.Node) == hostOf(v.Node) {
+			return s.Node
 		}
 	}
 	own, err := a.store.Nodes()

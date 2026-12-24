@@ -502,8 +502,8 @@ func TestKnockNamingOwnNode(t *testing.T) {
 	// Alice's app answers this one with where the chat is.
 	knockAs(t, server, mallory, alice, "localhost:9")
 	eventually(t, "Mallory hears where the chat is", func() bool { _, ok := mallory.chatWith(alice); return ok })
-	if node, _, err := mallory.store.NodeOf(request.ID); err != nil || node != "guess@"+own.addr {
-		t.Errorf("Mallory was told %q, %v", node, err)
+	if chat, err := mallory.store.Server(request.ID); err != nil || chat.Node != "guess@"+own.addr {
+		t.Errorf("Mallory was told %q, %v", chat.Node, err)
 	}
 }
 

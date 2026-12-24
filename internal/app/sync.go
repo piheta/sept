@@ -11,6 +11,7 @@ import (
 
 	"github.com/piheta/sept/internal/direct"
 	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
 	"github.com/piheta/sept/internal/store"
 )
@@ -105,12 +106,14 @@ func (a *App) relay(s *server, to string, p packet) {
 	a.send(s, proto.TSend, proto.Send{Room: s.ID, To: to, Data: s.seal(p)})
 }
 
-func (s *server) seal(p packet) []byte {
+func (s *server) seal(p packet) []byte { return seal(s.keys, p) }
+
+func seal(keys *invite.Keys, p packet) []byte {
 	data, err := json.Marshal(p)
 	if err != nil {
 		panic(err) // only strings, numbers and bytes
 	}
-	return s.keys.Seal(data)
+	return keys.Seal(data)
 }
 
 // flush sends our oldest unconfirmed entries. The next batch follows once the
