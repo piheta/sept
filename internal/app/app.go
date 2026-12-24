@@ -247,6 +247,9 @@ func (s *server) room() room { return room{s.link.conn, s.keys.Room()} }
 // enter joins the server's room on the node. Harmless while offline: the link
 // enters all of its rooms whenever it connects.
 func (a *App) enter(s *server) {
+	if s.link.session == "" {
+		return // the connection may be open, but we don't know yet how far we are in the node's database
+	}
 	name, err := a.store.Name()
 	if err != nil {
 		slog.Error("read name", "error", err)
