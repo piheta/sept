@@ -32,7 +32,8 @@ type Store struct {
 
 func Open(dir string, id *identity.Identity) (*Store, error) {
 	path := (&url.URL{Scheme: "file", Opaque: url.PathEscape(filepath.ToSlash(filepath.Join(dir, "sept.db")))}).String()
-	db, err := sql.Open("sqlite3", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_txlock=immediate")
+	// secure_delete, because what is deleted has to be gone from the file as well.
+	db, err := sql.Open("sqlite3", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_pragma=secure_delete(on)&_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -50,13 +51,18 @@ func Open(dir string, id *identity.Identity) (*Store, error) {
 // so everything here may run again on the same database.
 func (s *Store) prepare() error {
 	// 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of
-	// servers, 5 only known parts of profiles
-	const current = 5
+	// servers, 5 only known parts of profiles, 6 deleting from the file as well
+	const current = 6
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version < 6 {
+		// What was deleted before is still in the file. This needs room for a copy of the
+		// rest, and we can do without.
+		_, _ = s.db.Exec(`VACUUM`)
+	}
 	return s.tx(func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-			return err
-		}
 		if version == 1 {
 			if _, err := tx.Exec(`DROP TABLE profiles; ALTER TABLE own_profile ADD COLUMN file BLOB`); err != nil {
 				return err
@@ -224,6 +230,13 @@ func (s *Store) AddServer(v Server) error {
 // RemoveServer forgets a server and all of its history on this device.
 func (s *Store) RemoveServer(id string) error {
 	_, err := s.db.Exec(`DELETE FROM servers WHERE id = ?`, id)
+	return err
+}
+
+// Scrub empties the database's log. What was deleted could be read there until
+// something else took its place.
+func (s *Store) Scrub() error {
+	_, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }
 

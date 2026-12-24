@@ -220,6 +220,14 @@ func (a *App) follow(id string) {
 	s.link = a.linkTo(a.addressFor(s.Server))
 	a.release(old)
 	a.enter(s)
+	for _, chat := range a.servers {
+		if chat.Knock == s.ID && chat.Knocked { // the new node doesn't have it
+			chat.Knocked = false
+			if err := a.store.SetKnock(chat.ID, s.ID, false); err != nil {
+				slog.Error("save knock", "error", err)
+			}
+		}
+	}
 	a.touch()
 }
 

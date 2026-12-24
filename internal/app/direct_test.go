@@ -34,6 +34,15 @@ func (a *testApp) isNear(server string, b *testApp) bool {
 	return false
 }
 
+// linkedTo tells whether there is a connection, also without a server in common.
+func (a *testApp) linkedTo(b *testApp) (linked bool) {
+	a.locked(func() {
+		p := a.peers[b.id.Key()]
+		linked = p != nil && p.link != nil
+	})
+	return linked
+}
+
 func meet(t *testing.T, server string, a, b *testApp) {
 	t.Helper()
 	eventually(t, "they connect directly", func() bool { return a.isNear(server, b) && b.isNear(server, a) })
@@ -373,4 +382,18 @@ func TestForgedSignal(t *testing.T) {
 	if carol.id.Key() < alice.id.Key() && !deliver(alice, offer.Sign(carol.id, server)) {
 		t.Error("Alice doesn't answer Carol, who may offer")
 	}
+}
+
+func TestLeavingDisconnects(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+	alice.goDirect()
+	bob.goDirect()
+	meet(t, server, alice, bob)
+	if err := bob.LeaveServer(server); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "they aren't connected any more", func() bool { return !alice.linkedTo(bob) && !bob.linkedTo(alice) })
 }

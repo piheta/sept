@@ -243,7 +243,12 @@ func TestGIFsFromBeforeUpdating(t *testing.T) {
 // checking it.
 func signedBy(t *testing.T, id *identity.Identity, e Entry) Signed {
 	t.Helper()
-	e.Author, e.SentAt = id.Key(), time.Now().UnixMilli()
+	return signedAt(t, id, time.Now(), e)
+}
+
+func signedAt(t *testing.T, id *identity.Identity, at time.Time, e Entry) Signed {
+	t.Helper()
+	e.Author, e.SentAt = id.Key(), at.UnixMilli()
 	signed, err := sign(id, server, e)
 	if err != nil {
 		t.Fatal(err)

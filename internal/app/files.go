@@ -238,7 +238,9 @@ func (a *App) AddPiece(id string, n int, data string) error {
 	}
 	sealed := seal(plain)
 	if u.conn != nil {
-		if err := u.conn.Put(u.ctx, u.server, sealed); err != nil {
+		if a.canWait(u.server, u.conn) { // it may be gone, and we would try for a while
+			u.missed.Store(true)
+		} else if err := u.conn.Put(u.ctx, u.server, sealed); err != nil {
 			if !a.canWait(u.server, u.conn) {
 				return err
 			}

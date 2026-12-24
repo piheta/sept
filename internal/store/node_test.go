@@ -232,3 +232,18 @@ func TestMovedBeforeUpdating(t *testing.T) {
 		s.Close()
 	}
 }
+
+// The icon and the order of the channels go along, however old they are.
+func TestMovingOldParts(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	for _, e := range []Entry{
+		{Kind: KindPart, Type: PartOrder, Order: []string{"general"}},
+		{Kind: KindPart, Type: PartIcon, Data: picture(t, 10, 10)},
+	} {
+		receive(t, alice, signedAt(t, alice.id, time.Now().Add(-KeepFor-time.Hour), e))
+	}
+	add(t, alice, movedTo("new.example:443"))
+	if unsent, _, err := alice.Unsent(server, 100); err != nil || len(unsent) != 3 {
+		t.Errorf("the new node gets %d entries, want 3: %v", len(unsent), err)
+	}
+}

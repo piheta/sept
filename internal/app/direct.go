@@ -153,14 +153,33 @@ func (a *App) closeSocket() {
 		return
 	}
 	for _, p := range a.peers {
-		if p.cancel != nil {
-			p.cancel()
-		}
-		a.unlink(p)
+		a.disconnect(p)
 	}
 	a.unplug()
 	a.socket, a.unplug, a.seen = nil, nil, nil
-	clear(a.peers)
+}
+
+// disconnect ends the connection to someone, or the attempt to make one.
+func (a *App) disconnect(p *peer) {
+	if p.cancel != nil {
+		p.cancel()
+	}
+	a.unlink(p)
+	delete(a.peers, p.key)
+}
+
+// partWays disconnects from everyone who we share nothing with any more. A
+// connection tells them where we are, and when.
+func (a *App) partWays() {
+	for _, p := range a.peers {
+		shared := false
+		for _, s := range a.servers {
+			shared = shared || a.isMember(s, p.key)
+		}
+		if !shared {
+			a.disconnect(p)
+		}
+	}
 }
 
 func (a *App) peer(key string) *peer {

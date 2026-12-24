@@ -588,3 +588,32 @@ func TestChatWithOldTokens(t *testing.T) {
 	alice.write(chat, "hi")
 	eventually(t, "Bob has it", func() bool { return slices.Equal(bob.chatTexts(chat), []string{"hi"}) })
 }
+
+// Bob writes to Carol while she is offline. The server moves to another node, and the
+// old one is gone before she is back.
+func TestKnockMovesAlong(t *testing.T) {
+	old, next := startNode(t, ""), startNode(t, "")
+	alice, bob, carol := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol")
+	server := must(alice.CreateServer("Den", old.addr))(t)
+	joinBy(t, alice, bob, server)
+	joinBy(t, alice, carol, server)
+	eventually(t, "Bob knows Carol", func() bool { return bob.knows(server, carol) })
+	key := carol.id.Key()
+	carol.shutdown()
+	chat := must(bob.OpenChat(key))(t)
+	bob.write(chat, "for Carol")
+	knocked := func() (ok bool) {
+		bob.locked(func() { ok = bob.servers[chat].Knocked })
+		return ok
+	}
+	eventually(t, "the knock is on the node", knocked)
+	alice.move(server, next)
+	eventually(t, "both moved", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
+	eventually(t, "the knock is on the new node", knocked)
+	fresh := must(alice.Invite(server))(t)
+	old.stop()
+	bob.shutdown()
+	carol.start()
+	must(carol.JoinServer(fresh))(t)
+	eventually(t, "Carol hears that Bob wrote", func() bool { return len(carol.chats()) == 1 })
+}

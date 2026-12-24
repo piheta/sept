@@ -153,6 +153,26 @@ func (a *testApp) state(server string) Server {
 	return Server{}
 }
 
+func (a *testApp) knows(server string, b *testApp) bool {
+	return slices.ContainsFunc(a.state(server).Members, func(m Member) bool { return m.Key == b.id.Key() })
+}
+
+// onDisk counts how often a text is in the files of an app.
+func (a *testApp) onDisk(text string) (count int) {
+	a.t.Helper()
+	if err := filepath.WalkDir(a.dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) == ".db-shm" { // Windows locks that one
+			return err
+		}
+		data, err := os.ReadFile(path)
+		count += bytes.Count(data, []byte(text))
+		return err
+	}); err != nil {
+		a.t.Fatal(err)
+	}
+	return count
+}
+
 func (a *testApp) general(server string) string {
 	for _, c := range a.state(server).Channels {
 		if c.Name == "general" {
@@ -631,5 +651,26 @@ func TestForgedInvite(t *testing.T) {
 	inv.Owner += "\n"
 	if _, err := bob.JoinServer(inv.String()); err == nil {
 		t.Error("accepted a misspelt owner")
+	}
+}
+
+// What is deleted is gone from the disk as well.
+func TestLeavingKeepsNothing(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	joinBy(t, alice, bob, server)
+	for range 50 {
+		alice.say(server, "between us")
+	}
+	eventually(t, "Bob has them", func() bool { return len(bob.texts(server)) == 50 })
+	if bob.onDisk("between us") == 0 {
+		t.Fatal("this looks in the wrong place")
+	}
+	if err := bob.LeaveServer(server); err != nil {
+		t.Fatal(err)
+	}
+	if n := bob.onDisk("between us"); n > 0 {
+		t.Errorf("found %d times after leaving", n)
 	}
 }
