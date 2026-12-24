@@ -241,6 +241,9 @@ func (a *App) follow(s *server) {
 	switch {
 	case now.Out():
 		a.hangUp(s, "You aren't in this server any more.")
+		if now.Removed {
+			a.cleanUp(s.ID)
+		}
 	case rekeyed && a.part.server == s.ID:
 		a.call = "" // it went with the room
 		a.emit(EventCall, CallEvent{Type: "moved"})
@@ -350,7 +353,8 @@ func (a *App) handOver(s *server) {
 }
 
 // leaveWord tells members who were offline where servers of ours went. They look in
-// the old rooms, so it leaves word there, and again every day.
+// the old rooms, so it leaves word there, and again every day. Once the server has
+// another key, nothing else stays there: others may come with the old one too.
 func (a *App) leaveWord() {
 	wait := tellEvery[0]
 	for {
@@ -383,7 +387,7 @@ func (a *App) inform(l store.Left) error {
 	if err != nil {
 		return err
 	}
-	if err := client.Leave(a.ctx, l.Node, a.id, keys.Room(), seal(keys, packet{Entries: word})); err != nil {
+	if err := client.Leave(a.ctx, l.Node, a.id, keys.Room(), seal(keys, packet{Entries: word}), l.Alone); err != nil {
 		return err
 	}
 	return a.store.Informed(l)

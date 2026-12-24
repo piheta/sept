@@ -163,6 +163,12 @@ func (s *shelf) shrink(tx *sql.Tx, room string, limit int64) error {
 	}
 }
 
+// empty removes what a room has from before n.
+func (s *shelf) empty(room string, n int64) error {
+	_, err := s.db.Exec(`DELETE FROM `+s.table+` WHERE room = ? AND n < ?`, room, n)
+	return err
+}
+
 // prune removes what nobody came for in time.
 func (s *shelf) prune(now time.Time) error {
 	if _, err := s.db.Exec(`DELETE FROM `+s.table+` WHERE at < ?`, now.Add(-keepFor).UnixMilli()); err != nil {

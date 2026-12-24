@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -106,6 +107,56 @@ func TestFiles(t *testing.T) {
 		res.Body.Close()
 		status = res.StatusCode
 	}
+}
+
+// A server left a room, and only word of that stays there.
+func TestEmptyingRoom(t *testing.T) {
+	n, addr := start(t, Config{})
+	piece := []byte("sealed")
+	file := func(room string) string { return "http://" + addr + "/files/" + room + "/" + proto.PieceID(piece) }
+	fill := func(room string) (*app, string) {
+		t.Helper()
+		a, ticket := enter(t, addr, newIdentity(t), room)
+		for _, once := range []bool{false, true} {
+			a.send(proto.TSend, proto.Send{Room: room, Data: []byte("hi"), Keep: true, Once: once})
+		}
+		if status, _ := move(t, "PUT", file(room), ticket, piece); status != http.StatusOK {
+			t.Fatalf("status %d", status)
+		}
+		return a, ticket
+	}
+	alice, hers := fill("old")
+	bob, his := fill("other")
+	has := func(room string, status int, want ...string) {
+		t.Helper()
+		a, ticket := alice, hers
+		if room == "other" {
+			a, ticket = bob, his
+		}
+		a.send(proto.TLeave, proto.Leave{Room: room})
+		var got []string
+		for _, item := range a.catchUp(room) {
+			got = append(got, string(item.Data))
+		}
+		if found, _ := move(t, "GET", file(room), ticket, nil); found != status || !slices.Equal(got, want) {
+			t.Errorf("%s has %q, and its file has status %d", room, got, found)
+		}
+	}
+	limit := func(bytes int64) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.backlog.inAll = bytes
+	}
+	word := proto.Send{Room: "old", Data: []byte("over there"), Keep: true, Alone: true}
+	bob.send(proto.TSend, word) // who isn't in that room
+	has("other", http.StatusOK, "hi", "hi")
+	limit(0) // the node won't take it
+	alice.send(proto.TSend, word)
+	has("old", http.StatusOK, "hi", "hi")
+	limit(1 << 20)
+	alice.send(proto.TSend, word)
+	has("old", http.StatusNotFound, "over there")
+	has("other", http.StatusOK, "hi", "hi")
 }
 
 // Someone who asks for a piece many times over, on many connections, and doesn't

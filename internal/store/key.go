@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/piheta/sept/internal/invite"
 )
@@ -76,7 +77,8 @@ func (s *Store) handing(server, other string) (*invite.Keys, error) {
 	return keys.Handing(server)
 }
 
-// rekey applies an entry with a new key.
+// rekey applies an entry with a new key. If that removes us, it deletes what we have
+// of the server.
 func (s *Store) rekey(tx *sql.Tx, server string, e Entry) error {
 	found, err := s.servers(tx, `WHERE id = ? AND owner = ?`, server, e.Author)
 	if err != nil || len(found) == 0 {
@@ -89,7 +91,8 @@ func (s *Store) rekey(tx *sql.Tx, server string, e Entry) error {
 	if e.Key.Replaces(key) {
 		key = invite.Key{N: e.Key.N, At: e.Key.At, Sig: e.Key.Sig}
 	}
-	if _, removed := e.Key.Removed[me]; removed {
+	_, removed := e.Key.Removed[me]
+	if removed {
 		key.Secret = nil
 	} else if len(key.Secret) == 0 { // an invite may have given it to us already
 		if keys, err := s.handing(server, e.Author); err == nil {
@@ -99,8 +102,9 @@ func (s *Store) rekey(tx *sql.Tx, server string, e Entry) error {
 			key.Secret = nil
 		}
 	}
-	// If it was an invite, this is the word that was missing.
-	if _, err := tx.Exec(`UPDATE left_rooms SET word = ? WHERE server = ? AND word = ''`, e.ID, server); err != nil {
+	// If it was an invite, this is the word that was missing. The other rooms are told
+	// again, as nothing else may stay there now, see Left.Alone.
+	if _, err := tx.Exec(`UPDATE left_rooms SET word = iif(word = '', ?, word), told = 0 WHERE server = ?`, e.ID, server); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE members SET until = NULL WHERE server = ?`, server); err != nil {
@@ -111,7 +115,25 @@ func (s *Store) rekey(tx *sql.Tx, server string, e Entry) error {
 			return err
 		}
 	}
+	if removed {
+		if err := s.wipe(tx, server); err != nil {
+			return err
+		}
+	}
 	return s.useKey(tx, old, key, e)
+}
+
+// wipe deletes what we have of a server that we were removed from. Its name stays, to
+// say so, and its first secret, for an invite back. That we got no copy of a new key is
+// no reason for this: the owner may just not know us.
+func (s *Store) wipe(tx *sql.Tx, server string) error {
+	for _, table := range []string{"entries", "channels", "messages", "revisions", "reactions", "profiles", "server_parts", "reads", "left_nodes"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE server = ?`, server); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(`DELETE FROM members WHERE server = ? AND key <> ?`, server, s.id.Key())
+	return err
 }
 
 // remove takes a member out of a server, and what they wrote after until.
@@ -162,17 +184,22 @@ func (s *Store) Adopt(server string, key invite.Key) (news bool, err error) {
 		if err != nil || len(found) == 0 {
 			return err
 		}
-		old := found[0]
-		switch {
-		case key.Replaces(old.Key):
-			// They may have let us in again. If not, the entry with this key says so.
+		old, newer := found[0], key.Replaces(found[0].Key)
+		if !newer && (old.Key.Replaces(key) || !old.Out()) {
+			return nil
+		}
+		if old.Removed {
+			if !newer {
+				return ErrRemoved
+			}
+			// They may have let us in again. If not, the entry with this key says so. This is
+			// like joining: what others wrote until now doesn't count as unread.
 			if _, err := tx.Exec(`UPDATE members SET until = NULL WHERE server = ? AND key = ?`, server, s.id.Key()); err != nil {
 				return err
 			}
-		case old.Key.Replaces(key) || !old.Out():
-			return nil
-		case old.Removed:
-			return ErrRemoved
+			if _, err := tx.Exec(`UPDATE servers SET joined_at = ? WHERE id = ?`, time.Now().UnixMilli(), server); err != nil {
+				return err
+			}
 		}
 		news = true
 		return s.useKey(tx, old, key, Entry{SentAt: key.At})

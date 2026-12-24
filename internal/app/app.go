@@ -220,6 +220,9 @@ func (a *App) attach(id string) error {
 		told: map[string]bool{},
 	}
 	a.servers[id] = v
+	if s.Removed {
+		a.cleanUp(id) // in case we quit before that was done
+	}
 	a.enter(v)
 	return nil
 }
@@ -551,14 +554,14 @@ func (a *App) JoinServer(text string) (string, error) {
 // rejoin takes from an invite what we don't know yet about a server that we joined
 // before: its key, and where it moved to.
 func (a *App) rejoin(s *server, key *invite.Key, move []store.Signed) error {
+	var newer bool
+	var err error
+	if key != nil { // before the move, which someone who was removed doesn't take
+		newer, err = a.store.Adopt(s.ID, *key)
+	}
 	_, news := a.accept(s, move, false)
 	if len(news) > 0 {
 		a.spread(s, news, "")
-	}
-	var newer bool
-	var err error
-	if key != nil {
-		newer, err = a.store.Adopt(s.ID, *key)
 	}
 	a.follow(s)
 	switch {
@@ -609,17 +612,23 @@ func (a *App) LeaveServer(id string) error {
 func (a *App) drop(s *server) {
 	a.hangUp(s, "You left the server.")
 	a.quit(s)
+	a.cleanUp(s.ID)
+	delete(a.servers, s.ID)
+	a.partWays()
+	a.touch()
+	a.release(s.link)
+}
+
+// cleanUp removes what is left on the disk of a server that the store has nothing of
+// any more. Expects a.mu.
+func (a *App) cleanUp(server string) {
 	if err := a.store.Scrub(); err != nil {
 		slog.Error("clean up the database", "error", err)
 	}
-	if err := os.RemoveAll(filepath.Join(a.files.dir, s.ID)); err != nil {
+	if err := os.RemoveAll(filepath.Join(a.files.dir, server)); err != nil {
 		slog.Error("remove files", "error", err)
 	}
-	delete(a.servers, s.ID)
-	a.partWays()
 	a.tidy()
-	a.touch()
-	a.release(s.link)
 }
 
 // hangUp ends the call we are in, if it is in this server.

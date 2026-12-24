@@ -573,8 +573,10 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 	if p.Knock != nil && s.Peer == "" {
 		a.knockedAt(s, *p.Knock) // stored ones come from nobody in particular
 	}
-	if !ok {
-		return // history, or from someone who can't prove to be a member
+	if !ok || (!isNear && !s.caughtUp) {
+		// History, or from someone who can't prove to be a member. Or the server may have
+		// left them behind in this room, and we haven't read about it yet.
+		return
 	}
 	if p.Signal != nil {
 		a.signalled(s, key, *p.Signal)
