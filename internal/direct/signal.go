@@ -15,7 +15,8 @@ const (
 	Answer = "answer" // and here I am
 )
 
-const signalContext = "sept-direct-v1"
+// Apps up to 0.6 use v1. They don't know about new keys, see proto.Version.
+const signalContext = "sept-direct-v2"
 
 // Signal is what two people tell each other to get connected. It can take any
 // way there is, through a node or someone else, because it is signed. Nobody on

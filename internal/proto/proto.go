@@ -15,6 +15,15 @@ import (
 // DefaultPort is where nodes listen: HTTP/WebSocket on TCP, media on UDP.
 const DefaultPort = 7378
 
+// Version goes up when older apps can't keep up with newer ones any more. A node
+// turns away apps that are older than itself, and tells the others how new it is.
+//
+//	1: servers can get a new key. Apps up to 0.6 would stay behind and not notice.
+const Version = 1
+
+// TooOld is the code that a node closes the connection to an older app with.
+const TooOld = 4000
+
 // MaxFrame is the largest WebSocket message either side accepts.
 const MaxFrame = 1 << 20
 
@@ -76,7 +85,8 @@ type Hello struct {
 }
 
 type Auth struct {
-	Key string `json:"key"`
+	Version int    `json:"version"`
+	Key     string `json:"key"`
 	// Host is the address the app thinks it is connected to.
 	Host string `json:"host"`
 	// Instance is random per connection that should stay open. When an app
@@ -95,6 +105,7 @@ func AuthMessage(host string, nonce []byte) []byte {
 const NonceSize = ed25519.SeedSize
 
 type Ready struct {
+	Version int    `json:"version"`
 	Session string `json:"session"`
 	// Storage identifies the node's database. Positions in it mean nothing in
 	// another one.

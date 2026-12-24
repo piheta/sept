@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
@@ -407,16 +412,50 @@ func TestNewToken(t *testing.T) {
 	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
 	server := must(alice.CreateServer("Den", "one@"+n.addr))(t)
 	joinBy(t, alice, bob, server)
+	bob.TooOld = func() { t.Error("an update doesn't help here") }
 	n.stop()
 	n.token = "two"
 	n.start()
+	eventually(t, "Bob sees why", func() bool { return strings.Contains(bob.state(server).Refused, "access token") })
 	alice.move(server, n)
 	eventually(t, "Alice is back", func() bool { return alice.isOn(server, n) })
 	must(bob.JoinServer(must(alice.Invite(server))(t)))(t)
-	eventually(t, "Bob is back", func() bool { return bob.isOn(server, n) })
+	eventually(t, "Bob is back", func() bool { return bob.isOn(server, n) && bob.state(server).Refused == "" })
 	if left := must(alice.store.Uninformed())(t); len(left) > 0 {
 		t.Errorf("looks for members in %v", left)
 	}
+}
+
+// A node that needs a newer Sept than this one tells us so.
+func TestTooOldForNode(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	var visits, called atomic.Int32
+	alice.TooOld = func() { called.Add(1) }
+	server := must(alice.CreateServer("Den", n.addr))(t)
+	inv := must(alice.Invite(server))(t)
+	n.stop()
+	newer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ws, err := websocket.Accept(w, r, nil); err == nil {
+			visits.Add(1)
+			ws.Close(proto.TooOld, "this version of Sept is too old, update it")
+		}
+	}))
+	newer.Listener.Close()
+	newer.Listener = must(net.Listen("tcp", n.addr))(t)
+	newer.Start()
+	defer newer.Close()
+	eventually(t, "Alice sees why", func() bool { return strings.Contains(alice.state(server).Refused, "too old, update it") })
+	if _, err := bob.JoinServer(inv); err == nil || !strings.Contains(err.Error(), "too old, update it") {
+		t.Errorf("Bob is told: %v", err)
+	}
+	eventually(t, "Alice tries again", func() bool { return visits.Load() > 2 })
+	if n := called.Load(); n != 1 {
+		t.Errorf("called for an update %d times", n)
+	}
+	newer.Close()
+	n.start()
+	eventually(t, "the older node lets her in", func() bool { return alice.isOn(server, n) && alice.state(server).Refused == "" })
 }
 
 // A node that only got a new address has everything already.

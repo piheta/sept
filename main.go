@@ -131,6 +131,7 @@ func main() {
 	pages.Handle("/files/", core)
 	pages.Handle("/pictures/", core)
 
+	core.TooOld = func() { _ = updates.Check() }
 	core.AskWhere = func(name string) (string, error) {
 		ask := application.Get().Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(window)
 		if ext := filepath.Ext(name); runtime.GOOS == "windows" && extension.MatchString(ext) {

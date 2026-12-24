@@ -85,6 +85,8 @@ export interface Server {
   online: boolean;
   /** True while connected to the node. */
   nodeUp: boolean;
+  /** Why the node doesn't let us in, or "". */
+  refused: string;
   /** False while the node is too old to carry cameras. */
   cameras: boolean;
   channels: Channel[];

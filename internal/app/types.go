@@ -72,6 +72,7 @@ type Server struct {
 	Owner    bool      `json:"owner"`
 	Online   bool      `json:"online"`
 	NodeUp   bool      `json:"nodeUp"`
+	Refused  string    `json:"refused"` // why the node doesn't let us in, or ""
 	Cameras  bool      `json:"cameras"` // false while the node is too old to carry them
 	Channels []Channel `json:"channels"`
 	Members  []Member  `json:"members"`

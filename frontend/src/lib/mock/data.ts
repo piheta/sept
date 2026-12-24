@@ -351,7 +351,10 @@ messages.set("off-general", [
 ]);
 messages.set("fresh-general", []);
 
-type Plain = Omit<Server, "peer" | "request" | "asks" | "latest" | "icon" | "cameras"> & {
+type Plain = Omit<
+  Server,
+  "peer" | "request" | "asks" | "latest" | "icon" | "refused" | "cameras"
+> & {
   icon?: string;
 };
 
@@ -449,6 +452,7 @@ const servers: Server[] = (<Plain[]>[
   request: false,
   asks: "",
   latest: 0,
+  refused: "",
   cameras: true,
 }));
 
@@ -466,6 +470,7 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     owner: false,
     online: true,
     nodeUp: true,
+    refused: "",
     cameras: true,
     channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
     members: who === "piheta" ? [member(who)] : [member("piheta"), member(who, who !== "sindre")],

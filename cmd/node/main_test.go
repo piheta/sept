@@ -135,7 +135,7 @@ func online(t *testing.T, address string) *client.Conn {
 	up := make(chan struct{}, 10)
 	c := &client.Conn{
 		Address: address, ID: newIdentity(t), OnOnline: func(proto.Ready) { up <- struct{}{} },
-		OnFrame: func(proto.Frame) {}, OnOffline: func() {},
+		OnFrame: func(proto.Frame) {}, OnOffline: func() {}, OnRefused: func(*client.Refused) {},
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
