@@ -163,7 +163,7 @@ type Server struct {
 	Owner  string
 	Secret []byte     // the first, see invite.Key
 	Key    invite.Key // the one it uses now
-	// Removed means that the owner removed us.
+	// Removed means that the owner removed us. Nothing else of the server is left here.
 	Removed bool
 	// Cursor is how far we have read what the node stored, and Storage says in
 	// which of its databases.
@@ -403,8 +403,8 @@ func (s *Store) Append(server string, e Entry) (Signed, error) {
 }
 
 // Receive verifies and applies an entry from another member. The entry is
-// returned with fresh = false if we already had it, or if its author had been
-// removed when they wrote it.
+// returned with fresh = false if we already had it, if its author had been
+// removed when they wrote it, or if we are.
 func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err error) {
 	if e, err = open(server, signed); err != nil {
 		return e, false, err
@@ -414,8 +414,8 @@ func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err 
 	}
 	err = s.tx(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`INSERT OR IGNORE INTO entries (server, id, author, at, body, sig) SELECT ?1, ?2, ?3, ?4, ?5, ?6
-			WHERE NOT EXISTS (SELECT 1 FROM members WHERE server = ?1 AND key = ?3 AND until < ?4)`,
-			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig)
+			WHERE NOT EXISTS (SELECT 1 FROM members WHERE server = ?1 AND (key = ?3 AND until < ?4 OR key = ?7 AND until IS NOT NULL))`,
+			server, e.ID, e.Author, e.SentAt, signed.Body, signed.Sig, s.id.Key())
 		if err != nil {
 			return err
 		}

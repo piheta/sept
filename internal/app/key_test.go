@@ -3,11 +3,13 @@ package app
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/piheta/sept/internal/client"
+	"github.com/piheta/sept/internal/direct"
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
 	"github.com/piheta/sept/internal/sfu"
@@ -101,6 +104,7 @@ type lurker struct {
 	ready   bool
 	packets []packet
 	members []string
+	also    func(f proto.Frame) // what else it does with frames
 }
 
 func (a *testApp) lurk(node *testNode, inv string) *lurker {
@@ -153,6 +157,9 @@ func (l *lurker) note(f proto.Frame) {
 			l.packets = append(l.packets, p)
 		}
 	}
+	if l.also != nil {
+		l.also(f)
+	}
 }
 
 func (l *lurker) texts() (out []string) {
@@ -177,8 +184,39 @@ func (l *lurker) with() []string {
 }
 
 func (l *lurker) say(p packet) {
-	data, _ := json.Marshal(p)
-	l.Send(proto.TSend, proto.Send{Room: l.keys.Room(), Data: l.keys.Seal(data), Keep: true})
+	l.Send(proto.TSend, proto.Send{Room: l.keys.Room(), Data: seal(l.keys, p), Keep: true})
+}
+
+// ask asks someone for all they have as soon as they come, and offers them a direct
+// connection.
+func (l *lurker) ask(server, key string, offer direct.Signal) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	asked := map[string]bool{}
+	tell := func(to string, p packet) {
+		l.Send(proto.TSend, proto.Send{Room: l.keys.Room(), To: to, Data: seal(l.keys, p)})
+	}
+	l.also = func(f proto.Frame) {
+		switch f.Type {
+		case proto.TMembers:
+			var d proto.Members
+			json.Unmarshal(f.Data, &d)
+			for _, m := range d.Members {
+				if m.Key == key && !asked[m.Session] {
+					asked[m.Session] = true
+					signal := offer.Sign(l.ID, server)
+					tell(m.Session, packet{Digest: bytes.Repeat([]byte{1}, store.DigestSize), Signal: &signal})
+				}
+			}
+		case proto.TMessage:
+			var d proto.Message
+			json.Unmarshal(f.Data, &d)
+			var p packet
+			if data, err := l.keys.Open(d.Data); err == nil && json.Unmarshal(data, &p) == nil && len(p.IDs) > 0 {
+				tell(d.From, packet{Want: p.IDs})
+			}
+		}
+	}
 }
 
 // Bob is online when Alice removes Mallory, and Carol comes back later.
@@ -197,6 +235,16 @@ func TestRemovingSomeone(t *testing.T) {
 	eventually(t, "everyone has everything", func() bool {
 		return !slices.ContainsFunc([]*testApp{alice, bob, carol, mallory}, func(a *testApp) bool { return len(a.texts(server)) != 5 }) && bob.sent(server)
 	})
+	mallory.fetched(server)
+	// What Mallory has elsewhere has to stay.
+	other := den(t, n, mallory)
+	eventually(t, "connected", func() bool { return mallory.state(other).NodeUp })
+	mallory.sendFile(other, []byte("nobody else's business"))
+	chat := must(mallory.OpenChat(bob.id.Key()))(t)
+	mallory.write(chat, "between us")
+	if got := mallory.kept(); len(got) != 3 {
+		t.Fatalf("Mallory has the files %q", got)
+	}
 	spy := mallory.lurk(n, before) // which doesn't go when it should
 	had := spy.texts()
 	carol.shutdown()
@@ -209,6 +257,15 @@ func TestRemovingSomeone(t *testing.T) {
 	eventually(t, "Mallory's app stops", func() bool { return mallory.state(server).Out == "removed" })
 	if s := mallory.state(server); s.Online || s.NodeUp || s.Asks != "" {
 		t.Errorf("Mallory is still connected: %+v", s)
+	}
+	if s := mallory.state(server); s.Name != "Den" || len(s.Channels)+len(s.Members) > 0 || mallory.entries(server) > 0 {
+		t.Errorf("Mallory's app still has %d entries, and %+v", mallory.entries(server), s)
+	}
+	eventually(t, "the files are gone", func() bool {
+		return slices.Equal(mallory.kept(), []string{mallory.files.path(other, mallory.last(other).Files[0].ID)})
+	})
+	if got := mallory.chatTexts(chat); !slices.Equal(got, []string{"between us"}) {
+		t.Errorf("Mallory's chat with Bob has %q", got)
 	}
 	if err := mallory.Send(server, "general", "hello?", "", nil); !errors.Is(err, errOut) {
 		t.Errorf("Mallory could write: %v", err)
@@ -267,6 +324,9 @@ func TestRemovingSomeone(t *testing.T) {
 	}
 	must(mallory.JoinServer(fresh))(t)
 	eventually(t, "Mallory's app stops again", func() bool { return mallory.state(server).Out == "removed" })
+	if got := mallory.entries(server); got > 0 {
+		t.Errorf("Mallory's app has %d entries of the new room", got)
+	}
 
 	// A changed one does, but not without being seen.
 	if dave.state(server).Removed[0].Online {
@@ -402,9 +462,9 @@ func TestWritingDuringRemoval(t *testing.T) {
 	}
 }
 
-// Someone is let in again.
+// Someone is let in again, after the server moved to another node.
 func TestLettingBackIn(t *testing.T) {
-	n := startNode(t, "")
+	n, next := startNode(t, ""), startNode(t, "")
 	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
 	server := den(t, n, alice, bob, mallory)
 	mallory.say(server, "before")
@@ -419,19 +479,156 @@ func TestLettingBackIn(t *testing.T) {
 		t.Errorf("Alice sees %+v removed", got)
 	}
 
+	alice.move(server, next)
+	eventually(t, "they moved", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
 	if err := alice.NewKey(server, nil); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a new key", func() bool { return together(server, 2, alice, bob) })
 	must(mallory.JoinServer(must(alice.Invite(server))(t)))(t)
-	eventually(t, "Mallory is back", func() bool { return together(server, 2, alice, bob, mallory) })
+	eventually(t, "Mallory is back", func() bool { return together(server, 2, alice, bob, mallory) && mallory.isOn(server, next) })
 	mallory.say(server, "after")
-	want := []string{"before", "a file", "without you", "after"}
+	want := []string{"before", "a file", "without you", "after"} // also what Mallory wrote and their app deleted
 	eventually(t, "everyone has everything", func() bool {
 		return slices.Equal(alice.texts(server), want) && slices.Equal(bob.texts(server), want) && slices.Equal(mallory.texts(server), want)
 	})
 	if len(alice.state(server).Removed) > 0 || !bob.knows(server, mallory) || mallory.state(server).Out != "" {
 		t.Error("Mallory still counts as removed")
+	}
+	// Only who sent a file puts it on a node again, and Mallory's app deleted it.
+	for _, m := range must(mallory.Messages(server, mallory.general(server), "", 10))(t) {
+		if len(m.Files) == 0 {
+			continue
+		}
+		if err := mallory.FetchFile(server, m.ID, 0); !errors.Is(err, client.ErrGone) {
+			t.Errorf("Mallory's file: %v", err)
+		}
+	}
+}
+
+// Mallory and Carol are away while the others talk, and then remove Mallory.
+func TestHistoryAfterRemoval(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, carol, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol"), startApp(t, "Mallory")
+	server := den(t, n, alice, bob, carol, mallory)
+	before := must(alice.Invite(server))(t)
+	bob.sendFile(server, []byte("a picture"))
+	eventually(t, "everyone has it", func() bool {
+		return !slices.ContainsFunc([]*testApp{alice, carol, mallory}, func(a *testApp) bool { return len(a.texts(server)) != 1 })
+	})
+	carol.shutdown()
+	key := mallory.id.Key()
+	mallory.shutdown()
+	alice.say(server, "should Mallory go?")
+	bob.say(server, "yes, please")
+	eventually(t, "they agree", func() bool { return len(alice.texts(server)) == 3 && bob.sent(server) })
+	if err := alice.NewKey(server, []string{key}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "they moved on", func() bool { return together(server, 1, alice, bob) && alice.sent(server) && bob.sent(server) })
+	eventually(t, "the word is there", alice.informed)
+	alice.shutdown()
+	bob.shutdown()
+
+	pieces := nodePieces(t, n, `SELECT count(*) FROM pieces WHERE room = ?`, server)
+	if words := n.stored(server); words == 0 || words > 2 || pieces > 0 {
+		t.Errorf("the old room still has %d payloads and %d pieces of files", words, pieces)
+	}
+	erin := startApp(t, "Erin")
+	must(erin.JoinServer(before))(t)
+	eventually(t, "Erin hears that there is a new key", func() bool { return erin.state(server).Out == "key" })
+	if got := erin.texts(server); len(got) > 0 {
+		t.Errorf("Erin reads %q with the old invite", got)
+	}
+
+	mallory.start()
+	eventually(t, "Mallory's app stops, and nothing is left on their disk", func() bool {
+		return mallory.state(server).Out == "removed" && mallory.onDisk("should Mallory go?")+mallory.onDisk("a file") == 0
+	})
+	// As if it had quit before the files were gone.
+	path := mallory.files.path(server, "x")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte("a picture"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	mallory.shutdown()
+	mallory.start()
+	if got := mallory.kept(); len(got) > 0 {
+		t.Errorf("after another start, Mallory has the files %q", got)
+	}
+
+	carol.start()
+	eventually(t, "Carol gets everything, with nobody there", func() bool {
+		return carol.keyOf(server).N == 1 && len(carol.texts(server)) == 3
+	})
+}
+
+// Mallory deletes the word that tells where everyone went. Carol comes back and stays
+// in the old room, until Alice's app comes by the next day.
+func TestDeletedWord(t *testing.T) {
+	n := startNode(t, "")
+	alice, carol, mallory := startApp(t, "Alice"), startApp(t, "Carol"), startApp(t, "Mallory")
+	server := den(t, n, alice, carol, mallory)
+	before := must(alice.Invite(server))(t)
+	carol.shutdown()
+	alice.newKey(server, mallory)
+	eventually(t, "the word is there", alice.informed)
+	spy := mallory.lurk(n, before)
+	if err := client.Leave(t.Context(), n.addr, mallory.id, server, []byte("nothing"), true); err != nil {
+		t.Fatal(err)
+	}
+
+	carol.start()
+	carol.say(server, "anyone here?")
+	eventually(t, "only Mallory reads it", func() bool { return slices.Equal(spy.texts(), []string{"anyone here?"}) })
+	db := must(sql.Open("sqlite3", "file:"+filepath.Join(alice.dir, "sept.db")+"?_pragma=busy_timeout(10000)"))(t)
+	defer db.Close()
+	must(db.Exec(`UPDATE left_rooms SET told = told - ?`, 25*time.Hour.Milliseconds()))(t)
+	alice.moved <- struct{}{}
+	eventually(t, "Carol comes along", func() bool { return together(server, 1, alice, carol) })
+	eventually(t, "with what she wrote", func() bool { return slices.Equal(alice.texts(server), []string{"anyone here?"}) })
+}
+
+// Someone found an old invite, and waits in the old room for members who don't know
+// yet. They ask as soon as Carol is there. It can take a while until she gets to the
+// word: a node may have a lot for her in other servers first. Here it is in this one.
+func TestAskingInTheOldRoom(t *testing.T) {
+	n := startNode(t, "")
+	alice, carol, mallory := startApp(t, "Alice"), startApp(t, "Carol"), startApp(t, "Mallory")
+	if mallory.id.Key() > carol.id.Key() {
+		mallory, carol = carol, mallory // because the lower key offers
+	}
+	server := den(t, n, alice, carol)
+	leaked := must(alice.Invite(server))(t)
+	carol.goDirect()
+	carol.say(server, "told in confidence")
+	eventually(t, "Alice has it", func() bool { return len(alice.texts(server)) == 1 && carol.sent(server) })
+	key := carol.id.Key()
+	carol.shutdown()
+	alice.newKey(server)
+	eventually(t, "the word is there", alice.informed)
+	alice.shutdown()
+	db := must(sql.Open("sqlite3", "file:"+filepath.Join(n.dir, "node.db")+"?_pragma=busy_timeout(10000)"))(t)
+	defer db.Close()
+	must(db.Exec(`UPDATE payloads SET n = n + 100 WHERE room = ?`, server))(t)
+	for range 40 {
+		must(db.Exec(`INSERT INTO payloads (n, room, at, data) SELECT min(n) - 1, room, at, randomblob(400000) FROM payloads WHERE room = ?`, server))(t)
+	}
+
+	ear := must(net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}))(t)
+	defer ear.Close()
+	spy := mallory.lurk(n, leaked)
+	spy.ask(server, key, direct.Signal{
+		Kind: direct.Offer, ID: "x", To: key, At: time.Now().UnixMilli(),
+		Params: direct.Params{User: "u", Pass: "p", Print: make([]byte, 32), Addrs: []string{ear.LocalAddr().String()}},
+	})
+	carol.start()
+	eventually(t, "Carol comes along", func() bool { return carol.keyOf(server).N == 1 })
+	ear.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, _, err := ear.ReadFrom(make([]byte, 2000)); err == nil {
+		t.Error("Carol told Mallory where she is")
+	}
+	if got := spy.texts(); len(got) > 0 {
+		t.Errorf("Carol told Mallory %q", got)
 	}
 }
 

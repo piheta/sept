@@ -80,8 +80,9 @@ func Check(ctx context.Context, address string, id *identity.Identity) error {
 	return ws.Close(websocket.StatusNormalClosure, "")
 }
 
-// Leave stores a payload in a room on a node that we don't stay connected to.
-func Leave(ctx context.Context, address string, id *identity.Identity, room string, data []byte) error {
+// Leave stores a payload in a room on a node that we don't stay connected to, and with
+// alone in the place of everything that is stored there.
+func Leave(ctx context.Context, address string, id *identity.Identity, room string, data []byte, alone bool) error {
 	ws, _, err := dial(ctx, address, id, rand.Text())
 	if err != nil {
 		return err
@@ -94,7 +95,7 @@ func Leave(ctx context.Context, address string, id *identity.Identity, room stri
 	if err := writeFrame(ctx, ws, proto.TJoin, join); err != nil {
 		return err
 	}
-	if err := writeFrame(ctx, ws, proto.TSend, proto.Send{Room: room, Data: data, Keep: true}); err != nil {
+	if err := writeFrame(ctx, ws, proto.TSend, proto.Send{Room: room, Data: data, Keep: true, Alone: alone}); err != nil {
 		return err
 	}
 	for {

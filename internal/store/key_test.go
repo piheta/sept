@@ -78,7 +78,7 @@ func anotherCopy(t *testing.T, s *Store, owner string) *Store {
 	return other
 }
 
-// rowsOf counts what each table has of a server.
+// rowsOf counts what each table has of a server, also those that are added later.
 func rowsOf(t *testing.T, s *Store, server string) map[string]int {
 	t.Helper()
 	rows, err := s.db.Query(`SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'server' WHERE m.type = 'table'`)
@@ -93,9 +93,7 @@ func rowsOf(t *testing.T, s *Store, server string) map[string]int {
 		if err := errors.Join(rows.Scan(&table), s.db.QueryRow(`SELECT count(*) FROM `+table+` WHERE server = ?`, server).Scan(&n)); err != nil {
 			t.Fatal(err)
 		}
-		if n > 0 {
-			out[table] = n
-		}
+		out[table] = n
 	}
 	return out
 }
@@ -197,8 +195,8 @@ func TestNewKey(t *testing.T) {
 	if a.N != 1 || !reflect.DeepEqual(a, b) || !a.Valid(server, owner) || bytes.Equal(a.Secret, first.Secret) {
 		t.Errorf("Alice has %+v, Bob has %+v", a, b)
 	}
-	if m.N != 1 || m.Secret != nil {
-		t.Errorf("Mallory has %+v", m)
+	if m.N != 1 || m.Secret != nil || len(page(t, mallory)) > 0 {
+		t.Errorf("Mallory has %+v and %d messages", m, len(page(t, mallory)))
 	}
 	if v, err := bob.Server(server); err != nil || v.Storage != "" || v.Cursor != 0 {
 		t.Errorf("Bob reads the new room from %d in %q (%v)", v.Cursor, v.Storage, err)
@@ -459,6 +457,135 @@ func TestOwnerWithInvite(t *testing.T) {
 	left, err2 := old.Uninformed()
 	if err := errors.Join(err, err2); err != nil || len(want) != 1 || !reflect.DeepEqual(left, want) {
 		t.Errorf("wants to leave %v, and the other copy %v (%v)", left, want, err)
+	}
+}
+
+// Whoever is removed keeps nothing of the server, and everything else.
+func TestRemovedKeepsNothing(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	owner := alice.id.Key()
+	bob, dave := newStore(t, "Bob", owner), newStore(t, "Dave", owner) // whom Alice never heard of
+	hello := add(t, alice, text("Alice", "hello"))
+	log := []Signed{
+		hello,
+		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
+		add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 20, 20)}),
+		add(t, bob, text("Bob", "hi")),
+		add(t, bob, Entry{Kind: KindEdit, Target: hello.ID(server), Text: "not Bob's to edit"}),
+		add(t, bob, Entry{Kind: KindReact, Target: hello.ID(server), Emote: "KEKW"}),
+		add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartPicture, Data: picture(t, 10, 10)}),
+	}
+	for _, s := range []*Store{alice, bob, dave} {
+		receive(t, s, log...)
+		if err := s.MarkRead(server, "general"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bob.AddServer(Server{ID: "other", Name: "Other", Node: "localhost:7378", Owner: owner, Secret: []byte("y")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.Append("other", text("Bob", "elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.db.Exec(`INSERT INTO left_nodes (server, node, at) VALUES (?, 'old.example:443', 1)`, server); err != nil {
+		t.Fatal(err)
+	}
+	before, elsewhere, daves := rowsOf(t, bob, server), rowsOf(t, bob, "other"), rowsOf(t, dave, server)
+	for table, n := range before {
+		if n == 0 && table != "left_rooms" { // which only the owner has
+			t.Fatalf("Bob has nothing in %s, so this doesn't show that it goes", table)
+		}
+	}
+
+	change := add(t, alice, without(bob.id.Key()))
+	receive(t, bob, change)
+	receive(t, dave, change)
+	receive(t, bob, log...) // the same packet may have more
+	for table, n := range rowsOf(t, bob, server) {
+		if want := map[string]int{"members": 1}[table]; n != want {
+			t.Errorf("Bob has %d rows in %s, want %d", n, table, want)
+		}
+	}
+	if got := rowsOf(t, bob, "other"); !reflect.DeepEqual(got, elsewhere) {
+		t.Errorf("Bob's other server has %v, before %v", got, elsewhere)
+	}
+	if v, err := bob.Server(server); err != nil || !v.Removed || !v.Out() || v.Name != "Test" || string(v.Secret) != "x" {
+		t.Errorf("Bob's server is %+v (%v)", v, err)
+	}
+	// Dave just got no copy, and loses nothing.
+	daves["entries"]++
+	if got := rowsOf(t, dave, server); !reflect.DeepEqual(got, daves) {
+		t.Errorf("Dave has %v, before %v", got, daves)
+	}
+	if v, err := dave.Server(server); err != nil || v.Removed || !v.Out() {
+		t.Errorf("Dave's server is %+v (%v)", v, err)
+	}
+
+	// Alice lets Bob back in, who gets everything from the others, as when joining.
+	again := add(t, alice, without())
+	time.Sleep(3 * time.Millisecond)
+	if news, err := bob.Adopt(server, keyOf(t, alice)); !news || err != nil {
+		t.Fatalf("Bob's invite: %v %v", news, err)
+	}
+	receive(t, bob, append(log, change, again)...)
+	before["entries"] += 2
+	before["reads"], before["left_nodes"] = 0, 0
+	if got := rowsOf(t, bob, server); !reflect.DeepEqual(got, before) {
+		t.Errorf("Bob is back with %v, before %v", got, before)
+	}
+	if list, err := bob.Channels(server); err != nil || len(list) != 1 || list[0].Unread > 0 {
+		t.Errorf("Bob has %+v (%v)", list, err)
+	}
+}
+
+// Rooms that a server left are told where it went, again every day. Nothing else stays
+// in those with another key.
+func TestOldRooms(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	left := func() []Left {
+		t.Helper()
+		list, err := alice.Uninformed()
+		for _, l := range list {
+			err = errors.Join(err, alice.Informed(l))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	later := func(by time.Duration) {
+		t.Helper()
+		if _, err := alice.db.Exec(`UPDATE left_rooms SET at = at - ?1, told = told - ?1`, by.Milliseconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := keyOf(t, alice).Secret
+	change := add(t, alice, without())
+	if got, want := left(), []Left{{Server: server, Node: "localhost:7378", Key: first, Word: change.ID(server), Alone: true}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after a new key: %+v, want %+v", got, want)
+	}
+	if got := left(); len(got) > 0 {
+		t.Errorf("again on the same day: %+v", got)
+	}
+
+	// On another node the same key goes on, and people may still need what is there.
+	second := keyOf(t, alice).Secret
+	move := add(t, alice, movedTo("new.example:443"))
+	if got, want := left(), []Left{{Server: server, Node: "localhost:7378", Key: second, Word: move.ID(server)}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after moving: %+v, want %+v", got, want)
+	}
+	later(tellAgain + time.Minute)
+	if got := left(); len(got) != 2 {
+		t.Errorf("a day later: %+v", got)
+	}
+	// With the next key, nothing stays in any of them.
+	add(t, alice, without())
+	if got := left(); len(got) != 3 || slices.ContainsFunc(got, func(l Left) bool { return !l.Alone }) {
+		t.Errorf("after another key: %+v", got)
+	}
+	later(lookFor + time.Minute)
+	if got := left(); len(got) > 0 {
+		t.Errorf("half a year later: %+v", got)
 	}
 }
 

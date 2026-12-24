@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -427,7 +428,14 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 			return nil
 		})
 	case proto.TSend:
-		return with(f, func(d proto.Send) error { return n.relay(s, d) })
+		return with(f, func(d proto.Send) error {
+			at, err := n.relay(s, d)
+			if d.Alone && at > 0 {
+				// Not while holding n.mu, as it can take a while.
+				err = errors.Join(n.backlog.empty(d.Room, at), n.files.empty(d.Room, math.MaxInt64))
+			}
+			return err
+		})
 	case proto.TCallJoin:
 		return with(f, func(d proto.CallJoin) error {
 			if err := n.joinCall(s, d); err != nil {
@@ -592,14 +600,15 @@ func (n *Node) tidy(name string) {
 	}
 }
 
-func (n *Node) relay(s *session, d proto.Send) error {
+// relay returns the number that the payload is stored as, or 0 if it isn't.
+func (n *Node) relay(s *session, d proto.Send) (int64, error) {
 	if len(d.Data) > proto.MaxPayload {
-		return errors.New("payload too large")
+		return 0, errors.New("payload too large")
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !s.rooms[d.Room] {
-		return errors.New("not in that room")
+		return 0, errors.New("not in that room")
 	}
 	msg := proto.Message{Room: d.Room, From: s.id, Data: d.Data}
 	if d.Keep {
@@ -617,7 +626,7 @@ func (n *Node) relay(s *session, d proto.Send) error {
 			d.Keep = false
 		} else if err != nil {
 			slog.Error("store payload", "error", err)
-			return err
+			return 0, err
 		}
 	}
 	frame := encode(proto.TMessage, msg)
@@ -634,7 +643,7 @@ func (n *Node) relay(s *session, d proto.Send) error {
 	if d.Keep {
 		s.send(proto.TAck, proto.Ack{Room: d.Room, Ref: d.Ref, N: msg.N})
 	}
-	return nil
+	return msg.N, nil
 }
 
 // announceMembers and announceCalls return how many bytes they sent, which is

@@ -185,6 +185,9 @@ type Left struct {
 	Server, Node string
 	Key          []byte // the secret that it used there
 	Word         string // the id of the entry that says where it went
+	// Alone means that the server has another key now. Whoever still comes with this
+	// one is to find nothing else there.
+	Alone bool
 }
 
 // Uninformed lists the rooms in which word of where a server of ours went has to be
@@ -194,7 +197,8 @@ func (s *Store) Uninformed() ([]Left, error) {
 	if _, err := s.db.Exec(`DELETE FROM left_rooms WHERE at < ?`, now.Add(-lookFor).UnixMilli()); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT server, node, key, word FROM left_rooms WHERE word <> '' AND told < ?`,
+	rows, err := s.db.Query(`SELECT l.server, l.node, l.key, l.word, l.key IS NOT iif(v.key_n = 0, v.secret, v.key)
+		FROM left_rooms l JOIN servers v ON v.id = l.server WHERE l.word <> '' AND l.told < ?`,
 		now.Add(-tellAgain).UnixMilli())
 	if err != nil {
 		return nil, err
@@ -203,7 +207,7 @@ func (s *Store) Uninformed() ([]Left, error) {
 	var out []Left
 	for rows.Next() {
 		var l Left
-		if err := rows.Scan(&l.Server, &l.Node, &l.Key, &l.Word); err != nil {
+		if err := rows.Scan(&l.Server, &l.Node, &l.Key, &l.Word, &l.Alone); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
