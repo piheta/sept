@@ -62,9 +62,9 @@ func (a *App) shareIcon(s *server) {
 		if _, err := os.Stat(path); err != nil {
 			continue // set on another device of ours, which shares it
 		}
-		conn, f := s.link.conn, m.File
+		at, f := s.room(), m.File
 		a.running.Go(func() {
-			if err := a.giveFile(conn, s.ID, path, f); err != nil {
+			if err := a.giveFile(at, path, f); err != nil {
 				slog.Info("send icon", "server", s.Name, "error", err)
 			}
 		})

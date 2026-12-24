@@ -104,7 +104,7 @@ func (a *App) relay(s *server, to string, p packet) {
 			return
 		}
 	}
-	a.send(s, proto.TSend, proto.Send{Room: s.ID, To: to, Data: s.seal(p)})
+	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), To: to, Data: s.seal(p)})
 }
 
 func (s *server) seal(p packet) []byte { return seal(s.keys, p) }
@@ -139,13 +139,14 @@ func (a *App) flush(s *server) {
 		return
 	}
 	s.sending, s.sent = time.Now(), rows
-	a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: entries}), Keep: true, Once: s.Peer != "", Ref: rows[len(rows)-1]})
+	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: entries}), Keep: true, Once: s.Peer != "", Ref: rows[len(rows)-1]})
 }
 
 func (a *App) online(l *link, ready proto.Ready) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.storage, l.session, l.addrs, l.cameras, l.refused = ready.Storage, ready.Session, ready.Addrs, ready.Cameras, ""
+	l.version, l.storage, l.session, l.addrs, l.cameras = ready.Version, ready.Storage, ready.Session, ready.Addrs, ready.Cameras
+	l.refused = ""
 	for _, s := range a.servers {
 		if s.link == l {
 			a.enter(s)
@@ -248,16 +249,23 @@ func on[T any](a *App, l *link, f proto.Frame, room func(T) string, handle func(
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if s := a.servers[room(d)]; s != nil && s.link == l {
-		handle(s, d)
+	for _, s := range a.servers {
+		if s.link == l && s.keys.Room() == room(d) {
+			handle(s, d)
+			break
+		}
 	}
 	return nil
 }
 
 func (a *App) backlog(s *server, d proto.Backlog) {
+	at := s.room()
 	for _, item := range d.Items {
 		// A chat we only just heard of has news in its history.
 		a.receive(s, "", item.Data, s.fresh)
+		if s.room() != at {
+			return // the rest is from the room we left, maybe by someone who was removed
+		}
 		s.Cursor = item.N
 	}
 	if len(d.Items) > 0 {
@@ -557,6 +565,10 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 		if isNear {
 			a.received(s, from, key, valid, fresh)
 		}
+		if len(fresh) > 0 && slices.ContainsFunc(valid, store.Entry.Moves) {
+			a.spread(s, fresh, from) // not everyone near can hear it from the node
+			a.follow(s)
+		}
 	}
 	if p.Knock != nil && s.Peer == "" {
 		a.knockedAt(s, *p.Knock) // stored ones come from nobody in particular
@@ -647,8 +659,6 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []stor
 			}
 		case store.KindProfile, store.KindPart:
 			a.tidy() // it may have replaced a GIF
-		case store.KindNode:
-			a.running.Go(func() { a.follow(s.ID) })
 		}
 	}
 	for _, c := range channels {

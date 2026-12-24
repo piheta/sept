@@ -77,6 +77,10 @@ type Server struct {
 	Channels []Channel `json:"channels"`
 	Members  []Member  `json:"members"`
 	Calls    []Call    `json:"calls"`
+	// Removed is who the owner removed. Out says why we aren't in the server any more:
+	// "removed" if that was us, or "key" if it has a new one that we got no copy of.
+	Removed []Member `json:"removed"`
+	Out     string   `json:"out"`
 }
 
 type State struct {
@@ -187,7 +191,8 @@ type FileEvent struct {
 
 // CallEvent drives the WebRTC side of a call, which lives in the webview.
 // Type is "joined", "failed", "lost", "offer" or "answer", which are about the
-// node, or "tell", with Data from the web view of Key.
+// node, "moved" if the server got a new key and the call starts over with that, or
+// "tell", with Data from the web view of Key.
 type CallEvent struct {
 	Type   string `json:"type"`
 	Reason string `json:"reason"`

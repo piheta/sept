@@ -302,9 +302,10 @@ func (a *App) wanted() []string {
 	return out
 }
 
+// isMember tells whether someone is in a server together with us.
 func (a *App) isMember(s *server, key string) bool {
 	name, err := a.store.NameOf(s.ID, key)
-	return err == nil && name != ""
+	return err == nil && name != "" && !s.Out()
 }
 
 // connect starts a connection, with an offer of ours or an answer to theirs.
@@ -691,10 +692,10 @@ func (a *App) handlers(p *peer, ready func() bool) direct.Handlers {
 			if !ready() || len(data) == 0 || len(data) < 1+int(data[0]) {
 				return
 			}
-			room, sealed := string(data[1:1+data[0]]), data[1+data[0]:]
+			id, sealed := string(data[1:1+data[0]]), data[1+data[0]:]
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if s := a.servers[room]; s != nil && a.ctx.Err() == nil && a.peers[p.key] == p && p.link != nil {
+			if s := a.servers[id]; s != nil && a.ctx.Err() == nil && a.peers[p.key] == p && p.link != nil {
 				a.receive(s, nearby+p.key, sealed, true)
 			}
 		},
@@ -759,7 +760,7 @@ func (a *App) received(s *server, from, key string, entries []store.Entry, fresh
 	}
 	a.spread(s, fresh, from)
 	if s.caughtUp {
-		a.send(s, proto.TSend, proto.Send{Room: s.ID, Data: s.seal(packet{Entries: fresh})})
+		a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: fresh})})
 	}
 }
 
@@ -795,11 +796,11 @@ func (a *App) catchUp(s *server) {
 		a.flush(s)
 		return
 	}
-	mine, conn := new(int), s.link.conn // a pointer to a struct{} isn't unique
+	mine, at := new(int), s.room() // a pointer to a struct{} isn't unique
 	s.handing = mine
 	a.running.Go(func() {
 		for _, f := range files {
-			if err := a.giveFile(conn, s.ID, a.files.path(s.ID, f.ID()), f); err != nil {
+			if err := a.giveFile(at, a.files.path(s.ID, f.ID()), f); err != nil {
 				slog.Info("send file", "server", s.Name, "error", err)
 			}
 		}
@@ -815,7 +816,7 @@ func (a *App) catchUp(s *server) {
 // question asks someone near for a piece of a file. They seal it themselves with
 // the key of the file, which gives the same piece that the node would have.
 type question struct {
-	Room string `json:"room"`
+	Server string `json:"server"`
 	// Place is where the file is kept, see files.path.
 	Place string     `json:"place"`
 	File  store.File `json:"file"` // without the parts that don't matter here
@@ -830,7 +831,7 @@ func (a *App) handOut(p *peer, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	a.mu.Lock()
-	s := a.servers[q.Room]
+	s := a.servers[q.Server]
 	allowed := s != nil && s.near[p.key] != nil && (q.Place == s.ID || q.Place == moving)
 	a.mu.Unlock()
 	if !allowed || !fileID.MatchString(q.ID) || q.N < 0 || q.N >= store.Pieces(q.File.Size) {
@@ -858,8 +859,8 @@ func (a *App) nearSources(s *server) []*source {
 }
 
 // askNear gets a sealed piece from someone near, or returns nil.
-func askNear(ctx context.Context, sources []*source, room, place string, f store.File, n int) []byte {
-	data, _ := json.Marshal(question{Room: room, Place: place, File: store.File{Key: f.Key, Size: f.Size}, ID: f.ID(), N: n})
+func askNear(ctx context.Context, sources []*source, server, place string, f store.File, n int) []byte {
+	data, _ := json.Marshal(question{Server: server, Place: place, File: store.File{Key: f.Key, Size: f.Size}, ID: f.ID(), N: n})
 	for _, from := range sources {
 		if from.none.Load() {
 			continue

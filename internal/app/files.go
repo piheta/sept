@@ -54,7 +54,7 @@ type files struct {
 
 type upload struct {
 	server string
-	conn   *client.Conn
+	at     room // where its pieces go, if anywhere
 	file   store.File
 	out    *os.File
 	path   string
@@ -129,19 +129,19 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 		if size > store.MaxMoving {
 			return "", fmt.Errorf("GIFs can be at most %d MB", store.MaxMoving>>20)
 		}
-		return a.newUpload(moving, nil, name, kind, size, width, height)
+		return a.newUpload(moving, room{}, name, kind, size, width, height)
 	}
 	a.mu.Lock()
 	s, err := a.server(server)
 	var online bool
-	var conn *client.Conn // nil if the node is gone, see catchUp
+	var at room // empty if the node is gone, see catchUp
 	if err == nil && s.waits() {
 		err = errors.New("accept the request before you send files")
 	}
 	if err == nil {
 		online = s.reachable() || a.notes(s) // notes keep their files here
 		if s.caughtUp {
-			conn = s.link.conn
+			at = s.room()
 		}
 	}
 	a.mu.Unlock()
@@ -151,25 +151,24 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 	if !online {
 		return "", errors.New("files can only be sent while you're connected")
 	}
-	return a.newUpload(server, conn, name, kind, size, width, height)
+	return a.newUpload(server, at, name, kind, size, width, height)
 }
 
-// canWait tells whether files don't have to be on the node behind conn. Either it
-// is gone and there is someone near who can get them from us, or the server isn't
-// on it any more.
-func (a *App) canWait(server string, conn *client.Conn) bool {
+// canWait tells whether files don't have to be in a room. Either its node is gone and
+// there is someone near who can get them from us, or the server isn't there any more.
+func (a *App) canWait(server string, at room) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.servers[server]
-	return s != nil && (s.link.conn != conn || (!s.caughtUp && len(s.near) > 0))
+	return s != nil && (s.room() != at || (!s.caughtUp && len(s.near) > 0))
 }
 
-// allOn tells whether the node behind conn has all of these uploads.
-func (f *files) allOn(conn *client.Conn, ids []string) bool {
+// allIn tells whether a room has all of these uploads.
+func (f *files) allIn(at room, ids []string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, id := range ids {
-		if u := f.uploads[id]; u != nil && (u.conn != conn || u.missed.Load()) {
+		if u := f.uploads[id]; u != nil && (u.at != at || u.missed.Load()) {
 			return false
 		}
 	}
@@ -178,7 +177,7 @@ func (f *files) allOn(conn *client.Conn, ids []string) bool {
 
 // newUpload keeps the file under files/{place}, and sends it if there is a
 // connection to send it over.
-func (a *App) newUpload(place string, conn *client.Conn, name, kind string, size int64, width, height int) (string, error) {
+func (a *App) newUpload(place string, at room, name, kind string, size int64, width, height int) (string, error) {
 	key := make([]byte, chacha20poly1305.KeySize)
 	rand.Read(key)
 	out, err := a.files.create(place)
@@ -187,7 +186,7 @@ func (a *App) newUpload(place string, conn *client.Conn, name, kind string, size
 	}
 	pieces := store.Pieces(size)
 	u := &upload{
-		server: place, conn: conn, out: out, path: out.Name(), taken: make([]atomic.Bool, pieces), sent: make([]atomic.Bool, pieces),
+		server: place, at: at, out: out, path: out.Name(), taken: make([]atomic.Bool, pieces), sent: make([]atomic.Bool, pieces),
 		file: store.File{
 			Name: store.CleanFileName(name), Type: kind, Size: size, Width: width, Height: height,
 			Key: key, Hashes: make([]byte, pieces*32),
@@ -237,11 +236,11 @@ func (a *App) AddPiece(id string, n int, data string) error {
 		return err
 	}
 	sealed := seal(plain)
-	if u.conn != nil {
-		if a.canWait(u.server, u.conn) { // it may be gone, and we would try for a while
+	if u.at.conn != nil {
+		if a.canWait(u.server, u.at) { // it may be gone, and we would try for a while
 			u.missed.Store(true)
-		} else if err := u.conn.Put(u.ctx, u.server, sealed); err != nil {
-			if !a.canWait(u.server, u.conn) {
+		} else if err := u.at.conn.Put(u.ctx, u.at.id, sealed); err != nil {
+			if !a.canWait(u.server, u.at) {
 				return err
 			}
 			u.missed.Store(true)
@@ -367,10 +366,10 @@ func (a *App) fetchFile(server string, f store.File, path string) (err error) {
 		return a.ctx.Err()
 	}
 	a.mu.Lock()
-	s, err := a.server(server)
-	var conn *client.Conn
+	s, err := a.joined(server)
+	var at room
 	if err == nil {
-		conn = s.link.conn
+		at = s.room()
 	}
 	a.mu.Unlock()
 	if err != nil {
@@ -402,7 +401,7 @@ func (a *App) fetchFile(server string, f store.File, path string) (err error) {
 				sealed := askNear(ctx, sources, server, place, f, n)
 				if sealed == nil {
 					var err error
-					if sealed, err = conn.Get(ctx, server, f.PieceID(n)); err != nil {
+					if sealed, err = at.conn.Get(ctx, at.id, f.PieceID(n)); err != nil {
 						cancel(err)
 						return
 					}
@@ -460,10 +459,10 @@ func pieceOf(path string, f store.File, n int) ([]byte, error) {
 	return seal(plain), nil
 }
 
-// giveFile gives a node those pieces of a file that it lacks.
-func (a *App) giveFile(conn *client.Conn, server, path string, f store.File) error {
+// giveFile puts those pieces of a file in a room that it lacks.
+func (a *App) giveFile(at room, path string, f store.File) error {
 	for n := range store.Pieces(f.Size) {
-		if err := conn.Has(a.ctx, server, f.PieceID(n)); err == nil {
+		if err := at.conn.Has(a.ctx, at.id, f.PieceID(n)); err == nil {
 			continue
 		} else if !errors.Is(err, client.ErrGone) {
 			return err
@@ -472,7 +471,7 @@ func (a *App) giveFile(conn *client.Conn, server, path string, f store.File) err
 		if err != nil {
 			return err
 		}
-		if err := conn.Put(a.ctx, server, piece); err != nil {
+		if err := at.conn.Put(a.ctx, at.id, piece); err != nil {
 			return err
 		}
 	}
@@ -546,7 +545,7 @@ func (a *App) forget(s *server, message, author string) {
 	if err != nil || sender != author {
 		return // a message we don't have, or that isn't theirs
 	}
-	conn := s.link.conn
+	at := s.room()
 	for _, f := range list {
 		switch used, err := a.store.InUse(s.ID, f); {
 		case err != nil:
@@ -561,7 +560,7 @@ func (a *App) forget(s *server, message, author string) {
 		}
 		a.running.Go(func() {
 			for n := range store.Pieces(f.Size) {
-				if err := conn.Delete(a.ctx, s.ID, f.PieceID(n)); err != nil {
+				if err := at.conn.Delete(a.ctx, at.id, f.PieceID(n)); err != nil {
 					slog.Info("delete file from node", "error", err) // it expires anyway
 					return
 				}

@@ -112,7 +112,7 @@ func (a *App) OpenChat(key string) (string, error) {
 	if err := a.store.AddChat(v, name); err != nil {
 		return "", err
 	}
-	if err := a.attach(v); err != nil {
+	if err := a.attach(v.ID); err != nil {
 		return "", err
 	}
 	a.reachOut(a.servers[v.ID])
@@ -140,7 +140,7 @@ func (a *App) openNotes() (string, error) {
 	if err := a.store.AddChat(v, name); err != nil {
 		return "", err
 	}
-	if err := a.attach(v); err != nil {
+	if err := a.attach(v.ID); err != nil {
 		return "", err
 	}
 	a.touch()
@@ -184,11 +184,14 @@ func (a *App) admit(s *server) error {
 }
 
 // addressFor returns the address to connect to for a server or chat, or "" for a
-// request on a node that we don't use. A chat uses the address of a server that
-// the two share on its node, as only servers hear of a new token, or that of our
-// own node. That address is never stored in the chat: its Node goes into knocks,
-// and what we know about a node is nothing to tell others.
+// server we are out of, or a request on a node that we don't use. A chat uses the
+// address of a server that the two share on its node, as only servers hear of a new
+// token, or that of our own node. That address is never stored in the chat: its Node
+// goes into knocks, and what we know about a node is nothing to tell others.
 func (a *App) addressFor(v store.Server) string {
+	if v.Out() {
+		return ""
+	}
 	if v.Peer == "" {
 		return v.Node
 	}
@@ -215,8 +218,8 @@ func (a *App) addressFor(v store.Server) string {
 }
 
 // waits tells whether a chat only connects once we accept it. It has a link that
-// never does, like our notes.
-func (s *server) waits() bool { return s.Node != "" && s.link.cancel == nil }
+// never does, like our notes and servers that we are out of.
+func (s *server) waits() bool { return s.Peer != "" && s.Node != "" && s.link.cancel == nil }
 
 // asks is the node that a chat connects to only if we accept that, or "".
 func (s *server) asks() string {
@@ -231,8 +234,7 @@ func (a *App) moveChat(chat *server, node string) error {
 	if err := a.store.MoveChat(chat.ID, node); err != nil {
 		return err
 	}
-	chat.Offer = ""
-	a.running.Go(func() { a.follow(chat.ID) })
+	a.follow(chat)
 	return nil
 }
 
@@ -289,7 +291,7 @@ func (a *App) reachOut(chat *server) {
 			}
 		}
 		if p, err := a.knockFor(chat); err == nil {
-			a.send(via, proto.TSend, proto.Send{Room: via.ID, To: to, Data: via.seal(p), Keep: true, Ref: a.knockRef})
+			a.send(via, proto.TSend, proto.Send{Room: via.keys.Room(), To: to, Data: via.seal(p), Keep: true, Ref: a.knockRef})
 		}
 	}
 	for _, s := range a.servers {
@@ -362,7 +364,7 @@ func (a *App) knockedAt(s *server, k chatKnock) {
 		return
 	}
 	for _, m := range members {
-		if m.Key == a.id.Key() {
+		if m.Key == a.id.Key() || m.Removed {
 			continue
 		}
 		keys, secret, err := a.pair(m.Key)
@@ -428,7 +430,7 @@ func (a *App) answer(v store.Server, name string) {
 		slog.Error("add chat", "error", err)
 		return
 	}
-	if err := a.attach(v); err != nil {
+	if err := a.attach(v.ID); err != nil {
 		slog.Error("open chat", "error", err)
 		return
 	}
@@ -447,6 +449,6 @@ func (a *App) answer(v store.Server, name string) {
 // now that we have it. Expects a.mu.
 func (a *App) forgetDelivered(s *server) {
 	if s.Peer != "" && s.Cursor > 0 {
-		a.send(s, proto.TForget, proto.Forget{Room: s.ID, Upto: s.Cursor})
+		a.send(s, proto.TForget, proto.Forget{Room: s.keys.Room(), Upto: s.Cursor})
 	}
 }
