@@ -42,6 +42,15 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   which contains the server's secret key. There are no accounts to register:
   you are a key pair that is created on your device. The owner can give a server
   an icon and drag its channels into the order everyone sees.
+- **Removing someone** gives the server a new key. Everyone else gets it, sealed for
+  each of them, and moves along by themselves, even if they were offline for up to
+  180 days. Whoever was removed can't read what comes after, and their Sept deletes its
+  copy of the server. Invites from before stop working. The owner finds this under
+  **Members** in the menu of the server, or by clicking someone's name. Someone with Sept
+  on two computers is two people, so remove both. If you let someone back in, they get the
+  history from the others, but what they wrote while they were offline is lost.
+  **Reset invites** gives a server a new key without removing anyone, for when an invite
+  got into the wrong hands.
 - **Messages** are signed by their author, encrypted with the server's key and
   stored in a local SQLite database by every member.
 - **Files** can be up to 100 MB. Each is encrypted with a key of its own, which
@@ -93,8 +102,23 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 
 ### What to know before relying on it
 
-- Whoever has an invite can read the server, including its history. There is no
-  way yet to remove someone or to replace a leaked key.
+- Whoever has an invite can read the server, including its history, until the owner
+  resets the invites.
+- Someone who was removed keeps what they saved, and with a changed Sept their whole
+  copy. With one they can also keep a member who was offline from hearing of the new
+  key, and read what that member writes meanwhile. The owner's Sept tells them again
+  once a day, while it runs.
+- Through such a member they can even get a message or a made-up member into the server.
+  A new key goes to everyone under **Members**, so look there before you reset invites or
+  remove someone else, and remove whoever you don't know.
+- If you remove the person who runs the server's node, move the server to another node
+  first.
+- Someone who was removed still knows the access token of the node, if it has one, and can
+  use the node for other servers. A new token locks out everyone else too, until they get a
+  new invite.
+- Anyone in a server can delete what its node keeps for people who are offline, if they
+  change their Sept for that. Messages come back from the other members, but files only
+  from whoever sent them.
 - Deleted and edited messages disappear from view, but the signed originals stay
   in everyone's database. So do earlier pictures and texts of profiles.
 - With direct connections on, the members of your servers can see your IP
