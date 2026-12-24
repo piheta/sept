@@ -72,6 +72,7 @@ type Updates struct {
 	emit   func(event string, data any)
 	source source
 	place  place
+	data   *os.File // locked, see Alone
 
 	ctx     context.Context
 	stop    context.CancelFunc
@@ -83,8 +84,7 @@ type Updates struct {
 	began      time.Time
 	trial      bool // this version is new, and has to show that it works
 	shown      bool // the page is up
-	restarting bool // open the app again, with args
-	args       []string
+	restarting bool // open the app again
 	stuck      bool // Restart couldn't. Only a click tries again
 	// What Restart got ready for Finish.
 	unpacked, version string
@@ -336,8 +336,23 @@ func (u *Updates) Restart() error {
 
 // restart closes the app, for Finish to open it again. Expects u.mu.
 func (u *Updates) restart() {
-	u.restarting, u.args = true, u.Reopen() // the windows close before Finish
-	go u.Quit()                             // it waits for run
+	u.restarting = true
+	go u.Quit() // it waits for run
+}
+
+// Alone keeps every other Sept away from the data until this one ends, and has to come before
+// anything else that uses it. One that is quitting may still write there, so this waits for it.
+// If that one installed an update, this goes on as the new version.
+//
+//wails:ignore
+func (u *Updates) Alone() (err error) {
+	if u.data, err = u.place.alone(time.Minute); err != nil {
+		return err
+	}
+	if now, err := identify(u.place.app + u.place.inside); err == nil && !os.SameFile(now, u.place.self) {
+		u.place.become()
+	}
+	return nil
 }
 
 // Begin settles what the last run left behind, and has to come before the app opens its
@@ -438,7 +453,7 @@ func (u *Updates) Finish() {
 	}
 	os.Remove(u.place.file(startsFile)) // it didn't crash
 	if u.restarting {
-		if err := u.place.reopen(u.args); err != nil {
+		if err := u.place.reopen(u.Reopen()); err != nil {
 			slog.Error("open the app again", "error", err)
 		}
 	}

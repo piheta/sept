@@ -83,7 +83,7 @@ func main() {
 		Description: "Chat and calls without a central service",
 		Assets:      application.AssetOptions{Handler: pages},
 		Mac:         application.MacOptions{ActivationPolicy: policy},
-		// Two processes writing to the same log would corrupt it.
+		// A second start only shows the window of the first.
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "com.github.piheta.sept." + id,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
@@ -101,7 +101,11 @@ func main() {
 		},
 		PostShutdown: updates.Finish,
 	})
-	// From here on we are alone with the data.
+	// Wails lets the next Sept start as soon as this one begins to quit. Two of them would
+	// spoil the data.
+	if err := updates.Alone(); err != nil {
+		log.Fatal(err)
+	}
 	updates.Begin()
 	giveUp := func(err error) {
 		log.Print(err)

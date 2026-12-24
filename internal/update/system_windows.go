@@ -17,6 +17,11 @@ func trust(string) error { return nil }
 func ours(string) bool   { return true } // its folder decides
 func opens(string) bool  { return true }
 
+func lock(f *os.File) error {
+	const how = windows.LOCKFILE_EXCLUSIVE_LOCK | windows.LOCKFILE_FAIL_IMMEDIATELY
+	return windows.LockFileEx(windows.Handle(f.Fd()), how, 0, 1, 0, new(windows.Overlapped))
+}
+
 func hide(dir string) {
 	if name, err := windows.UTF16PtrFromString(dir); err == nil {
 		windows.SetFileAttributes(name, windows.FILE_ATTRIBUTE_HIDDEN)

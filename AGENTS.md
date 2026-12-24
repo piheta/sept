@@ -139,7 +139,7 @@ released, and what to keep in mind while doing it.
   - Without a tray nobody could see or end a hidden Sept, so closing quits there. Plain
     GNOME has none.
   - Wails ends the whole app when its notifications can't start, as in a Mac program
-    outside an app bundle, or on Linux without a session bus. So we start them ourselves
+    outside an app bundle, like the one of the whole-call tests. So we start them ourselves
     and go on without.
   - The number on the icon is for the Mac's Dock, the Windows taskbar, and docks on Linux
     that know Unity's signal. A closed window has no taskbar button, so the tray icon
@@ -170,8 +170,12 @@ released, and what to keep in mind while doing it.
     before stays next to it until then, in a hidden `.sept-…` folder. If the new one ends
     without that, the next start brings the old one back, and leaves the new one out until
     someone clicks **Check now** or there is a newer one. After a restart, the old version
-    watches the new one (`-watch`) and opens it again if it ends early. `-watch` goes back
-    only if the new one didn't get as far as `Begin`, because it doesn't hold the lock.
+    watches the new one (`-watch`) and opens it again if it ends early. Then it goes
+    back, unless someone quit the new one or has opened Sept again.
+  - One Sept at a time uses the data (`Alone`, and the file `lock` among them). The lock of
+    Wails only passes a second start on to the first. It opens as soon as Sept begins to
+    quit, while it still writes and installs, and there is none on Linux without a session
+    bus.
   - An app that can't open its data, or that ended early at its last two starts, looks for
     a newer version before it goes on (`Rescue`), for two minutes at most. A start counts
     as early until the page has been up for ten seconds or someone quits.
@@ -185,7 +189,7 @@ released, and what to keep in mind while doing it.
 ## Everyday commands
 
 You need Go (see `go.mod`), [Bun](https://bun.sh), and
-`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`.
+`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0`.
 
 ```bash
 wails3 dev                       # the app with live reload

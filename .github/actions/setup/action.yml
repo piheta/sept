@@ -21,7 +21,7 @@ runs:
       shell: bash
       run: |
         for i in 1 2 3; do # the network of the runners isn't always there
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 && exit
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 && exit
           sleep 10
         done
         exit 1
