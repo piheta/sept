@@ -1,17 +1,17 @@
 package update
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
-	"strings"
+	"os"
 	"time"
-
-	"github.com/wailsapp/wails/v3/pkg/updater"
-	"golang.org/x/mod/semver"
 )
 
 // Only tests change these, with -ldflags.
@@ -21,117 +21,132 @@ var (
 )
 
 // source finds and downloads releases.
-type source struct {
-	progress func(percent int)
-	client   *http.Client
-}
+type source struct{ client *http.Client }
 
-func newSource(progress func(percent int)) *source {
+func newSource() source {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 20 * time.Second
-	return &source{progress, &http.Client{Transport: transport, Timeout: time.Hour}}
+	return source{&http.Client{Transport: transport}}
 }
 
-func (s *source) Name() string { return "Sept" }
-
-// Check returns nil if there is nothing newer.
-func (s *source) Check(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
+// latest returns the signed manifest of the newest release, or nothing if there is none.
+func (s source) latest(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	body, err := s.get(ctx, home+"/latest/download/"+ManifestName)
+	res, err := s.get(ctx, "/latest/download/"+ManifestName, 0)
 	if errors.Is(err, errNotFound) {
-		return nil, nil // no release yet
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer body.Close()
-	data, err := io.ReadAll(io.LimitReader(body, 1<<20))
-	if err != nil {
-		return nil, inWords(err)
-	}
-	m, err := Open(data, Trusted())
-	if err != nil || semver.Compare("v"+m.Version, "v"+req.CurrentVersion) <= 0 {
-		return nil, err
-	}
-	// GitHub never lists a prerelease as the latest, but whoever can change
-	// releases could put one there. A stable version only updates to another.
-	if semver.Prerelease("v"+m.Version) != "" && semver.Prerelease("v"+req.CurrentVersion) == "" {
 		return nil, nil
 	}
-	f, ok := m.Files[req.Platform+"/"+req.Arch]
-	if !ok {
-		return nil, nil // not for this kind of computer
+	if err != nil {
+		return nil, err
 	}
-	return &updater.Release{
-		Version:      m.Version,
-		Artifact:     updater.Artifact{Filename: f.Name, Size: f.Size, Platform: req.Platform, Arch: req.Arch},
-		Verification: &updater.Verification{DigestAlgo: "sha256", Digest: f.SHA256},
-	}, nil
+	defer res.Body.Close()
+	return io.ReadAll(io.LimitReader(res.Body, 1<<20))
 }
 
-func (s *source) Download(ctx context.Context, r *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {
-	body, err := s.get(ctx, home+"/download/v"+r.Version+"/"+r.Artifact.Filename)
+// download completes the file at path. It goes on where an earlier attempt was cut off.
+func (s source) download(ctx context.Context, version string, f File, path string) error {
+	out, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
-	size, done, shown := r.Artifact.Size, int64(0), -1
-	in := io.LimitReader(body, size+1)
-	buf := make([]byte, 64<<10)
-	for {
-		n, err := in.Read(buf)
-		if _, err := dst.Write(buf[:n]); err != nil {
+	defer out.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, out)
+	if err != nil {
+		return err
+	}
+	if size < f.Size {
+		// A connection that died while the computer slept doesn't say so.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		alive := time.AfterFunc(silence, cancel)
+		defer alive.Stop()
+		res, err := s.get(ctx, "/download/v"+version+"/"+f.Name, size)
+		if err != nil {
 			return err
 		}
-		done += int64(n)
-		onProgress(done, size)
-		if percent := int(min(done*100/size, 100)); percent != shown {
-			shown = percent
-			s.progress(percent)
+		defer res.Body.Close()
+		if size > 0 && res.StatusCode != http.StatusPartialContent {
+			hash.Reset()
+			size = 0
+			if _, err := out.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
 		}
-		switch {
-		case err == io.EOF && done == size:
-			return nil
-		case err == io.EOF || done > size:
-			return errors.New("the download isn't complete")
-		case err != nil:
-			return inWords(err)
+		in := watched{res.Body, func() { alive.Reset(silence) }}
+		n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, f.Size-size))
+		size += n
+		if err := errors.Join(err, out.Truncate(size), out.Sync()); err != nil {
+			return err
 		}
 	}
+	if size < f.Size {
+		return errors.New("the download isn't complete")
+	}
+	if !bytes.Equal(hash.Sum(nil), f.SHA256) {
+		return errors.Join(errDamaged, out.Close(), os.Remove(path))
+	}
+	return nil
 }
 
-var errNotFound = errors.New("the update isn't there")
+// silence is how long a download may stand still.
+const silence = time.Minute
 
-func (s *source) get(ctx context.Context, url string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+type watched struct {
+	io.Reader
+	read func()
+}
+
+func (w watched) Read(b []byte) (int, error) {
+	n, err := w.Reader.Read(b)
+	w.read()
+	return n, err
+}
+
+var (
+	errNotFound = errors.New("the update isn't there")
+	errDamaged  = errors.New("the update is damaged. Sept downloads it again")
+)
+
+// get requests a file, without its first bytes if we have those.
+func (s source) get(ctx context.Context, path string, have int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, home+path, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Sept")
+	if have > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return nil, inWords(err)
+		return nil, err
 	}
-	if res.StatusCode == http.StatusOK {
-		return res.Body, nil
+	switch res.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+		return res, nil
+	case http.StatusNotFound:
+		err = errNotFound
+	default:
+		err = fmt.Errorf("the download page answered with an error (HTTP %d)", res.StatusCode)
 	}
 	res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
-		return nil, errNotFound
-	}
-	return nil, fmt.Errorf("the download page answered with an error (HTTP %d)", res.StatusCode)
+	return nil, err
 }
 
-// inWords keeps addresses and other details out of what people get to see.
-func inWords(err error) error {
+// offline tells whether it was the connection that failed.
+func offline(err error) bool {
 	var failed net.Error
-	switch {
-	case errors.Is(err, context.Canceled):
-		return err
-	case errors.As(err, &failed) && failed.Timeout():
-		return errors.New("GitHub didn't answer in time")
-	case errors.As(err, &failed), errors.Is(err, io.ErrUnexpectedEOF), strings.Contains(err.Error(), "connection reset"):
+	return errors.As(err, &failed) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.Canceled)
+}
+
+// inWords keeps addresses, paths and other details out of what people get to see.
+func inWords(err error) error {
+	for file := (*fs.PathError)(nil); errors.As(err, &file); {
+		err = file.Err // such as "no space left on device"
+	}
+	if offline(err) {
 		return errors.New("can't reach GitHub. Check your connection")
 	}
 	return err

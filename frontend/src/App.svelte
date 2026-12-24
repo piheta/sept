@@ -33,9 +33,12 @@
   const slim = $derived(collapsed || tiny);
   const shownWidth = $derived(slim ? SLIM : Math.min(width, windowWidth / 2));
 
+  const loaded = $derived(!!app.snapshot);
   $effect(() => {
     void app.start();
-    void updates.start();
+  });
+  $effect(() => {
+    if (loaded) void updates.start();
   });
 
   // Search needs the full sidebar, so a narrow one opens over the chat.

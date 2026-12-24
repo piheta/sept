@@ -1,68 +1,103 @@
-// A program without windows that updates itself, see TestUpdatingItself.
+// A program without windows that updates itself like Sept, see TestWholeUpdates.
 package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
-
-	"github.com/wailsapp/wails/v3/pkg/updater"
 
 	"github.com/piheta/sept/internal/update"
 )
 
-var version string
+var version, crashes string
 
-type host struct{ quit chan struct{} }
+var data = os.Getenv("SEPT_DATA")
 
-func (host) Emit(string, ...any) bool                              { return true }
-func (host) OnEvent(string, func(any)) func()                      { return func() {} }
-func (host) OpenWindow(updater.WindowOptions) updater.WindowHandle { return nil }
-func (h host) Quit()                                               { close(h.quit) }
+// alone keeps others with the same data out, until this process ends.
+var alone net.Listener
 
 func main() {
-	updater.HandleHelperMode()
-	if err := run(); err != nil {
-		say("failed", err.Error())
+	if len(os.Args) == 2 && os.Args[1] == "-try" {
+		update.Try(version)
+		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == "-watch" {
+		update.Watch(data, os.Args[2], os.Args[3:])
+		return
+	}
+	u := update.New(version, data, func(string, any) {})
+	if len(os.Args) == 2 && os.Args[1] == "late" { // lets another copy be first
+		time.Sleep(time.Second)
+	}
+	var err error
+	if alone, err = net.Listen("tcp", os.Getenv("SEPT_TEST_LOCK")); err != nil {
+		say("%s is second", version)
+		return
+	}
+	u.Begin()
+	if broken, _ := os.ReadFile(filepath.Join(data, "broken")); string(broken) == version {
+		say("%s can't open its data", version)
+		u.Rescue()
 		os.Exit(1)
 	}
-}
-
-// say leaves a file for the test to find.
-func say(name, text string) {
-	dir := os.Getenv("SEPT_TEST_OUT")
-	os.WriteFile(filepath.Join(dir, name+".tmp"), []byte(text), 0o600)
-	os.Rename(filepath.Join(dir, name+".tmp"), filepath.Join(dir, name))
-}
-
-func run() error {
-	say("started-"+version, "")
-	if version != "1.0.0" {
-		return nil
+	say("%s started%s", version, strings.Join(append([]string{""}, os.Args[1:]...), " "))
+	if crashes != "" {
+		if crashes == "taken" {
+			app, _ := os.Executable()
+			if bundle, _, ok := strings.Cut(app, ".app/Contents/MacOS/"); ok {
+				app = bundle + ".app"
+			}
+			os.Rename(app, filepath.Join(data, "taken"))
+		}
+		os.Exit(3)
 	}
-	h := host{make(chan struct{})}
-	u := update.New(version, func(update.Status) {})
-	if err := u.Start(updater.New(h)); err != nil {
-		return err
-	}
-	if err := u.Check(); err != nil {
-		return err
-	}
-	if s := u.Status(); s.Next != "1.1.0" || s.Fixed {
-		return fmt.Errorf("unexpected: %+v", s)
-	}
-	if err := u.Download(); err != nil {
-		return err
-	}
-	if err := u.Restart(); err != nil {
-		return err
-	}
+	quit := make(chan struct{})
+	u.Quit = sync.OnceFunc(func() { close(quit) })
+	u.Reopen = func() []string { return os.Args[1:] }
+	s := u.Shown()
+	say("%s failed: %q", version, s.Failed)
+	go func() {
+		for ; ; time.Sleep(20 * time.Millisecond) {
+			do, err := os.ReadFile(filepath.Join(data, "do"))
+			if err != nil || os.Remove(filepath.Join(data, "do")) != nil {
+				continue
+			}
+			switch string(do) {
+			case "check":
+				err := u.Check()
+				say("%s ready: %q %v", version, u.Shown().Next, err)
+			case "restart":
+				if err := u.Restart(); err != nil {
+					say("%s restart: %v", version, err)
+				}
+			case "quit":
+				u.Quit()
+			case "crash":
+				os.Exit(3)
+			}
+		}
+	}()
 	select {
-	case <-h.quit:
-	case <-time.After(10 * time.Second):
-		return fmt.Errorf("wasn't asked to quit")
+	case <-quit:
+	case <-time.After(2 * time.Minute): // the test is gone
+		return
 	}
+	// Wails closes the windows when it quits, so nobody can tell then how they were.
+	u.Reopen = func() []string { return []string{"asked", "too", "late"} }
 	u.Close()
-	return nil
+	u.Finish()
+	say("%s closed", version)
+}
+
+func say(format string, args ...any) {
+	f, err := os.OpenFile(filepath.Join(data, "said"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	fmt.Fprintf(f, format+"\n", args...)
 }

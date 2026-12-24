@@ -3,7 +3,7 @@
   import Button from "../ui/Button.svelte";
 
   const status = $derived(updates.status);
-  const checking = $derived(status?.stage === "checking");
+  const busy = $derived(status?.stage === "checking" || status?.stage === "downloading");
 </script>
 
 {#if status?.current}
@@ -15,32 +15,27 @@
           Sept can't replace itself where it is now. Move it to your own applications, or get the
           new version yourself.
         {:else if status.stage === "ready"}
-          Version {status.next} starts when you restart.
-        {:else if status.next}
-          Version {status.next} is out.
-        {:else if checking}
+          Version {status.next} is ready. It starts the next time you open Sept.
+        {:else if status.stage === "downloading"}
+          Downloading version {status.next}
+        {:else if status.stage === "checking"}
           Looking for updates
+        {:else if status.failed}
+          Version {status.failed} didn't work here, so you still have this one.
         {:else if updates.checked === "newest"}
           This is the newest version.
         {:else}
-          Looks for updates on GitHub while it is open.
+          Keeps itself up to date from GitHub.
         {/if}
       </p>
     </div>
     {#if updates.label}
-      <Button
-        look="main"
-        class="tabular-nums"
-        disabled={status.stage === "downloading"}
-        onclick={() => updates.install()}
-      >
-        {updates.label}
-      </Button>
+      <Button look="main" onclick={() => updates.install()}>{updates.label}</Button>
     {:else}
-      <Button look="main" disabled={checking} onclick={() => updates.check()}>Check now</Button>
+      <Button look="main" disabled={busy} onclick={() => updates.check()}>Check now</Button>
     {/if}
   </div>
-  {#if updates.checked === "failed" && !status.next}
+  {#if updates.checked === "failed" && !status.next && !status.failed}
     <p class="mt-1.5 text-[0.88rem] text-bad" role="alert">{updates.error}</p>
   {/if}
 {:else if status}

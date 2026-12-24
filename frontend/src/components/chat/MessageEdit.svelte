@@ -2,6 +2,7 @@
   import { app } from "../../lib/app.svelte";
   import { usePane } from "../../lib/pane";
   import { decodeMentions, encodeMentions } from "../../lib/editor";
+  import { writing } from "../../lib/drafts.svelte";
   import { backend } from "../../lib/services";
   import type { Message } from "../../lib/types";
   import Button from "../ui/Button.svelte";
@@ -15,6 +16,7 @@
   // Later changes to the message must not overwrite what is being typed.
   // svelte-ignore state_referenced_locally
   let draft = $state(decodeMentions(message.text, chosen));
+  writing(() => true);
 
   async function save() {
     const text = encodeMentions(draft.trim(), pane.server?.members ?? [], chosen);

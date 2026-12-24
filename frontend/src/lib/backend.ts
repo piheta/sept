@@ -139,9 +139,8 @@ export const backend: Backend = {
   keepRunning: Desktop.KeepRunning,
   startAtLogin: Desktop.StartAtLogin,
 
-  updateStatus: () => Updates.Status() as Promise<UpdateStatus>,
+  pageShown: () => Updates.Shown() as Promise<UpdateStatus>,
   checkUpdate: Updates.Check,
-  downloadUpdate: Updates.Download,
   restartUpdate: Updates.Restart,
 
   on: (event, handler) => Wails.On(event, ({ data }) => handler(data as Events[typeof event])),

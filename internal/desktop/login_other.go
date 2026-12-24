@@ -2,11 +2,7 @@
 
 package desktop
 
-import (
-	"os"
-	"slices"
-)
-
-func startsHidden() bool { return slices.Contains(os.Args[1:], background) }
+func startsHidden() bool { return false } // the system passes update.Background
 
 func whenOpened(func()) {}
+func showIcon()         {}

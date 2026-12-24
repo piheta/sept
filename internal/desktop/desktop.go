@@ -10,13 +10,17 @@ import (
 	"errors"
 	"html"
 	"log/slog"
+	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+
+	"github.com/piheta/sept/internal/update"
 )
 
 // Events to the page.
@@ -24,10 +28,6 @@ const (
 	EventOpen   = "open"   // someone clicked a notification about this Place
 	EventClosed = "closed" // the window closed, and Sept keeps running
 )
-
-// background is what the system passes when it starts Sept at login. A Mac passes
-// nothing, see login_darwin.go.
-const background = "-background"
 
 //go:embed icons/menubar.png
 var menuBarIcon []byte
@@ -70,6 +70,7 @@ type Desktop struct {
 
 	mu     sync.Mutex
 	tray   *application.SystemTray // while Sept keeps running when the window closes
+	closed time.Time               // since when the window is, or zero
 	unread int
 }
 
@@ -100,11 +101,16 @@ func (d *Desktop) ServiceShutdown() error {
 	return d.notes.ServiceShutdown()
 }
 
+// InBackground tells whether Sept was opened to go on without its window.
+func InBackground() bool { return slices.Contains(os.Args[1:], update.Background) }
+
 // Hidden tells whether to start without showing the window, as at login.
 //
 //wails:ignore
 func (d *Desktop) Hidden() bool {
-	d.hidden = d.keeps() && startsHidden()
+	if d.hidden = d.keeps() && (InBackground() || startsHidden()); d.hidden {
+		d.closed = time.Now()
+	}
 	return d.hidden
 }
 
@@ -120,10 +126,14 @@ func (d *Desktop) Attach(window *application.WebviewWindow) {
 			return
 		}
 		d.addTray() // if the desktop had no place for it when we started
+		d.setClosed(time.Now())
 		d.hide()
 		d.emit(EventClosed, nil)
 	})
 	window.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+		if window.IsVisible() { // Linux says so of a hidden one that has loaded, too
+			d.setClosed(time.Time{})
+		}
 		// Windows makes a new button in the taskbar, which takes a moment.
 		time.AfterFunc(time.Second, d.mark)
 	})
@@ -135,15 +145,39 @@ func (d *Desktop) Attach(window *application.WebviewWindow) {
 	if d.keeps() {
 		d.addTray()
 	}
-	if d.hidden {
+	if InBackground() {
+		window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+			showIcon()
+			d.mark()
+		})
+	} else if d.hidden {
 		whenOpened(d.Show)
 	}
+}
+
+func (d *Desktop) setClosed(since time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.closed = since
+}
+
+// Closed returns for how long the window has been, or 0 if it's open.
+//
+//wails:ignore
+func (d *Desktop) Closed() time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed.IsZero() {
+		return 0
+	}
+	return time.Since(d.closed)
 }
 
 // Show brings the window to the front, also when it is closed.
 //
 //wails:ignore
 func (d *Desktop) Show() {
+	d.setClosed(time.Time{})
 	d.window.UnMinimise()
 	d.window.Show()
 	d.window.Focus()
@@ -302,7 +336,7 @@ func (d *Desktop) StartAtLogin(on bool) error {
 	if !on {
 		return login.Disable()
 	}
-	if err := login.EnableWithOptions(application.AutostartOptions{Arguments: []string{background}}); err != nil {
+	if err := login.EnableWithOptions(application.AutostartOptions{Arguments: []string{update.Background}}); err != nil {
 		return err
 	}
 	if set, err := login.IsEnabled(); err != nil || set {

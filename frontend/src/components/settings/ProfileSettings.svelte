@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { writing } from "../../lib/drafts.svelte";
   import { copy } from "../../lib/menus";
   import { shrink, sizes } from "../../lib/picture";
   import { backend } from "../../lib/services";
@@ -29,6 +30,7 @@
   const length = $derived([...about.trim()].length);
   const renamed = $derived(!!name.trim() && name.trim() !== me.name);
   const rewritten = $derived(about.trim() !== me.profile.about);
+  writing(() => renamed || rewritten);
 
   async function save(e: SubmitEvent) {
     e.preventDefault();

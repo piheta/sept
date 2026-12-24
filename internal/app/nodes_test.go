@@ -327,6 +327,30 @@ func TestMovingDuringUpload(t *testing.T) {
 	}
 }
 
+// An update doesn't restart Sept while it is busy.
+func TestBusy(t *testing.T) {
+	node, alice := startNode(t, ""), startApp(t, "Alice")
+	server := must(alice.CreateServer("Den", node.addr))(t)
+	eventually(t, "connected", func() bool { return alice.isOn(server, node) })
+	is := func(want bool, when string) {
+		t.Helper()
+		if alice.Busy() != want {
+			t.Errorf("%s: busy is %v", when, !want)
+		}
+	}
+	is(false, "doing nothing")
+	id := alice.upload(server, "a.bin", "", randomBytes(1000))
+	is(true, "with a file that isn't sent yet")
+	alice.DropFile(id)
+	is(false, "without it")
+	if err := alice.CallJoin(server, "x"); err != nil {
+		t.Fatal(err)
+	}
+	is(true, "in a call")
+	alice.CallLeave()
+	is(false, "after the call")
+}
+
 // A file that its author removed doesn't hold up the rest.
 func TestMovingWithoutFile(t *testing.T) {
 	old, next := startNode(t, ""), startNode(t, "")
