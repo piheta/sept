@@ -22,6 +22,8 @@
     marks?: Snippet<[boolean]>;
     /** Buttons that appear when the pointer is on the header. */
     actions?: Snippet;
+    /** What a click on the title does, instead of folding. */
+    onclick?: () => void;
     oncontextmenu?: (e: MouseEvent) => void;
     /** Lets the section be dragged by its header. */
     onpointerdown?: (e: PointerEvent) => void;
@@ -36,6 +38,7 @@
     icon,
     marks,
     actions,
+    onclick,
     oncontextmenu,
     onpointerdown,
     children,
@@ -43,8 +46,9 @@
 
   const open = $derived(!folded[id]);
 
-  function toggle() {
+  function press() {
     if (justDropped()) return;
+    if (onclick) return onclick();
     folded[id] = open;
     save("folded", folded);
   }
@@ -58,8 +62,8 @@
       class="flex min-w-0 flex-1 items-center rounded-md text-left text-[0.84rem] leading-6 font-semibold [&>svg]:opacity-55 {dim
         ? 'text-gray-400'
         : 'text-gray-300'}"
-      aria-expanded={open}
-      onclick={toggle}
+      aria-expanded={onclick ? undefined : open}
+      onclick={press}
       {oncontextmenu}
       {onpointerdown}
     >

@@ -239,9 +239,7 @@ func TestDirectCall(t *testing.T) {
 		}
 	}
 	for _, a := range []*testApp{alice, bob} {
-		if err := a.CallJoin(server, lounge); err != nil {
-			t.Fatal(err)
-		}
+		must(a.CallJoin(server, lounge))(t)
 		if !a.saw(func(e any) bool { c, ok := e.(CallEvent); return ok && c.Type == "joined" && c.Direct }) {
 			t.Error("didn't join directly")
 		}
@@ -314,9 +312,7 @@ func TestCamera(t *testing.T) {
 			lounge = c.ID
 		}
 	}
-	if err := alice.CallJoin(server, lounge); err != nil {
-		t.Fatal(err)
-	}
+	must(alice.CallJoin(server, lounge))(t)
 	shares := func() (out []string) {
 		for _, c := range bob.state(server).Calls {
 			for _, s := range c.Participants[0].Shares {

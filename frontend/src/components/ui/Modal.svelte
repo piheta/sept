@@ -14,6 +14,7 @@
   };
   let { title, onclose, size = "sm", class: className = "", children }: Props = $props();
 
+  /** A click there closes the dialog, but not the second one of a double click on what opened it. */
   let pressedBackdrop = false;
 
   /** What had the focus before, if that wasn't visible. */
@@ -50,7 +51,8 @@
   {@attach open}
   onclose={closed}
   onpointerdown={(e) => (pressedBackdrop = e.target === e.currentTarget)}
-  onclick={(e) => pressedBackdrop && e.target === e.currentTarget && e.currentTarget.close()}
+  onclick={(e) =>
+    pressedBackdrop && e.detail < 2 && e.target === e.currentTarget && e.currentTarget.close()}
 >
   {#if size === "sm"}
     <div class="mb-3 flex items-center justify-between">

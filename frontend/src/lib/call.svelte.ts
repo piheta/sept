@@ -282,10 +282,8 @@ class Call implements CallEngine {
     this.server = server;
     this.channel = channel;
     try {
-      const [raw] = await Promise.all([App.MediaKey(server, channel), this.#openMic()]);
+      await this.#openMic();
       if (generation !== this.#generation) return;
-      const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
-      this.#mediaKey = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits"]);
       const worker = this.#worker ?? (await started(new E2EEWorker()));
       if (generation !== this.#generation) return;
       this.#worker = worker;
@@ -308,7 +306,6 @@ class Call implements CallEngine {
     for (const { stream } of this.#screens) for (const track of stream.getTracks()) track.stop();
     this.#screens.clear();
     this.#rewatch.clear();
-    this.#mediaKey = null; // or the next call would start with it, see #learnKey
     void this.#context?.suspend(); // or a Mac wouldn't fall asleep any more
     this.status = "idle";
     this.server = this.channel = "";
@@ -322,9 +319,14 @@ class Call implements CallEngine {
 
   async #connect(generation: number) {
     const stale = () => generation !== this.#generation;
-    const node = await this.#enter(() => App.CallJoin(this.server, this.channel));
+    const key = App.CallJoin(this.server, this.channel);
+    const node = await this.#enter(() => key);
     if (stale()) return;
     if (node) this.#open(); // at once, or we miss the first offer
+    const bytes = Uint8Array.from(atob(await key), (c) => c.charCodeAt(0));
+    const mediaKey = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits"]);
+    if (stale()) return;
+    this.#mediaKey = mediaKey;
     // Our key is part of those for sound and video, so the state has to be there.
     if (!this.#me) this.#state = await backend.getState();
     // The first screen and the camera get their id and keys in advance, as they're likely.
@@ -466,6 +468,7 @@ class Call implements CallEngine {
     for (const peer of this.#peers.values()) peer.close();
     this.#peers.clear();
     this.#closeNode(new Error("The call ended."));
+    this.#mediaKey = null; // the next call can have another one, see #learnKey
     this.#requesting = queue();
     this.#filming = queue();
     this.#slots = [];
@@ -530,6 +533,12 @@ class Call implements CallEngine {
         break;
       case "lost":
         this.#nodeGone();
+        break;
+      case "moved":
+        void this.#reconnect();
+        break;
+      case "ended":
+        if (this.status !== "idle") void this.#fail(event.reason);
         break;
       case "tell":
         this.#peers.get(event.key)?.hear(event.data);

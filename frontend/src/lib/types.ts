@@ -89,8 +89,12 @@ export interface Server {
   refused: string;
   /** False while the node is too old to carry cameras. */
   cameras: boolean;
+  /** Why we aren't in it any more: the owner removed us, or gave it a new key that we didn't get. */
+  out: "" | "removed" | "key";
   channels: Channel[];
   members: Member[];
+  /** Who the owner removed. */
+  removed: Member[];
   calls: Call[];
 }
 
@@ -236,6 +240,8 @@ export interface Backend {
   joinServer(invite: string): Promise<string>;
   /** Puts it on another one of our nodes. Owner only. */
   moveServer(server: string, node: string): Promise<void>;
+  /** Gives it a new key. Everyone gets that but those in `without`: they are removed. Owner only. */
+  newKey(server: string, without: string[]): Promise<void>;
   leaveServer(server: string): Promise<void>;
   renameServer(server: string, name: string): Promise<void>;
   /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the icon. Owner only. */

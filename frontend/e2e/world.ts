@@ -329,6 +329,11 @@ export class Person {
     });
   }
 
+  /** How much still works on sound. After a call that has to be nothing. */
+  running(): Promise<number> {
+    return this.page.evaluate(() => window.contexts.filter((c) => c.state === "running").length);
+  }
+
   /** The sounds that the page played since the last time. */
   async heard(): Promise<string[]> {
     await this.page.waitForTimeout(800);

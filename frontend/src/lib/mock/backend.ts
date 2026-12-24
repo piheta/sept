@@ -173,6 +173,16 @@ export const backend: Backend = {
     server(id).online = server(id).nodeUp = true;
     changed();
   },
+  async newKey(id, without) {
+    await wait(300);
+    const s = server(id);
+    const all = [...s.members, ...s.removed];
+    s.members = all.filter((m) => !without.includes(m.key));
+    s.removed = all.filter((m) => without.includes(m.key)).map((m) => ({ ...m, online: false }));
+    for (const call of s.calls)
+      call.participants = call.participants.filter((p) => !without.includes(p.key));
+    changed();
+  },
   async createServer(name) {
     await wait(300);
     const id = `new${nextId++}`;
@@ -205,8 +215,10 @@ export const backend: Backend = {
       nodeUp: true,
       refused: "",
       cameras: true,
+      out: "",
       channels: [general, voice],
       members: [{ ...state.me!, online: true, owner: true, direct: false }],
+      removed: [],
       calls: [],
     });
     changed();

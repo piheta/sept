@@ -5,6 +5,7 @@
   import CallStage from "./call/CallStage.svelte";
   import ChatView from "./chat/ChatView.svelte";
   import NoServers from "./NoServers.svelte";
+  import OutOfServer from "./OutOfServer.svelte";
 
   let { pane }: { pane: Pane } = $props();
 
@@ -24,9 +25,13 @@
       <CallStage server={pane.server} channel={pane.channel} />
     {/if}
   {:else}
-    <div class="surface flex flex-1">
-      {#if pane.server}
-        <p class="m-auto p-4 text-gray-300">This server has no channels yet.</p>
+    <div class="surface flex min-h-0 flex-1 overflow-y-auto">
+      {#if pane.server?.out}
+        <OutOfServer server={pane.server} />
+      {:else if pane.server}
+        <p class="m-auto max-w-sm p-4 text-center text-gray-300">
+          This server has no channels yet.
+        </p>
       {:else}
         <NoServers />
       {/if}

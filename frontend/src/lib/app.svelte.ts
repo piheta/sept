@@ -40,9 +40,12 @@ export type Tab = "people" | "servers" | "settings";
 
 export type Dialog =
   | { kind: "add-server"; tab: "create" | "join" }
-  | { kind: "invite"; server: string }
+  | { kind: "invite"; server: string; whom?: string }
   | { kind: "rename-server"; server: string }
   | { kind: "move-server"; server: string }
+  | { kind: "members"; server: string }
+  | { kind: "remove-member"; server: string; person: string }
+  | { kind: "reset-invites"; server: string }
   | { kind: "leave-server"; server: string }
   | { kind: "channel"; server: string; id: string; name: string; channelKind: ChannelKind }
   | { kind: "delete-channel"; server: string; id: string; name: string }
@@ -201,7 +204,7 @@ class App {
   /** By public key. People look the same in every server. */
   profiles = $derived.by(() => {
     const all: Record<string, Profile> = {};
-    for (const s of this.#all) for (const m of s.members) all[m.key] = m.profile;
+    for (const s of this.#all) for (const m of everyoneIn(s)) all[m.key] = m.profile;
     if (this.me) all[this.me.key] = this.me.profile;
     return all;
   });
@@ -324,14 +327,18 @@ class App {
     const inCall = call.status === "connected";
     this.snapshot = next;
 
-    // A second pane whose channel is gone closes. The last one finds something else.
+    // A second pane whose channel is gone closes, but one stays to say that we are out of
+    // its server. The last one finds something else.
     for (const pane of this.panes) {
-      if (this.panes.length > 1 && (!pane.server || !pane.channel)) this.#close(pane);
+      if (pane.channel) continue;
+      const { server } = pane;
+      const twin = this.panes.some((p) => p !== pane && p.server === server && !p.channel);
+      const stays = server && (server.out ? !twin : !pane.channelId);
+      if (this.panes.length > 1 && !stays) this.#close(pane);
+      else if (server) this.#enter(pane, server.id);
+      else if (this.servers.length) this.#enter(pane, this.servers[0].id);
+      else this.#show(pane, "", "");
     }
-    const pane = this.pane;
-    if (!pane.server && this.servers.length) this.#enter(pane, this.servers[0].id);
-    else if (pane.server && !pane.channel) this.#enter(pane, pane.server.id);
-    else if (!pane.server) this.#show(pane, "", "");
     // Panes restored from last time get their messages.
     for (const p of this.panes) {
       if (p.channel?.kind === "text" && !p.chat) this.#show(p, p.serverId, p.channelId);
@@ -347,7 +354,9 @@ class App {
     }
   }
 
-  openServer(id: string) {
+  /** Also one that was only just added: the page hears of it a moment later. */
+  async openServer(id: string) {
+    if (!this.find(id)) this.#setState(await backend.getState());
     this.#showChannels();
     this.#enter(this.pane, id);
   }
@@ -537,8 +546,8 @@ class App {
 
   nameOf(key: string, server = this.server): string {
     return (
-      server?.members.find((m) => m.key === key)?.name ??
-      this.people.find((p) => p.key === key)?.name ??
+      (server && everyoneIn(server).find((m) => m.key === key)?.name) ||
+      this.people.find((p) => p.key === key)?.name ||
       "Someone"
     );
   }
@@ -647,6 +656,9 @@ class App {
     this.#play(call.deafened ? "mute" : "unmute");
   }
 }
+
+/** Also who was removed: what they wrote stays. */
+export const everyoneIn = (s: Server) => [...s.members, ...s.removed];
 
 export const mentionsOf = (s: Server) => s.channels.reduce((n, c) => n + c.mentions, 0);
 

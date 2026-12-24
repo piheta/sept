@@ -191,8 +191,9 @@ type FileEvent struct {
 
 // CallEvent drives the WebRTC side of a call, which lives in the webview.
 // Type is "joined", "failed", "lost", "offer" or "answer", which are about the
-// node, "moved" if the server got a new key and the call starts over with that, or
-// "tell", with Data from the web view of Key.
+// node, "moved" if the server got a new key and the call starts over with that,
+// "ended" if we aren't in the server any more, or "tell", with Data from the web view
+// of Key.
 type CallEvent struct {
 	Type   string `json:"type"`
 	Reason string `json:"reason"`

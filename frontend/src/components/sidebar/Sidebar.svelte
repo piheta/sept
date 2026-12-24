@@ -38,7 +38,7 @@
     try {
       const id = await backend.joinServer(link);
       app.query = "";
-      app.openServer(id);
+      await app.openServer(id);
     } catch (err) {
       joinError = reason(err);
     } finally {

@@ -350,7 +350,7 @@ func TestBusy(t *testing.T) {
 	is(true, "with a file that isn't sent yet")
 	alice.DropFile(id)
 	is(false, "without it")
-	if err := alice.CallJoin(server, "x"); err != nil {
+	if _, err := alice.CallJoin(server, "x"); err != nil {
 		t.Fatal(err)
 	}
 	is(true, "in a call")
