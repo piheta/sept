@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,6 +140,57 @@ func TestPartsKeptBefore(t *testing.T) {
 	defer s.Close()
 	if got := iconOf(t, s); got != pictureID(data, nil) {
 		t.Errorf("icon %q after opening again", got)
+	}
+}
+
+// Someone goes back to an older version, which keeps what the newer one wrote without
+// applying it. Then the newer one has to do that once it is back.
+func TestBackAndForth(t *testing.T) {
+	dir := t.TempDir()
+	id, err := identity.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() *Store {
+		s, err := Open(dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	version := func(s *Store) (v int) {
+		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	s := open()
+	current := version(s)
+	if err := s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: id.Key(), Secret: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	data := picture(t, 256, 256)
+	add(t, s, Entry{Kind: KindPart, Type: PartIcon, Data: data})
+	// As a version from the future would leave it. We are the older one, which has to say so.
+	if _, err := s.db.Exec(`PRAGMA user_version = 99`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = open()
+	if got := version(s); got != current {
+		t.Errorf("after going back it is still marked as %d, so the newer version won't look for what it missed", got)
+	}
+	// Now we are the newer one, and the older one had left the icon out.
+	if _, err := s.db.Exec(`DELETE FROM server_parts; PRAGMA user_version = ` + strconv.Itoa(current-1)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for range 2 {
+		s = open()
+		if got := iconOf(t, s); got != pictureID(data, nil) || version(s) != current {
+			t.Errorf("icon %q in version %d", got, version(s))
+		}
+		s.Close()
 	}
 }
 

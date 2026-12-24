@@ -26,6 +26,13 @@ released, and what to keep in mind while doing it.
     `schema.sql` runs, and the node's `openBacklog` does the same. Its `recount`
     counts old databases again when the cost per row changes (`user_version`
     holds it), and removes what no longer fits.
+  - People go back, too: a new version that doesn't work makes way for the one before it.
+    So a database that a new version has touched has to work with the release before it.
+    Only add tables and columns, and give new columns a default. Take something away one
+    release after nothing uses it any more.
+  - Raise `current` in `store.prepare` when a version applies entries that older ones only
+    keep. An older one puts its own number back, and then the newer one applies what was
+    missed. So every step in `prepare` has to work on a database that already had it.
   - Make new protocol fields and frame types optional. Nodes from 0.1.3 on log
     frames they don't know at debug level and carry on, and `encoding/json`
     skips unknown fields.
@@ -138,10 +145,42 @@ released, and what to keep in mind while doing it.
     that know Unity's signal. A closed window has no taskbar button, so the tray icon
     gets a dot on Windows and Linux.
   - At login, Windows and Linux start Sept with `-background`. A Mac can't pass that, and
-    says it in the Apple event that opens the app.
-- **Updates.** Releases carry an `update.json` signed with an Ed25519 key that
-  only the maintainer has. Apps check that signature before replacing
-  themselves.
+    says it in the Apple event that opens the app. An update passes it on all of them, to
+    open Sept without its window. On a Mac, Sept then starts without its icon in the Dock,
+    and adds it later. Otherwise macOS would bring it to the front.
+- **Updates** (`internal/update`). Nobody waits for one, and nobody has to click.
+  - Releases carry an `update.json` signed with an Ed25519 key that only the maintainer
+    has. An app only takes a file that is in there, and only a version newer than itself.
+    It checks both again right before it installs the file.
+  - An app looks every hour, and soon after the computer wakes up. It downloads the newest
+    version to `update` in the data folder. Only one ever waits there. When a newer one
+    comes out, it takes the place of the one that waits.
+  - After the download, the app unpacks the new version next to itself and runs it with
+    `-try`. The new version has to say its number, and to trust the manifest it came with.
+    Otherwise it is left out. So changing the key takes a release that trusts both keys,
+    signed with the old one. `Trusted` knows only one so far. On a Mac,
+    `LSMinimumSystemVersion` has to fit as well.
+  - The two trade places when Sept quits (`Finish`), or at the next start if it never got
+    to quit (`Begin`). That is a single step on macOS and Linux. Windows needs several, so
+    the app stays in place until the new one can be moved.
+  - Sept restarts by itself when its window has been closed for ten minutes, there is no
+    call and no file on its way, and the page has nothing unsaved. The page keeps drafts.
+    What else someone could lose there has to say so with `writing` in `drafts.svelte.ts`.
+  - A new version is on trial until its page has been up for ten seconds. The version
+    before stays next to it until then, in a hidden `.sept-…` folder. If the new one ends
+    without that, the next start brings the old one back, and leaves the new one out until
+    someone clicks **Check now** or there is a newer one. After a restart, the old version
+    watches the new one (`-watch`) and opens it again if it ends early. `-watch` goes back
+    only if the new one didn't get as far as `Begin`, because it doesn't hold the lock.
+  - An app that can't open its data, or that ended early at its last two starts, looks for
+    a newer version before it goes on (`Rescue`), for two minutes at most. A start counts
+    as early until the page has been up for ten seconds or someone quits.
+  - `main.go` must keep `-try` and `-watch`, and do as little as possible before `Begin`: a
+    crash there can't always be undone.
+  - `Begin` must not look into the app's folder unless an update left something there. If
+    that is Documents or Downloads, macOS asks about it before the window appears.
+  - `Updates.Check` looks at once. It's also what to call when a node refuses an app for
+    its age.
 
 ## Everyday commands
 
@@ -208,7 +247,7 @@ Use this for anything visual, without Go:
 Other states: `?mock=welcome`, `empty`, `direct` and `broken`. In the console,
 `mock.incoming(server, channel, who, text)` plays someone else writing,
 `mock.filming(who, on)` turns someone's camera on or off, and
-`mock.updating({...})` plays an update.
+`mock.updating({...})` plays an update, such as `{ next: "0.2.0", stage: "ready" }`.
 
 Take screenshots with Playwright's headless Chromium:
 - Use sizes 1000×640, 700×512, 400×300 and 1600×1000.
@@ -325,9 +364,13 @@ scripts and GitHub couldn't renew its certificate.
 
 ## Releases
 
-A version only exists in a release. Builds without `VERSION` never offer
-updates. A tag with a suffix, such as `v1.2.3-rc.1`, becomes a prerelease that
-apps don't offer.
+A version only exists in a release. Builds without `VERSION` never update. A tag with a
+suffix, such as `v1.2.3-rc.1`, becomes a prerelease that apps leave alone.
+
+Apps install a release by themselves within hours, so look at it well before you publish
+it. To stop a bad one, mark the release before it as the latest again
+(`gh release edit vX.Y.Z --latest`). Apps that haven't installed it yet drop it at their next
+check. Those that have it need a newer version.
 
 1. **Check that everything passes** on `main`: CI, the full Go tests and the
    page's checks. Then push.
@@ -361,15 +404,17 @@ apps don't offer.
    - uploads it, and marks the release as latest
 
    Never print, copy or commit that key. If it's lost, installed apps can no
-   longer update with the button.
+   longer update.
 7. **Check that an older app finds the update:** start `internal/update` posing
    as the previous version, and let it download and verify the release. For a
    few minutes after publishing, GitHub's `releases/latest` link can still
    serve the previous release. If the check finds nothing, wait and try again.
+   Apps do the same an hour later.
 8. **Update the nodes.** Install the new `sept-node` from the release, or pull
    the new image, and restart it. The address and token stay the same. Then
    check that a call goes through it, over UDP and over TCP.
 
 There is no Apple Developer ID and no Windows certificate. macOS and Windows warn
 the first time someone opens Sept (the README explains what to do), and macOS
-may ask again for the microphone, the camera and the screen after an update.
+may ask again for the microphone, the camera and the screen after an update: without a
+certificate, each version is another program to it.

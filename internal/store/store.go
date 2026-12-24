@@ -44,9 +44,10 @@ func Open(dir string, id *identity.Identity) (*Store, error) {
 	return s, nil
 }
 
-// prepare creates the tables, and brings along a database from an older version
-// of the app. That one kept entries it didn't understand, so they are applied
-// now.
+// prepare creates the tables, and brings along a database from another version
+// of the app. An older one kept entries it didn't understand, so they are applied
+// now. That also goes for someone who went back to an older version for a while,
+// so everything here may run again on the same database.
 func (s *Store) prepare() error {
 	// 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of
 	// servers, 5 only known parts of profiles
@@ -81,7 +82,7 @@ func (s *Store) prepare() error {
 				}
 			}
 		}
-		if _, err := tx.Exec(schema); err != nil || version >= current {
+		if _, err := tx.Exec(schema); err != nil || version == current {
 			return err
 		}
 		// Before 5, profiles kept parts that nothing checked, and data next to the

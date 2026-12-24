@@ -155,12 +155,12 @@ export interface UpdateStatus {
   current: string;
   /** The newer version, or "". */
   next: string;
-  /** "ready" means that it only has to restart. */
+  /** "ready" means that it waits until the app quits. */
   stage: "" | "checking" | "downloading" | "ready";
-  /** How much has been downloaded, in percent. */
-  done: number;
   /** True if the app can't replace itself where it is now. */
   fixed: boolean;
+  /** A version that didn't work here, or "". */
+  failed: string;
 }
 
 /** A channel, or the one channel of a private chat. */
@@ -200,6 +200,8 @@ export interface Events {
   /** How many bytes of a file have been fetched so far. */
   file: { id: string; done: number };
   update: UpdateStatus;
+  /** An update waits, and nobody is around. The page knows whether something is unsaved. */
+  idle: null;
   /** Someone clicked a notification about this place. The window is in front by then. */
   open: Place;
   /** The window closed, and Sept keeps running. */
@@ -298,9 +300,10 @@ export interface Backend {
   keepRunning(on: boolean): Promise<void>;
   startAtLogin(on: boolean): Promise<void>;
 
-  updateStatus(): Promise<UpdateStatus>;
+  /** Says that the page is up. After an update, that shows that the new version works. */
+  pageShown(): Promise<UpdateStatus>;
+  /** Looks for a newer version and downloads it. */
   checkUpdate(): Promise<void>;
-  downloadUpdate(): Promise<void>;
   /** Closes the app and opens the new version. */
   restartUpdate(): Promise<void>;
 

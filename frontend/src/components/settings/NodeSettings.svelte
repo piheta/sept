@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { writing } from "../../lib/drafts.svelte";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
   import Button from "../ui/Button.svelte";
@@ -14,6 +15,7 @@
   let address = $state("");
   let busy = $state(false);
   let error = $state("");
+  writing(() => !!address.trim());
 
   async function add(e: SubmitEvent) {
     e.preventDefault();

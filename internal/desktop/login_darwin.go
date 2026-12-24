@@ -45,3 +45,7 @@ func whenOpened(show func()) {
 func septOpened() { go opened() } // the main thread has to finish launching first
 
 func hasTray() bool { return true }
+
+// showIcon puts Sept in the Dock. It starts without that in the background, because a Mac
+// would bring it to the front.
+func showIcon() { icon.ShowAppIcon() }

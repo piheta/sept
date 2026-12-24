@@ -15,3 +15,4 @@ func setBadge(int) error                                     { return nil }
 func hasTray() bool                                          { return false }
 func startsHidden() bool                                     { return false }
 func whenOpened(func())                                      {}
+func showIcon()                                              {}

@@ -173,6 +173,18 @@ func (a *App) Close() error {
 	return a.store.Close()
 }
 
+// Busy tells whether restarting would interrupt something: a call, or a file on its way.
+//
+//wails:ignore
+func (a *App) Busy() bool {
+	a.mu.Lock()
+	inCall := a.part.server != ""
+	a.mu.Unlock()
+	a.files.mu.Lock()
+	defer a.files.mu.Unlock()
+	return inCall || len(a.files.uploads)+len(a.files.fetches) > 0
+}
+
 // KeepsRunning tells whether Sept goes on when its window closes.
 //
 //wails:ignore

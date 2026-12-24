@@ -140,4 +140,19 @@ export function keepDrafts() {
   save("drafts", { ...kept, ...texts });
 }
 
-export const sending = () => [...drafts.values()].some((d) => d.outgoing.length > 0);
+let unsaved = 0;
+
+/** Tells, for as long as a component is there, whether something is being written in it. */
+export function writing(is: () => boolean) {
+  $effect(() => {
+    if (!is()) return;
+    unsaved++;
+    return () => {
+      unsaved--;
+    };
+  });
+}
+
+/** Whether a restart would lose something that `keepDrafts` doesn't save. */
+export const losing = () =>
+  unsaved > 0 || [...drafts.values()].some((d) => d.reply || d.files.length || d.outgoing.length);

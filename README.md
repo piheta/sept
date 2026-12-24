@@ -31,9 +31,10 @@ the makers of Sept, so they warn you the first time:
 - **Windows** says that it protected your PC. Click **More info**, then
   **Run anyway**.
 
-From then on, a button in the app appears when there is a new version. It downloads
-it, checks that we signed it, and restarts. Only the `.deb` has to be updated by
-hand.
+From then on, Sept keeps itself up to date. It looks for a new version every hour,
+downloads it in the background and checks that we signed it. The new version starts
+the next time you open Sept. If its window is closed and you aren't in a call, Sept
+restarts by itself. Only the `.deb` has to be updated by hand.
 
 ## How it works
 
@@ -215,7 +216,7 @@ To work on the interface alone, run `bun run dev` in `frontend` and open
 
 To release a version, push a tag whose message says what's new. GitHub then builds
 a draft. The last command signs and publishes it, on the computer that has the key,
-and apps offer it as an update. With a suffix, such as `v1.2.3-rc.1`, they don't.
+and apps update to it by themselves. With a suffix, such as `v1.2.3-rc.1`, they don't.
 
 ```bash
 git tag -a v1.2.3

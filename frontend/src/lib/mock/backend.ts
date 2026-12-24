@@ -19,6 +19,7 @@ const handlers: Handlers = {
   typing: new Set(),
   file: new Set(),
   update: new Set(),
+  idle: new Set(),
   open: new Set(),
   closed: new Set(),
 };
@@ -87,7 +88,7 @@ let nextId = 1;
 const notes: { place: Place; title: string; text: string }[] = [];
 const desktop: DesktopStatus = { notifies: !!state.me, tray: true, keeps: true, atLogin: false };
 
-const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", done: 0, fixed: false };
+const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", fixed: false, failed: "" };
 
 function updating(change: Partial<UpdateStatus>) {
   Object.assign(update, change);
@@ -407,20 +408,13 @@ export const backend: Backend = {
   async startAtLogin(on) {
     desktop.atLogin = on;
   },
-  async updateStatus() {
+  async pageShown() {
     return { ...update };
   },
   async checkUpdate() {
-    updating({ stage: "checking" });
+    updating({ stage: "checking", failed: "" });
     await wait(400);
     updating({ stage: "" });
-  },
-  async downloadUpdate() {
-    for (let done = 0; done <= 100; done += 4) {
-      updating({ stage: "downloading", done });
-      await wait();
-    }
-    updating({ stage: "ready" });
   },
   async restartUpdate() {
     location.reload();

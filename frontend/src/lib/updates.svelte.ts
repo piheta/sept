@@ -1,5 +1,6 @@
 import { app } from "./app.svelte";
-import { keepDrafts, sending } from "./drafts.svelte";
+import { keepDrafts, losing } from "./drafts.svelte";
+import { overlay } from "./overlay.svelte";
 import { openLink } from "./platform";
 import { reason } from "./reason";
 import { backend, call } from "./services";
@@ -13,18 +14,20 @@ class Updates {
   checked = $state<"" | "newest" | "failed">("");
   error = $state("");
 
-  /** What the button does next. */
+  /** What the button does, if there is something to do. */
   label = $derived.by(() => {
-    const { next, stage, done, fixed } = this.status ?? {};
-    if (!next) return "";
-    if (stage === "downloading") return `Updating ${done}%`;
-    if (stage === "ready") return "Restart to update";
-    return fixed ? `Get version ${next}` : `Update to ${next}`;
+    const { next, stage, fixed } = this.status ?? {};
+    if (fixed) return `Get version ${next}`;
+    return stage === "ready" ? "Restart to update" : "";
   });
 
   async start() {
     backend.on("update", (s) => (this.status = s));
-    this.status = await backend.updateStatus();
+    backend.on("idle", () => {
+      if (!app.me || call.status !== "idle" || overlay.dialogs || losing()) return;
+      this.#restart().catch(() => {}); // it is in the log, and the button tries again
+    });
+    this.status = await backend.pageShown();
   }
 
   async check() {
@@ -38,18 +41,14 @@ class Updates {
     }
   }
 
-  /** Downloads the update and restarts, though not in the middle of a call or while sending files. */
-  async install() {
-    const { stage, fixed } = this.status!;
-    if (fixed) return openLink(releases);
-    await app.attempt("Couldn't update", async () => {
-      if (stage !== "ready") {
-        await backend.downloadUpdate();
-        if (call.status !== "idle" || sending()) return;
-      }
-      keepDrafts();
-      await backend.restartUpdate();
-    });
+  install() {
+    if (this.status!.fixed) return openLink(releases);
+    return app.attempt("Couldn't update", () => this.#restart());
+  }
+
+  #restart() {
+    keepDrafts();
+    return backend.restartUpdate();
   }
 }
 

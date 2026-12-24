@@ -12,14 +12,19 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/piheta/sept/internal/app"
 	"github.com/piheta/sept/internal/desktop"
 	"github.com/piheta/sept/internal/update"
 )
+
+// alone is how long the window has to be closed before Sept restarts by itself for an update.
+const alone = 10 * time.Minute
 
 // version is set by release builds, see build/Taskfile.yml. Others don't update.
 var version string
@@ -37,33 +42,91 @@ func init() {
 	application.RegisterEvent[app.CallEvent](app.EventCall)
 	application.RegisterEvent[app.FileEvent](app.EventFile)
 	application.RegisterEvent[update.Status](update.Event)
+	application.RegisterEvent[application.Void](update.EventIdle)
 	application.RegisterEvent[desktop.Place](desktop.EventOpen)
 	application.RegisterEvent[application.Void](desktop.EventClosed)
 }
 
 func main() {
-	// An update runs this program once more, to replace it. That has to happen
-	// before anything else, as the data is still in use.
-	updater.HandleHelperMode()
+	// How an update finds out that a version runs, before it takes the place of this one.
+	if len(os.Args) == 2 && os.Args[1] == "-try" {
+		update.Try(version)
+		return
+	}
 	dir, err := dataDir()
 	if err != nil {
 		log.Fatal(err)
 	}
-	emit := func(event string, data any) { application.Get().Event.Emit(event, data) }
-	core, err := app.New(dir, emit)
-	if err != nil {
-		log.Fatal(err)
+	if len(os.Args) > 2 && os.Args[1] == "-watch" {
+		update.Watch(dir, os.Args[2], os.Args[3:])
+		return
 	}
 
-	updates := update.New(version, func(s update.Status) { emit(update.Event, s) })
-	desk := desktop.New(core, emit)
-
+	var core *app.App
+	var desk *desktop.Desktop
+	var window *application.WebviewWindow
+	ready := make(chan struct{}) // closes when the window is there
+	emit := func(event string, data any) { application.Get().Event.Emit(event, data) }
+	updates := update.New(version, dir, emit)
+	policy := application.ActivationPolicyRegular
+	if desktop.InBackground() {
+		policy = application.ActivationPolicyAccessory // the only one that doesn't take the focus
+	}
 	pages := http.NewServeMux()
+	lock := sha256.Sum256([]byte(dir))
+	id := hex.EncodeToString(lock[:8])
+	if runtime.GOOS == "linux" && id[0] <= '9' {
+		id = "n" + id // D-Bus refuses a digit there. Any other id stays, so that an older Sept is found.
+	}
+	ui := application.New(application.Options{
+		Name:        "Sept",
+		Description: "Chat and calls without a central service",
+		Assets:      application.AssetOptions{Handler: pages},
+		Mac:         application.MacOptions{ActivationPolicy: policy},
+		// Two processes writing to the same log would corrupt it.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.github.piheta.sept." + id,
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				go func() {
+					<-ready
+					desk.Show()
+				}()
+			},
+		},
+		OnShutdown: func() {
+			updates.Close()
+			if err := core.Close(); err != nil {
+				log.Print(err)
+			}
+		},
+		PostShutdown: updates.Finish,
+	})
+	// From here on we are alone with the data.
+	updates.Begin()
+	giveUp := func(err error) {
+		log.Print(err)
+		updates.Rescue() // a newer version may be able to open the data
+		os.Exit(1)
+	}
+	if core, err = app.New(dir, emit); err != nil {
+		giveUp(err)
+	}
+	desk = desktop.New(core, emit)
+	updates.Idle = func() bool { return desk.Closed() > alone && !core.Busy() }
+	updates.Quit = ui.Quit
+	updates.Reopen = func() (args []string) {
+		if desk.Closed() > 0 {
+			args = append(args, update.Background)
+		}
+		return args
+	}
+	ui.RegisterService(application.NewService(core))
+	ui.RegisterService(application.NewService(updates))
+	ui.RegisterService(application.NewService(desk))
 	pages.Handle("/", application.AssetFileServerFS(assets))
 	pages.Handle("/files/", core)
 	pages.Handle("/pictures/", core)
 
-	var window *application.WebviewWindow
 	core.AskWhere = func(name string) (string, error) {
 		ask := application.Get().Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(window)
 		if ext := filepath.Ext(name); runtime.GOOS == "windows" && extension.MatchString(ext) {
@@ -76,34 +139,6 @@ func main() {
 		}
 		return path, err
 	}
-	lock := sha256.Sum256([]byte(dir))
-	id := hex.EncodeToString(lock[:8])
-	if runtime.GOOS == "linux" && id[0] <= '9' {
-		id = "n" + id // D-Bus refuses a digit there. Any other id stays, so that an older Sept is found.
-	}
-	ui := application.New(application.Options{
-		Name:        "Sept",
-		Description: "Chat and calls without a central service",
-		Services: []application.Service{
-			application.NewService(core), application.NewService(updates), application.NewService(desk),
-		},
-		Assets: application.AssetOptions{Handler: pages},
-		// Two processes writing to the same log would corrupt it.
-		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "com.github.piheta.sept." + id,
-			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				if window != nil {
-					desk.Show()
-				}
-			},
-		},
-		OnShutdown: func() {
-			updates.Close()
-			if err := core.Close(); err != nil {
-				log.Print(err)
-			}
-		},
-	})
 
 	background, colour := application.BackgroundTypeTranslucent, application.NewRGBA(0, 0, 0, 0)
 	if runtime.GOOS == "linux" {
@@ -153,13 +188,13 @@ func main() {
 	})
 
 	desk.Attach(window)
+	there := sync.OnceFunc(func() { close(ready) })
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { there() })
 
 	if err := core.Start(); err != nil {
-		log.Fatal(err)
+		giveUp(err)
 	}
-	if err := updates.Start(ui.Updater); err != nil {
-		log.Print(err) // everything else works without
-	}
+	updates.Start()
 	if err := ui.Run(); err != nil {
 		log.Fatal(err)
 	}
