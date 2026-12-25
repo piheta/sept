@@ -410,8 +410,7 @@ someone was, a fixed release is better than going back.
    git push origin vX.Y.Z
    ```
 3. **Wait for `release.yml`** (`gh run watch <id> --exit-status`). It builds:
-   - macOS (universal): a `.dmg` for people, and a `.zip` that installed apps update
-     from
+   - macOS (universal): `sept-macos-unsigned.zip`, which step 6 makes the other two of
    - Windows and Linux, amd64 and arm64 (`.exe`, `.deb`, `.tar.gz`)
    - the node binaries and the image `ghcr.io/piheta/sept-node:X.Y.Z`
 
@@ -428,11 +427,15 @@ someone was, a fixed release is better than going back.
      `https://github.com/piheta/sept/tree/vX.Y.Z#install`.
 6. **Publish:** `wails3 task publish TAG=vX.Y.Z`. This:
    - checks the attestations
+   - signs the Mac app and lets Apple check it (`build/darwin/sign.sh`), which takes a few
+     minutes. That gives a `.dmg` for people, and a `.zip` that installed apps update from
    - signs `update.json` with the key in `~/.config/sept-release/update-key`
-   - uploads it, and marks the release as latest
+   - asks the signed app whether it runs, uploads all three, and marks the release as latest
 
    Never print, copy or commit that key. If it's lost, installed apps can no
-   longer update.
+   longer update. The certificate and the login for Apple are in the keychain of the
+   maintainer's Mac, and stay out of GitHub: Apple can take a stolen certificate back, and
+   then no signed Sept opens any more.
 
    `latest.yml` then makes the node's image `latest`. The official node and others take
    that by themselves, and can turn older apps away, so it has to come after the update.
@@ -446,7 +449,9 @@ someone was, a fixed release is better than going back.
    `sept-node` from the release, or pull the new image, and restart it. The address and
    token stay the same. Then check that a call goes through it, over UDP and over TCP.
 
-There is no Apple Developer ID and no Windows certificate. macOS and Windows warn
-the first time someone opens Sept (the README explains what to do), and macOS
-may ask again for the microphone, the camera and the screen after an update: without a
-certificate, each version is another program to it.
+Releases up to 0.8.0 had no certificate for macOS, which warned about them, and took each
+version for another program: it asked for the microphone, the camera and the screen again
+after an update. The app runs with Apple's hardened runtime now. What it may use has to be
+in `build/darwin/sept.entitlements`, or it fails without a question. Builds of our own don't
+have that, so try such things with a signed copy. There is no certificate for Windows, which
+still warns the first time. The README explains what to do.
