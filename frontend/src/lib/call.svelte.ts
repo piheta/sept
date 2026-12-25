@@ -268,21 +268,23 @@ class Call implements CallEngine {
 
   // --- Joining and leaving ---
 
+  /** Enters a call, and leaves any other. For the node, CallJoin does both. */
   async join(server: string, channel: string) {
     if (this.status !== "idle" && this.server === server && this.channel === channel) return;
-    if (this.status !== "idle") await this.leave();
     this.error = "";
     if (typeof RTCRtpScriptTransform === "undefined" || typeof RTCPeerConnection === "undefined") {
       this.error =
         "This system's web view can't make encrypted calls. Updating the system may help.";
       return;
     }
-    const generation = ++this.#generation;
+    this.#end();
+    const generation = this.#generation;
     this.status = "connecting";
     this.server = server;
     this.channel = channel;
     try {
-      await this.#openMic();
+      // From another call it's still on: turning it off and on again can take a while.
+      if (this.#mic?.readyState !== "live") await this.#openMic();
       if (generation !== this.#generation) return;
       const worker = this.#worker ?? (await started(new E2EEWorker()));
       if (generation !== this.#generation) return;
@@ -296,20 +298,25 @@ class Call implements CallEngine {
   }
 
   async leave() {
-    this.#generation++;
     const active = this.status !== "idle";
-    this.#camera?.track?.stop();
-    this.#camera = null;
-    this.#disconnect();
+    this.#end();
     this.#mic?.stop();
     this.#mic = null;
-    for (const { stream } of this.#screens) for (const track of stream.getTracks()) track.stop();
-    this.#screens.clear();
-    this.#rewatch.clear();
     void this.#context?.suspend(); // or a Mac wouldn't fall asleep any more
     this.status = "idle";
     this.server = this.channel = "";
     if (active) await App.CallLeave().catch(() => {});
+  }
+
+  /** Ends the call in the page, but keeps the microphone and the sound output on for the next. */
+  #end() {
+    this.#generation++;
+    this.#camera?.track?.stop();
+    this.#camera = null;
+    this.#disconnect();
+    for (const { stream } of this.#screens) for (const track of stream.getTracks()) track.stop();
+    this.#screens.clear();
+    this.#rewatch.clear();
   }
 
   async #fail(reason: string) {

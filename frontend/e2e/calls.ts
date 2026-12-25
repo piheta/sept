@@ -237,6 +237,39 @@ test("going straight to another call brings its sound, screens and cameras", asy
   await expect(screen).toBeHidden(); // also when we watched it before
 });
 
+test("the microphone stays on from call to call, and goes off with the last", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.newVoiceChannel("Office");
+  await expect(bob.channel("Office")).toBeVisible();
+  await bob.join("Office");
+  await ann.join("Lounge");
+  await ann.button("Mute").click();
+
+  // The page shows the new call at once, also when the app is slow to answer.
+  await ann.page.route("**/wails/runtime", async (route) => {
+    await ann.page.waitForTimeout(1000);
+    await route.continue();
+  });
+  await ann.channel("Office").click();
+  await expect(ann.page.getByText("Connecting").first()).toBeVisible({ timeout: 500 });
+  await ann.page.unrouteAll({ behavior: "wait" });
+  await expect(bob.tile("Ann")).toHaveAccessibleName("Ann, muted");
+  await expect.poll(() => ann.hearing()).toBe(1);
+  expect(await bob.hearing()).toBe(0);
+  await ann.button("Unmute").click();
+  await expect.poll(() => bob.hearing()).toBe(1);
+  expect(await ann.microphones()).toEqual([true]);
+
+  await ann.channel("Lounge").click();
+  await ann.leave(); // on the way there
+  expect(await ann.microphones()).toEqual([false]);
+  await expect.poll(() => ann.running(), { timeout: 5000 }).toBe(0);
+  await expect(bob.tile("Ann")).toBeHidden();
+  await ann.join("Office");
+  for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
+});
+
 test("someone who is removed is out of the call, and the others go on", async ({ world }) => {
   const people = [
     await world.person("Ann"),
