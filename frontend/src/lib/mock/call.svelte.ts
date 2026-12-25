@@ -169,7 +169,7 @@ class MockCall implements CallEngine {
   }
 
   async join(server: string, channel: string) {
-    if (this.status !== "idle") await this.leave();
+    if (this.status !== "idle") void this.leave(); // at once, so nobody sees us in no call
     Object.assign(this, { server, channel, status: "connecting", error: "" });
     await new Promise((r) => setTimeout(r, 350));
     if (mode.has("nomic")) {

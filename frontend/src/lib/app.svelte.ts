@@ -142,8 +142,6 @@ class App {
 
   #typing = $state<Record<string, number>>({});
   #screens = new LiveScreens();
-  /** While we go from one call straight to another. */
-  #moving = false;
   /** Whose cameras we don't want to receive, for as long as the call lasts. */
   hiddenCameras = $state<string[]>([]);
   /** The screen or camera that we want large, or "". */
@@ -287,7 +285,7 @@ class App {
       const wasIn = before === "connected" || before === "reconnecting";
       if (before === "connecting" && call.status === "connected") this.#play("join");
       before = call.status;
-      if (wasIn && before === "idle" && !this.#moving) this.#play("hangup");
+      if (wasIn && before === "idle") this.#play("hangup");
     });
   }
 
@@ -613,9 +611,7 @@ class App {
     this.hiddenCameras = [];
     this.picked = "";
     this.even = false;
-    this.#moving = call.status !== "idle";
     await this.attempt("Couldn't join the call", () => call.join(server, channel));
-    this.#moving = false;
   }
 
   async leaveCall() {

@@ -24,6 +24,8 @@ declare global {
     connections: RTCPeerConnection[];
     /** What the page plays sound with, apart from its elements. */
     contexts: AudioContext[];
+    /** Every microphone that was opened, also those that are off again. */
+    microphones: MediaStreamTrack[];
     /** Whether the next screen comes with sound, and whether a lot happens on it. */
     loud: boolean;
     busy: boolean;
@@ -112,9 +114,12 @@ function prepare({ udp, port }: { udp: boolean; port: number }) {
 
   // Real microphones and cameras take a moment to open, and a lot can happen in it.
   const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  window.microphones = [];
   navigator.mediaDevices.getUserMedia = async (wanted) => {
     await new Promise((done) => setTimeout(done, 500));
-    return open(wanted);
+    const stream = await open(wanted);
+    window.microphones.push(...stream.getAudioTracks());
+    return stream;
   };
 
   window.connections = [];
@@ -332,6 +337,11 @@ export class Person {
   /** How much still works on sound. After a call that has to be nothing. */
   running(): Promise<number> {
     return this.page.evaluate(() => window.contexts.filter((c) => c.state === "running").length);
+  }
+
+  /** Whether each microphone that was opened since the start is still on. */
+  microphones(): Promise<boolean[]> {
+    return this.page.evaluate(() => window.microphones.map((m) => m.readyState === "live"));
   }
 
   /** The sounds that the page played since the last time. */
