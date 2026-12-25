@@ -255,7 +255,7 @@ footer a:hover { color: var(--ink); }
         </div>
 
         <p class="meta" id="meta">For macOS, Windows and Linux. Free and open source.</p>
-        <p class="meta" id="warn" hidden>Your system will warn you the first time you open it. <a href="https://github.com/piheta/sept#install">Here's what to do.</a></p>
+        <p class="meta" id="warn" hidden>Windows will warn you the first time you open it. <a href="https://github.com/piheta/sept#install">Here's what to do.</a></p>
       </div>
     </div>
   </div>
@@ -454,7 +454,7 @@ docker exec sept-node sept-node -address</code></pre>
       dl.href = R + k.file;
       $("dl-label").textContent = `Download for ${k.name}`;
       $("meta").textContent = v + k.note;
-      $("warn").hidden = kind.startsWith("linux");
+      $("warn").hidden = !kind.startsWith("win");
       menu.querySelector(`[data-kind="${kind}"]`)?.classList.add("you");
     } else if (kind === "phone") {
       $("dl-label").textContent = "Downloads";
