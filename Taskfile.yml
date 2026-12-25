@@ -48,8 +48,8 @@ tasks:
     summary: Signs the draft that GitHub built from a tag, and publishes it
     desc: |
       Usage: wails3 task publish TAG=v1.2.3
-      Needs the GitHub command line tool, and the key that apps trust, which
-      `go run ./cmd/release -new-key` made.
+      Needs a Mac with the GitHub command line tool, the key that apps trust, which
+      `go run ./cmd/release -new-key` made, and what build/darwin/sign.sh asks for.
     requires:
       vars: [TAG]
     vars:
@@ -59,6 +59,7 @@ tasks:
     cmds:
       - defer: rm -rf "{{.DIR}}"
       - gh release download "{{.TAG}}" --dir "{{.DIR}}"
+      - rm -f "{{.DIR}}"/sept-macos.zip "{{.DIR}}"/sept-macos.dmg # from a try that didn't get to the end
       # Only what our own workflow built from the commit that this computer tagged
       # gets a signature. The tag on GitHub could have been moved since.
       - |
@@ -68,8 +69,14 @@ tasks:
         done
       # Each file also has to be the one the workflow built under that name.
       - cd "{{.DIR}}" && shasum -a 256 -c SHA256SUMS > /dev/null
+      - build/darwin/sign.sh "{{.DIR}}"
       - go run ./cmd/release -key {{.KEY}} -dir "{{.DIR}}" -version "{{.TAG | default "" | trimPrefix "v"}}"
-      - gh release upload "{{.TAG}}" "{{.DIR}}/update.json" --clobber
+      # Installed apps ask the signed one the same before they take it.
+      - |
+        ditto -xk "{{.DIR}}/sept-macos.zip" "{{.DIR}}/app"
+        says=$(SEPT_DATA="{{.DIR}}/data" "{{.DIR}}/app/Sept.app/Contents/MacOS/sept" -try < "{{.DIR}}/update.json")
+        [ "v$says" = "{{.TAG}}" ] || { echo "the signed app doesn't run" >&2; exit 1; }
+      - gh release upload "{{.TAG}}" "{{.DIR}}/update.json" "{{.DIR}}/sept-macos.zip" "{{.DIR}}/sept-macos.dmg" --clobber
       - gh release edit "{{.TAG}}" --draft=false {{if contains "-" (.TAG | default "")}}--prerelease{{else}}--latest{{end}}
 
   test:

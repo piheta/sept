@@ -23,13 +23,9 @@ your system, or from the [releases](https://github.com/piheta/sept/releases/late
 | Ubuntu 24.04, Debian 13 or later | `sept-linux-amd64.deb` |
 | Other Linux with GTK 4 and WebKitGTK 6 | `sept-linux-amd64.tar.gz`, which is only the program. It doesn't start on Ubuntu, which wants a profile for it that the `.deb` has |
 
-There are `arm64` files for Windows and Linux too. Apple and Microsoft don't know
-the makers of Sept, so they warn you the first time:
-
-- **macOS** refuses to open Sept. Go to System Settings → Privacy & Security, and
-  click **Open Anyway** at the bottom.
-- **Windows** says that it protected your PC. Click **More info**, then
-  **Run anyway**.
+There are `arm64` files for Windows and Linux too. Microsoft doesn't know the makers
+of Sept, so **Windows** says the first time that it protected your PC. Click
+**More info**, then **Run anyway**.
 
 From then on, Sept keeps itself up to date. It looks for a new version every hour,
 downloads it in the background and checks that we signed it. The new version starts
@@ -239,8 +235,8 @@ To work on the interface alone, run `bun run dev` in `frontend` and open
 <http://127.0.0.1:9245/?mock>.
 
 To release a version, push a tag whose message says what's new. GitHub then builds
-a draft. The last command signs and publishes it, on the computer that has the key,
-and apps update to it by themselves. With a suffix, such as `v1.2.3-rc.1`, they don't.
+a draft. The last command signs and publishes it, on the Mac that has the keys, and
+apps update to it by themselves. With a suffix, such as `v1.2.3-rc.1`, they don't.
 
 ```bash
 git tag -a v1.2.3
@@ -249,7 +245,8 @@ wails3 task publish TAG=v1.2.3
 ```
 
 Anyone can check that a file was built here, with
-`gh attestation verify <file> --repo piheta/sept`.
+`gh attestation verify <file> --repo piheta/sept`. For the Mac that is
+`sept-macos-unsigned.zip`, because the app is signed after GitHub built it.
 
 | Folder | Contents |
 |--------|----------|

@@ -1,5 +1,6 @@
 # Builds a release from a tag, as a draft. It has no keys: whoever holds the one
-# that apps trust signs and publishes the draft with `wails3 task publish`.
+# that apps trust, and Apple's certificate, signs and publishes the draft with
+# `wails3 task publish`.
 name: release
 
 on:
@@ -44,10 +45,10 @@ jobs:
         run: |
           codesign --verify --deep --strict bin/Sept.app
           lipo -archs bin/Sept.app/Contents/MacOS/sept
-          # People get the disk image. Installed apps update from the zip.
+          # `publish` signs the app and packs it again. This disk image is only to try it.
           wails3 task darwin:create:dmg APP_NAME=Sept
           mv bin/Sept.dmg out/sept-macos.dmg
-          cd bin && zip -qry ../out/sept-macos.zip Sept.app
+          cd bin && zip -qry ../out/sept-macos-unsigned.zip Sept.app
 
       # Windows doesn't need C code, so it can be built anywhere.
       - name: Build for Windows
@@ -151,7 +152,7 @@ jobs:
           mkdir copy; ditto "$disk/Sept.app" copy/Sept.app # as dragging does
           hdiutil detach -quiet -force "$disk"
           codesign --verify --deep --strict copy/Sept.app
-          unzip -q sept-macos.zip
+          unzip -q sept-macos-unsigned.zip
           /usr/bin/diff -r copy/Sept.app Sept.app
           copy/Sept.app/Contents/MacOS/sept & app=$!
           for _ in $(seq 60); do [ -s "$SEPT_DATA/sept.db" ] && break; kill -0 $app; sleep 1; done
@@ -220,7 +221,7 @@ jobs:
           pattern: for-*
           merge-multiple: true
           path: out
-      - run: cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - run: rm out/sept-macos.dmg && cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: out/*
