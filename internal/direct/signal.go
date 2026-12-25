@@ -15,7 +15,7 @@ const (
 	Answer = "answer" // and here I am
 )
 
-// Apps up to 0.6 use v1. They don't know about new keys, see proto.Version.
+// Apps up to 0.7 use v1. They don't know about new keys, see proto.Version.
 const signalContext = "sept-direct-v2"
 
 // Signal is what two people tell each other to get connected. It can take any

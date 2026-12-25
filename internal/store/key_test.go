@@ -589,7 +589,7 @@ func TestOldRooms(t *testing.T) {
 	}
 }
 
-// A database of 0.6 has no columns for new keys.
+// A database of 0.7 has no columns for new keys.
 func TestDatabaseWithoutKeys(t *testing.T) {
 	dir := t.TempDir()
 	id, err := identity.Load(dir)

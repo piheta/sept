@@ -81,7 +81,7 @@ type link struct {
 	cancel  context.CancelFunc
 	refused string // why the node doesn't let us in, or ""
 	// What the node said when we connected.
-	version int      // see proto.Version, 0 for nodes up to 0.6
+	version int      // see proto.Version, 0 for nodes up to 0.7
 	storage string   // its database
 	session string   // us
 	addrs   []string // where it can tell us our own address, see whereabouts

@@ -18,7 +18,7 @@ const DefaultPort = 7378
 // Version goes up when older apps can't keep up with newer ones any more. A node
 // turns away apps that are older than itself, and tells the others how new it is.
 //
-//	1: servers can get a new key. Apps up to 0.6 would stay behind and not notice.
+//	1: servers can get a new key. Apps up to 0.7 would stay behind and not notice.
 const Version = 1
 
 // TooOld is the code that a node closes the connection to an older app with.
