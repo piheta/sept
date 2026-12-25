@@ -270,6 +270,29 @@ test("the microphone stays on from call to call, and goes off with the last", as
   for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
 });
 
+test("a screen that was only just shared stays behind when going to another call", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.newVoiceChannel("Office");
+  await expect(bob.channel("Office")).toBeVisible();
+  await bob.join("Office");
+  await ann.join("Lounge");
+  // The node hasn't answered yet when she leaves.
+  await ann.page.route("**/wails/runtime", (route) =>
+    route.request().postData()?.includes("v=0") ? route.fulfill({ json: null }) : route.continue(),
+  );
+  await ann.button("Share your screen").click();
+  await ann.page.getByRole("menuitem", { name: "Balanced" }).click();
+  await ann.page.waitForTimeout(500);
+  await ann.page.unrouteAll({ behavior: "wait" });
+  await ann.join("Office");
+  await expect(bob.tile("Ann")).toBeVisible();
+  await expect.poll(() => bob.hearing()).toBe(1);
+  await expect(bob.button("Watch")).toBeHidden();
+});
+
 test("a headset is used as soon as it's there, unless another microphone is chosen", async ({
   world,
 }) => {
