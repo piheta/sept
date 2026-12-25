@@ -362,7 +362,7 @@ footer a:hover { color: var(--ink); }
 
       <dl class="specs">
         <div class="reveal"><dt>Identity</dt><dd>An <code>Ed25519</code> key pair, made on your device the first time Sept opens. Names can repeat; keys can't.</dd></div>
-        <div class="reveal" style="--d:60ms"><dt>Servers</dt><dd>One shared secret, which comes with the invite. The room id, the message keys and the call keys all derive from it. The node never gets it.</dd></div>
+        <div class="reveal" style="--d:60ms"><dt>Servers</dt><dd>One shared secret, which comes with the invite. The room id, the message keys and the call keys all derive from it. The node never gets it. To remove someone, the owner seals a new one for each of the others.</dd></div>
         <div class="reveal" style="--d:120ms"><dt>Messages</dt><dd>Signed by their author, sealed with <code>ChaCha20-Poly1305</code>, and kept in <code>SQLite</code> by every member. Changes to a server only count when its owner signed them.</dd></div>
         <div class="reveal"><dt>Files</dt><dd>Up to 100 MB, each sealed with a key of its own, which travels inside the message. The node stores the pieces.</dd></div>
         <div class="reveal" style="--d:60ms"><dt>Calls</dt><dd><code>WebRTC</code> through the node's forwarder, so you upload each screen once however many watch. Every frame is encrypted again in the app.</dd></div>
@@ -379,7 +379,7 @@ footer a:hover { color: var(--ink); }
         </div>
         <ul>
           <li>A node can't read what it relays, but it does see IP addresses, public keys, and when people are online.</li>
-          <li>Anyone with an invite can read the server and its history. There's no way yet to remove someone, or to replace a key that leaked.</li>
+          <li>Anyone with an invite can read the server and its history, until the owner resets the invites. Someone who was removed can't read what comes after, but may have kept what they had.</li>
           <li>If you lose your device, you lose your identity. There's no recovery yet.</li>
           <li>Messages on your device aren't encrypted there, so use disk encryption.</li>
           <li>The design hasn't been audited.</li>
