@@ -26,6 +26,8 @@ declare global {
     contexts: AudioContext[];
     /** Every microphone that was opened, also those that are off again. */
     microphones: MediaStreamTrack[];
+    /** Which ones the computer has, its default first. Empty for what Chromium makes up. */
+    plugged: string[];
     /** Whether the next screen comes with sound, and whether a lot happens on it. */
     loud: boolean;
     busy: boolean;
@@ -117,10 +119,26 @@ function prepare({ udp, port }: { udp: boolean; port: number }) {
   window.microphones = [];
   navigator.mediaDevices.getUserMedia = async (wanted) => {
     await new Promise((done) => setTimeout(done, 500));
-    const stream = await open(wanted);
-    window.microphones.push(...stream.getAudioTracks());
+    if (!wanted?.audio || !window.plugged.length) {
+      const stream = await open(wanted);
+      window.microphones.push(...stream.getAudioTracks());
+      return stream;
+    }
+    const { ideal } = Object((wanted.audio as MediaTrackConstraints).deviceId);
+    const id = window.plugged.find((name) => name === ideal) ?? window.plugged[0];
+    const stream = await open({ audio: true });
+    const [track] = stream.getAudioTracks();
+    track.getSettings = () => ({ deviceId: id, groupId: id });
+    window.microphones.push(track);
+    // A Mac says that its devices changed when a microphone starts.
+    navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
     return stream;
   };
+  window.plugged = [];
+  const list = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
+  const microphone = (id: string) => ({ kind: "audioinput", deviceId: id, groupId: id, label: id });
+  navigator.mediaDevices.enumerateDevices = async () =>
+    window.plugged.length ? (window.plugged.map(microphone) as MediaDeviceInfo[]) : list();
 
   window.connections = [];
   window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -342,6 +360,23 @@ export class Person {
   /** Whether each microphone that was opened since the start is still on. */
   microphones(): Promise<boolean[]> {
     return this.page.evaluate(() => window.microphones.map((m) => m.readyState === "live"));
+  }
+
+  /** Connects and disconnects microphones, so that there are these, the default first. */
+  async plug(...names: string[]) {
+    await this.page.evaluate((names) => {
+      window.plugged = names;
+      for (const m of window.microphones) if (!names.includes(m.getSettings().deviceId!)) m.stop();
+      navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+    }, names);
+  }
+
+  /** The microphones that are on, by name. */
+  using(): Promise<string> {
+    return this.page.evaluate(() => {
+      const on = window.microphones.filter((m) => m.readyState === "live");
+      return on.map((m) => m.getSettings().deviceId).join();
+    });
   }
 
   /** The sounds that the page played since the last time. */
