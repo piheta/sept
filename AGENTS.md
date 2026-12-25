@@ -395,7 +395,11 @@ suffix, such as `v1.2.3-rc.1`, becomes a prerelease that apps leave alone.
 Apps install a release by themselves within hours, so look at it well before you publish
 it. To stop a bad one, mark the release before it as the latest again
 (`gh release edit vX.Y.Z --latest`). Apps that haven't installed it yet drop it at their next
-check. Those that have it need a newer version.
+check. Those that have it need a newer version. If the bad one raised `proto.Version`, its nodes
+refuse the apps before it, so nodes have to go back as well:
+`gh workflow run latest.yml -f tag=vX.Y.Z`, with the same version. But going back behind 0.8
+undoes removals: apps up to 0.7 give the server's history to people who were removed. Once
+someone was, a fixed release is better than going back.
 
 1. **Check that everything passes** on `main`: CI, the full Go tests and the
    page's checks. Then push.
