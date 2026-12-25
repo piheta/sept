@@ -45,7 +45,8 @@
   function opened(menuNode: HTMLElement) {
     before = document.activeElement;
     const first = menuNode.querySelector<HTMLElement>(focusable);
-    if (first) autofocus(first);
+    // With the pointer, no item is to light up before it gets there.
+    autofocus(first && (menu?.keys || first.matches("input")) ? first : menuNode);
   }
 
   function onkeydown(e: KeyboardEvent & { currentTarget: HTMLElement }) {
@@ -54,7 +55,8 @@
     e.preventDefault();
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>(focusable)];
     const at = items.indexOf(document.activeElement as HTMLElement);
-    items[(at + step + items.length) % items.length]?.focus();
+    const next = at < 0 && step < 0 ? items.length - 1 : (at + step + items.length) % items.length;
+    items[next]?.focus();
   }
 </script>
 
@@ -71,7 +73,8 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         bind:this={node}
-        class="scroll-thin max-h-[calc(100vh-1rem)] w-max max-w-72 min-w-52 overflow-y-auto p-1"
+        tabindex="-1"
+        class="scroll-thin max-h-[calc(100vh-1rem)] w-max max-w-72 min-w-52 overflow-y-auto p-1 outline-none"
         {onkeydown}
         {@attach opened}
       >

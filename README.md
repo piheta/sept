@@ -47,8 +47,8 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   180 days. Whoever was removed can't read what comes after, and their Sept deletes its
   copy of the server. Invites from before stop working. The owner finds this under
   **Members** in the menu of the server, or by clicking someone's name. Someone with Sept
-  on two computers is two people, so remove both. If you let someone back in, they get the
-  history from the others, but what they wrote while they were offline is lost.
+  on two computers is two people, so remove both. This can't be undone: whoever was removed
+  stays out, also with a new invite.
   **Reset invites** gives a server a new key without removing anyone, for when an invite
   got into the wrong hands.
 - **Messages** are signed by their author, encrypted with the server's key and

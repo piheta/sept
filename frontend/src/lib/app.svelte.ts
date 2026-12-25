@@ -40,7 +40,7 @@ export type Tab = "people" | "servers" | "settings";
 
 export type Dialog =
   | { kind: "add-server"; tab: "create" | "join" }
-  | { kind: "invite"; server: string; whom?: string }
+  | { kind: "invite"; server: string }
   | { kind: "rename-server"; server: string }
   | { kind: "move-server"; server: string }
   | { kind: "members"; server: string }

@@ -277,8 +277,7 @@ test("someone who is removed is out of the call, and the others go on", async ({
   await expect.poll(() => bob.running()).toBe(0);
   await ann.button("Den options").click();
   await ann.page.getByRole("menuitem", { name: "Members" }).click();
-  for (const who of [mallory, bob])
-    await expect(ann.button(`Let back in: ${who.name}`)).toBeVisible();
+  await expect(ann.page.getByRole("dialog").getByRole("listitem")).toHaveCount(1);
 });
 
 test("a call goes on with a new key, also for someone with a slow page", async ({ world }) => {

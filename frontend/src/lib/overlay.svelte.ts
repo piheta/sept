@@ -12,7 +12,7 @@ export type MenuItem =
 
 export const overlay = $state<{
   tip: { text: string; keys: string; anchor: Element } | null;
-  menu: { anchor: Anchor; label: string; items: MenuItem[] } | null;
+  menu: { anchor: Anchor; label: string; items: MenuItem[]; keys: boolean } | null;
   /** How many dialogs are open, on top of each other. */
   dialogs: number;
 }>({ tip: null, menu: null, dialogs: 0 });
@@ -32,8 +32,9 @@ export function openMenu(event: MouseEvent, label: string, items: MenuItem[], be
   // Menus opened from the keyboard have no pointer position.
   const anchor =
     below || (!event.clientX && !event.clientY) ? target : { x: event.clientX, y: event.clientY };
+  const keys = target.matches(":focus-visible, :has(:focus-visible)");
   overlay.tip = null;
-  overlay.menu = { anchor, label, items };
+  overlay.menu = { anchor, label, items, keys };
 }
 
 let closedAt = -Infinity;

@@ -24,7 +24,7 @@ type KeyChange struct {
 	Removed map[string]int64 `json:"removed,omitempty"`
 }
 
-var ErrRemoved = errors.New("you were removed from this server. Ask the owner for a new invite")
+var ErrRemoved = errors.New("the owner removed you from this server")
 
 // newKey makes the next key of a server of ours, for everyone in it but those in
 // Removed.

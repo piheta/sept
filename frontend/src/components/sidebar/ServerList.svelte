@@ -37,6 +37,7 @@
         id={server.id}
         title={server.name}
         dim={!server.online}
+        gone={!!server.out}
         muted={isMuted(server.id)}
         onclick={server.channels.length ? undefined : () => app.openServer(server.id)}
         oncontextmenu={(e) => serverMenu(e, server)}
@@ -45,10 +46,7 @@
         {#snippet icon()}<ServerIcon {server} />{/snippet}
 
         {#snippet marks(open)}
-          {#if server.out}
-            <span class="ml-1.5 shrink-0"><Icon name="user-x" size="1rem" /></span>
-            <span class="sr-only">You aren't in it any more</span>
-          {/if}
+          {#if server.out}<span class="sr-only">You aren't in it any more</span>{/if}
           {#if !open}
             <Marks
               unread={server.channels.reduce((n, c) => n + unreadIn(server, c), 0)}

@@ -67,7 +67,7 @@ export class Draft {
   readonly chosen = new Map<string, string>();
 
   constructor(
-    private server: string,
+    readonly server: string,
     private channel: string,
   ) {}
 
@@ -155,4 +155,9 @@ export function writing(is: () => boolean) {
 
 /** Whether a restart would lose something that `keepDrafts` doesn't save. */
 export const losing = () =>
-  unsaved > 0 || [...drafts.values()].some((d) => d.reply || d.files.length || d.outgoing.length);
+  unsaved > 0 ||
+  [...drafts.values()].some((d) => {
+    const server = app.find(d.server);
+    if (!server || server.out) return false; // nobody can send or clear it any more
+    return d.reply || d.files.length || d.outgoing.length;
+  });

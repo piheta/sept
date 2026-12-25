@@ -13,9 +13,7 @@
   <div class="w-full text-balance break-words">
     {#if server.out === "removed"}
       <h1 class="text-[1.3rem] font-bold">You were removed from {server.name}</h1>
-      <p class="mt-1 text-gray-300">
-        Your copy of its messages was deleted. To come back, ask the owner for a new invite.
-      </p>
+      <p class="mt-1 text-gray-300">Your copy of its messages was deleted.</p>
     {:else}
       <h1 class="text-[1.3rem] font-bold">You need a new invite to {server.name}</h1>
       <p class="mt-1 text-gray-300">Old ones stopped working. Ask someone in the server.</p>

@@ -16,15 +16,20 @@
   let also = $state<string[]>([]);
 
   async function remove() {
+    const more = namesakes.length > also.length;
     await backend.newKey(server.id, [...server.removed.map((m) => m.key), person, ...also]);
-    app.toast("info", "Removed", `${name} is out of ${server.name}.`);
+    const text = more ? `Another ${name} is still in` : `${name} is out of`;
+    app.toast("info", "Removed", `${text} ${server.name}.`);
   }
 </script>
 
 <Confirm title="Remove {name} from {server.name}?" confirm="Remove" onconfirm={remove} {onclose}>
   <div class="flex items-center gap-3">
     <Avatar id={person} />
-    <p>They lose access, and their copy of the messages is deleted. Old invites stop working.</p>
+    <p>
+      They lose access for good, and their copy of the messages is deleted. Old invites stop
+      working.
+    </p>
   </div>
   {#each namesakes as { key } (key)}
     <label class="mt-3 flex cursor-pointer items-center gap-2.5 rounded-md bg-field px-2.5 py-1.5">

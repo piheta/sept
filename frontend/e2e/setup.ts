@@ -107,7 +107,7 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   await expect(bob.page.getByRole("heading", { name: "general" })).toBeVisible();
 });
 
-test("someone with two computers is removed from both, and let back in", async ({ world }) => {
+test("someone with two computers is removed from both, and stays out", async ({ world }) => {
   const [ann, liv] = [await world.person("Ann"), await world.person("Liv")];
   const laptop = await world.newcomer("Liv's laptop");
   await laptop.button("Skip").click();
@@ -129,35 +129,47 @@ test("someone with two computers is removed from both, and let back in", async (
   };
   await choose("Members");
   await expect(dialog("Members of Den").getByRole("listitem")).toHaveCount(3);
-  await ann.button("Remove: Liv").first().click();
   const question = dialog("Remove Liv from Den?");
   const remove = question.getByRole("button", { name: "Remove" });
-  // The second click of a double click on the list can land here, and isn't an answer.
-  await remove.dispatchEvent("click", { detail: 2 });
+  // The second click of a double click on the list can land on the question's button, which
+  // has the focus, and isn't an answer. A quick one after that is.
+  await ann
+    .button("Remove: Liv")
+    .first()
+    .evaluate(async (button: HTMLElement) => {
+      button.click();
+      await new Promise(requestAnimationFrame);
+      const second = new MouseEvent("click", { detail: 2, bubbles: true });
+      document.activeElement!.dispatchEvent(second);
+    });
   await question.getByText("Also remove the other Liv").click();
-  await remove.click();
+  await ann.page.waitForTimeout(400);
+  await remove.dispatchEvent("click", { detail: 3 });
   for (const { page } of [liv, laptop]) {
     await expect(page.getByRole("heading", { name: "You were removed from Den" })).toBeVisible();
     await expect(page.getByText("soup at six")).toBeHidden();
   }
 
+  // A new invite is no way back, whether it has the same key or a newer one.
   await ann.page.keyboard.press("Escape");
-  await choose("Reset invites"); // which lets nobody back in
+  const invite = async () => {
+    await choose("Invite people");
+    const text = await dialog("Invite people to Den")
+      .getByText(/^sept:/)
+      .textContent();
+    await ann.page.keyboard.press("Escape");
+    return text!.trim();
+  };
+  await accept(liv, await invite());
+  await expect(liv.page.getByRole("alert")).toHaveText("The owner removed you from this server");
+  await choose("Reset invites");
   await ann.button("Reset").click();
-  await choose("Members");
-  await ann.button("Let back in: Liv").first().click();
-  await expect(dialog("Invite Liv to Den")).toBeVisible();
-  await ann.page.keyboard.press("Escape");
-  await choose("Members");
-  await ann.button("Let back in: Liv").click();
-  // It is the newest one, so it works for both.
-  const invite = await dialog("Invite Liv to Den")
-    .getByText(/^sept:/)
-    .textContent();
-  for (const person of [liv, laptop]) {
-    await accept(person, invite!.trim());
-    await expect(person.page.getByText("soup at six")).toBeVisible();
-  }
+  await accept(laptop, await invite());
+  await laptop.page.waitForTimeout(1500);
+  await expect(
+    laptop.page.getByRole("heading", { name: "You were removed from Den" }),
+  ).toBeVisible();
+  await expect(laptop.page.getByText("soup at six")).toBeHidden();
 });
 
 test("only a Mac asks what Sept may use", async ({ world }) => {

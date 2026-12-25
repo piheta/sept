@@ -6,9 +6,7 @@
   import Button from "../ui/Button.svelte";
   import Modal from "../ui/Modal.svelte";
 
-  /** With whom, it's for someone who was just let back in. That made older invites useless. */
-  type Props = { server: string; whom?: string; onclose: () => void };
-  let { server, whom, onclose }: Props = $props();
+  let { server, onclose }: { server: string; onclose: () => void } = $props();
 
   let copied = $state(false);
   const name = $derived(app.servers.find((s) => s.id === server)?.name ?? "");
@@ -20,7 +18,7 @@
   }
 </script>
 
-<Modal title="Invite {whom ?? 'people'} to {name}" {onclose}>
+<Modal title="Invite people to {name}" {onclose}>
   {#await invite}
     <p class="text-gray-400">Loading</p>
   {:then text}
@@ -30,9 +28,7 @@
       {text}
     </p>
     <p class="mt-2.5 text-[0.84rem] text-gray-400">
-      Send this privately. Anyone who has it can join{whom
-        ? ". Invites from before stopped working."
-        : ", until the owner resets invites."}
+      Send this privately. Anyone who has it can join, until the owner resets invites.
     </p>
     <div class="mt-4 flex justify-end">
       <Button look="main" icon={copied ? "check" : "copy"} onclick={() => copyInvite(text)}>
