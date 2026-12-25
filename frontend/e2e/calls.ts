@@ -270,6 +270,34 @@ test("the microphone stays on from call to call, and goes off with the last", as
   for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
 });
 
+test("a headset is used as soon as it's there, unless another microphone is chosen", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.plug("Built in");
+  for (const person of [ann, bob]) await person.join();
+  await ann.button("Mute").click();
+  await ann.plug("Headset", "Built in");
+  await expect.poll(() => ann.using()).toBe("Headset");
+  expect(await bob.hearing()).toBe(0);
+  await ann.button("Unmute").click();
+  await expect.poll(() => bob.hearing()).toBe(1);
+  await ann.plug("Built in");
+  await expect.poll(() => ann.using()).toBe("Built in");
+  await expect.poll(() => bob.hearing()).toBe(1);
+  expect(await ann.microphones()).toEqual([false, false, true]); // none for nothing
+
+  await ann.button("Settings").first().click();
+  await ann.button("Voice and video").first().click();
+  await ann.page.getByRole("combobox", { name: "Microphone" }).selectOption("Built in");
+  await expect.poll(() => ann.microphones()).toHaveLength(4);
+  await ann.plug("Headset", "Built in");
+  await ann.page.waitForTimeout(1500);
+  expect(await ann.using()).toBe("Built in");
+  expect(await ann.microphones()).toHaveLength(4);
+});
+
 test("someone who is removed is out of the call, and the others go on", async ({ world }) => {
   const people = [
     await world.person("Ann"),

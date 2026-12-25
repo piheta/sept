@@ -211,6 +211,8 @@ class Call implements CallEngine {
   #keyed = new Set<string>();
 
   #mic: MediaStreamTrack | null = null;
+  /** The microphone that we should have used when the devices last changed, see #followMic. */
+  #wanted = "";
   /** Everything being captured. It stays here until it stops, also while reconnecting. */
   #screens = new Set<Screen>();
   #camera = $state.raw<Camera | null>(null);
@@ -261,9 +263,11 @@ class Call implements CallEngine {
     backend.on("state", (state) => this.#update(state));
     void backend.getState().then((state) => this.#update(state));
     Wails.On("call", ({ data }) => this.#event(data));
-    navigator.mediaDevices?.addEventListener("devicechange", () => {
-      if (this.#mic?.readyState === "ended") void this.#replaceMic();
-    });
+    const following = queue();
+    navigator.mediaDevices?.addEventListener(
+      "devicechange",
+      () => void following(() => this.#followMic()),
+    );
   }
 
   // --- Joining and leaving ---
@@ -302,6 +306,7 @@ class Call implements CallEngine {
     this.#end();
     this.#mic?.stop();
     this.#mic = null;
+    this.#wanted = "";
     void this.#context?.suspend(); // or a Mac wouldn't fall asleep any more
     this.status = "idle";
     this.server = this.channel = "";
@@ -1205,6 +1210,24 @@ class Call implements CallEngine {
         ? "Sept isn't allowed to use the microphone, so others can't hear you. You can allow it in your system's privacy settings."
         : "No working microphone was found, so others can't hear you.";
     }
+  }
+
+  /**
+   * Moves to another microphone when ours is gone, or when the one we should use has come: the
+   * chosen one, or else the system's, which is the first. Starting one can change the devices
+   * again, so if we still don't have it then, we leave it at that.
+   */
+  async #followMic() {
+    const off = () => !this.#mic && this.status !== "connected"; // or about to open
+    if (off()) return;
+    const { inputs } = await this.devices();
+    if (off()) return; // they hung up meanwhile
+    const right = inputs.find((d) => d.deviceId === this.audio.input) ?? inputs[0];
+    const name = (d?: { deviceId?: string; groupId?: string }) => `${d?.deviceId} ${d?.groupId}`;
+    const before = this.#wanted;
+    this.#wanted = name(right);
+    const better = right && ![before, name(this.#mic?.getSettings())].includes(this.#wanted);
+    if (better || this.#mic?.readyState === "ended") await this.#replaceMic();
   }
 
   async #replaceMic() {
