@@ -798,11 +798,13 @@ class Call implements CallEngine {
     // Taken before we wait for anything, or another share could take it as well.
     Object.assign(slot, { busy: true, video, audio, quality });
     const pub = this.#pub;
+    const generation = this.#generation;
     try {
       await this.#learnKey(slot.id, this.#me);
       if (pub) await this.#carry(slot);
       else await App.CallPublish(slot.id, kind);
     } catch (error) {
+      if (generation !== this.#generation) throw error; // or it would show up in the next call
       if (pub === this.#pub) {
         await this.#release(slot); // the others may have heard of it already
         // It may be only half set up on the node, so the next one starts over.
@@ -1205,6 +1207,7 @@ class Call implements CallEngine {
       this.#mic = stream.getAudioTracks()[0] ?? null;
       if (this.#mic) this.#mic.enabled = !this.muted;
     } catch (error) {
+      if (this.#mic?.readyState === "live") return; // they still hear us
       const denied = (error as DOMException).name === "NotAllowedError";
       this.error = denied
         ? "Sept isn't allowed to use the microphone, so others can't hear you. You can allow it in your system's privacy settings."
@@ -1223,7 +1226,9 @@ class Call implements CallEngine {
     const { inputs } = await this.devices();
     if (off()) return; // they hung up meanwhile
     const right = inputs.find((d) => d.deviceId === this.audio.input) ?? inputs[0];
-    const name = (d?: { deviceId?: string; groupId?: string }) => `${d?.deviceId} ${d?.groupId}`;
+    // Chromium calls the system's one "default", whichever that is. Only its group tells.
+    const name = (d?: { deviceId?: string; groupId?: string }) =>
+      d?.deviceId === "default" ? `default ${d.groupId}` : `${d?.deviceId}`;
     const before = this.#wanted;
     this.#wanted = name(right);
     const better = right && ![before, name(this.#mic?.getSettings())].includes(this.#wanted);
