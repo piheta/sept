@@ -15,6 +15,8 @@
     id: string;
     title: string;
     dim?: boolean;
+    /** For something we aren't part of any more. */
+    gone?: boolean;
     muted?: boolean;
     /** Stands before the title, in place of the arrow that shows it folds. */
     icon?: Snippet;
@@ -34,6 +36,7 @@
     id,
     title,
     dim = false,
+    gone = false,
     muted = false,
     icon,
     marks,
@@ -59,9 +62,11 @@
     <button
       type="button"
       data-row
-      class="flex min-w-0 flex-1 items-center rounded-md text-left text-[0.84rem] leading-6 font-semibold [&>svg]:opacity-55 {dim
-        ? 'text-gray-400'
-        : 'text-gray-300'}"
+      class="flex min-w-0 flex-1 items-center rounded-md text-left text-[0.84rem] leading-6 font-semibold [&>svg]:opacity-55 {gone
+        ? 'text-gray-400 opacity-70 grayscale'
+        : dim
+          ? 'text-gray-400'
+          : 'text-gray-300'}"
       aria-expanded={onclick ? undefined : open}
       onclick={press}
       {oncontextmenu}
@@ -75,7 +80,9 @@
           class="transition-transform duration-150 {open ? '' : '-rotate-90'}"
         />
       {/if}
-      <span class="truncate {icon ? 'ml-2' : 'ml-1'}">{title}</span>
+      <span class="truncate {icon ? 'ml-2' : 'ml-1'} {gone ? 'pr-0.5 font-normal italic' : ''}">
+        {title}
+      </span>
       {@render marks?.(open)}
     </button>
     {#if muted}

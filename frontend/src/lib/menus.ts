@@ -94,16 +94,6 @@ export function leave(server: Server) {
   }
 }
 
-/** For someone who was removed. The invites they know don't work any more, so they need a new one. */
-export async function letBackIn(server: Server, key: string) {
-  const whom = app.nameOf(key, server);
-  const removed = server.removed.map((m) => m.key).filter((k) => k !== key);
-  const run = () => backend.newKey(server.id, removed);
-  if (await app.attempt(`Couldn't let ${whom} back in`, run)) {
-    app.dialog = { kind: "invite", server: server.id, whom };
-  }
-}
-
 export function newChannel(server: Server, channelKind: "text" | "voice") {
   app.dialog = { kind: "channel", server: server.id, id: "", name: "", channelKind };
 }
@@ -239,9 +229,6 @@ export function personMenu(
         { type: "line" },
         action(`Remove from ${server.name}`, "user-minus", remove, true),
       );
-    } else if (server.removed.some((m) => m.key === key)) {
-      const back = () => void letBackIn(server, key);
-      items.push({ type: "line" }, action(`Let back into ${server.name}`, "user-plus", back));
     }
   }
   openMenu(event, name, items);

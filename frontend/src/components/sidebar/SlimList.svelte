@@ -64,28 +64,23 @@
 {:else}
   {#each app.servers as server, i (server.id)}
     {#if i === 0}{@render line()}{/if}
+    {const gone = $derived(server.out && `You aren't in ${server.name} any more`)}
     <!-- Which server the channels below are from. -->
-    <div class="mr-1.5 mb-1.5 ml-3.5 flex justify-center" {@attach tip(server.name)}>
-      <ServerIcon {server} size="1.5rem" />
+    <div class="mr-1.5 mb-1.5 ml-3.5 flex justify-center" {@attach tip(gone || server.name)}>
+      {#if gone}
+        <button
+          type="button"
+          class="opacity-70 grayscale"
+          aria-label={gone}
+          onclick={() => app.openServer(server.id)}
+        >
+          <ServerIcon {server} size="1.5rem" />
+        </button>
+      {:else}
+        <ServerIcon {server} size="1.5rem" />
+      {/if}
     </div>
     <ul class="mr-1.5 mb-2 ml-3.5" aria-label={server.name} data-channels={server.id}>
-      {#if server.out}
-        {const text = $derived(`You aren't in ${server.name} any more`)}
-        <li>
-          <button
-            type="button"
-            data-row
-            aria-label={text}
-            class={item}
-            {@attach tip(text)}
-            onclick={() => app.openServer(server.id)}
-          >
-            <span class="flex size-10 items-center justify-center text-gray-300">
-              <Icon name="user-x" size="1.25rem" />
-            </span>
-          </button>
-        </li>
-      {/if}
       {#each arranged(server) as channel (channel.id)}
         {const selected = $derived(app.pane.shows(server.id, channel.id))}
         {const shown = $derived(app.elsewhere(server.id, channel.id))}

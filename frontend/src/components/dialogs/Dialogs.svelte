@@ -23,7 +23,7 @@
     {#if dialog.kind === "add-server"}
       <AddServer tab={dialog.tab} {onclose} />
     {:else if dialog.kind === "invite"}
-      <Invite server={dialog.server} whom={dialog.whom} {onclose} />
+      <Invite server={dialog.server} {onclose} />
     {:else if dialog.kind === "rename-server"}
       <NameDialog
         title="Rename server"

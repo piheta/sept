@@ -17,6 +17,13 @@
 
   let busy = $state(false);
   let error = $state("");
+  const opened = performance.now();
+
+  /**
+   * Whether this is the second click of a double click, which was meant for what opened this.
+   * That can be in the same spot, so later clicks count, however quick they are.
+   */
+  const early = (e: MouseEvent) => e.detail > 1 && performance.now() - opened < 400;
 
   async function run() {
     busy = true;
@@ -36,8 +43,7 @@
   {#if error}<p class="mt-2 text-[0.88rem] text-bad" role="alert">{error}</p>{/if}
   <div class="mt-4 flex justify-end gap-2">
     <Button onclick={onclose}>Cancel</Button>
-    <!-- The second click of a double click was meant for what opened this. -->
-    <Button {look} disabled={busy} onclick={(e) => e.detail < 2 && run()} {@attach autofocus}>
+    <Button {look} disabled={busy} onclick={(e) => early(e) || run()} {@attach autofocus}>
       {confirm}
     </Button>
   </div>
