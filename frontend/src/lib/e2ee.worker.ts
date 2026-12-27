@@ -76,8 +76,8 @@ function nonce(counter: number): Uint8Array<ArrayBuffer> {
   return iv;
 }
 
-// A track can go to the node and to several people at once, each with their own
-// encryptor. They share one counter per key, so no nonce is used twice.
+// A share can get another line to the node, and with it another encryptor. The counter
+// belongs to the key, so no nonce is used twice.
 function encryptor(options: TransformOptions) {
   return async (frame: Frame, out: TransformStreamDefaultController<Frame>) => {
     const state = keys.get(options.key);

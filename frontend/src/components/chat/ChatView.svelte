@@ -19,7 +19,7 @@
   // The parent remounts this per channel, so reading `chat` once is intended.
   // svelte-ignore state_referenced_locally
   const draft = draftOf(chat.server, chat.channel);
-  /** Our notes to ourselves, which stay on this device. */
+  /** Our notes to ourselves. */
   const notes = $derived(!!server.peer && server.peer === app.me?.key);
   /** A private chat is called after the other person. */
   const title = $derived(
@@ -94,9 +94,7 @@
   <MessageList
     {chat}
     name={title}
-    empty={notes
-      ? "Notes to yourself. They stay on this device and nobody else sees them."
-      : undefined}
+    empty={notes ? "Notes to yourself. Only you see them." : undefined}
     {editing}
     onreply={(m) => {
       editing = "";

@@ -92,11 +92,17 @@ export const backend: Backend = {
   getState: () => App.GetState() as Promise<State>,
   setName: App.SetName,
   setAbout: App.SetAbout,
-  setDirect: App.SetDirect,
   setPicture,
   pictureUrl: (id) => `/pictures/${id}`,
   // As a blob, all places that show it share one copy.
   fetchGif: async (id) => blobUrl(await App.FetchGIF(id), "image/gif"),
+
+  offerLink: App.OfferLink,
+  linkTo: App.LinkTo,
+  acceptLink: App.AcceptLink,
+  cancelLink: App.CancelLink,
+  removeDevices: App.RemoveDevices,
+  erase: App.Erase,
 
   addNode: App.AddNode,
   removeNode: App.RemoveNode,

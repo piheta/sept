@@ -20,6 +20,11 @@ import (
 
 const server = "room"
 
+func TestMain(m *testing.M) {
+	identity.Settled = 0 // no test can wait for a day
+	os.Exit(m.Run())
+}
+
 func newStore(t *testing.T, name, owner string) *Store {
 	t.Helper()
 	dir := t.TempDir()
@@ -51,6 +56,17 @@ func add(t *testing.T, s *Store, e Entry) Signed {
 		t.Fatal(err)
 	}
 	return signed
+}
+
+// must is for calls that return a value too: must(f())(t).
+func must[T any](v T, err error) func(*testing.T) T {
+	return func(t *testing.T) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
 }
 
 func receive(t *testing.T, s *Store, entries ...Signed) {
@@ -170,7 +186,7 @@ func TestRejectsForgeries(t *testing.T) {
 	mallory := newStore(t, "Mallory", alice.id.Key())
 
 	genuine := add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "hello"})
-	if padded := (Entry{Author: alice.id.Key() + "\n", Kind: KindText, Channel: "general", Text: "hi"}); true {
+	if padded := (Entry{Device: alice.id.Key() + "\n", Kind: KindText, Channel: "general", Text: "hi"}); true {
 		signed, err := sign(alice.id, server, padded)
 		if err != nil {
 			t.Fatal(err)
@@ -188,7 +204,7 @@ func TestRejectsForgeries(t *testing.T) {
 		t.Error("accepted an entry replayed from another server")
 	}
 
-	forged, err := sign(mallory.id, server, Entry{Author: alice.id.Key(), Kind: KindText, Channel: "general", Text: "I am Alice"})
+	forged, err := sign(mallory.id, server, Entry{Device: alice.id.Key(), Kind: KindText, Channel: "general", Text: "I am Alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +297,7 @@ func TestUnreadAndUnsent(t *testing.T) {
 		add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "one"}),
 		add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "hey @[Bob" + MentionOf(bob.id.Key())}))
 
-	old, err := sign(alice.id, server, Entry{Author: alice.id.Key(), SentAt: time.Now().Add(-time.Hour).UnixMilli(),
+	old, err := sign(alice.id, server, Entry{Device: alice.id.Key(), SentAt: time.Now().Add(-time.Hour).UnixMilli(),
 		Kind: KindText, Channel: "general", Text: "before Bob joined"})
 	if err != nil {
 		t.Fatal(err)
@@ -437,7 +453,6 @@ func TestValidation(t *testing.T) {
 		"no channel":      {Kind: KindText, Text: "x"},
 		"too long":        {Kind: KindText, Channel: "general", Text: string(make([]rune, MaxText+1))},
 		"unnamed channel": {Kind: KindChannel, Channel: "x", Type: "text"},
-		"odd channel":     {Kind: KindChannel, Channel: "x", Name: "x", Type: "video"},
 	} {
 		if _, err := s.Append(server, e); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -458,10 +473,12 @@ func handmade(t *testing.T, id *identity.Identity, fields string) Signed {
 	return Signed{Body: body, Sig: id.Sign(entryContext, []byte(server), body)}
 }
 
+// deep is JSON that not every parser reads.
+var deep = strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
+
 // Nobody can make a channel unreadable with an entry that looks fine to some
 // parsers and not to others.
 func TestOddEntries(t *testing.T) {
-	deep := strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
 	for name, fields := range map[string]string{
 		"deep":      `"kind":"text","text":"hi","x":` + deep,
 		"two lists": `"kind":"text","text":"hi","files":"odd","Files":[]`,
@@ -539,7 +556,7 @@ func TestClocks(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob := newStore(t, "Bob", alice.id.Key())
 	at := func(ahead time.Duration) Signed {
-		signed, err := sign(alice.id, server, Entry{Author: alice.id.Key(),
+		signed, err := sign(alice.id, server, Entry{Device: alice.id.Key(),
 			SentAt: time.Now().Add(ahead).UnixMilli(), Kind: KindText, Channel: "general", Text: "hi"})
 		if err != nil {
 			t.Fatal(err)
@@ -572,13 +589,45 @@ func TestLackingNothing(t *testing.T) {
 	}
 }
 
-// Older versions left what they deleted in the file.
-func TestDeletedBeforeUpdating(t *testing.T) {
+// Until this version has shown that it works, 0.8 can come back and has to find its own
+// database as it was. What had been deleted in there doesn't come along.
+func TestOldDatabase(t *testing.T) {
 	dir := t.TempDir()
 	id, err := identity.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	old, copied := filepath.Join(dir, before), filepath.Join(dir, database)
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	// run opens it, and tells what messages it has before it writes another.
+	run := func(write string, end func(*Store) error, want ...string) {
+		t.Helper()
+		s, err := Open(dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var got []string
+		for _, m := range page(t, s) {
+			got = append(got, m.Text)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("there is %q, want %q", got, want)
+		}
+		add(t, s, text("Bob", write))
+		if err := end(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fails := func(*Store) error { return nil }
+
 	s, err := Open(dir, id)
 	if err != nil {
 		t.Fatal(err)
@@ -587,33 +636,44 @@ func TestDeletedBeforeUpdating(t *testing.T) {
 	if _, err := s.db.Exec(`PRAGMA secure_delete = off`); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(s.SetName("Bob"), s.AddServer(Server{ID: server, Owner: id.Key(), Secret: []byte("x")})); err != nil {
+	if err := errors.Join(s.SetName("Bob"), s.AddServer(Server{ID: server, Owner: id.Key(), Secret: []byte("x")}),
+		s.AddServer(Server{ID: "other", Owner: id.Key(), Secret: []byte("y")})); err != nil {
 		t.Fatal(err)
 	}
+	add(t, s, text("Bob", "one"))
 	for range 50 {
-		add(t, s, Entry{Kind: KindText, Channel: "general", Text: "between us"})
-	}
-	if _, err := s.db.Exec(`PRAGMA user_version = 5`); err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(s.RemoveServer(server), s.Close()); err != nil {
-		t.Fatal(err)
-	}
-	found := func() bool {
-		data, err := os.ReadFile(filepath.Join(dir, "sept.db"))
-		if err != nil {
+		if _, err := s.Append("other", text("Bob", "between us")); err != nil {
 			t.Fatal(err)
 		}
-		return bytes.Contains(data, []byte("between us"))
 	}
-	if !found() {
-		t.Fatal("this looks in the wrong place")
-	}
-	if s, err = Open(dir, id); err != nil {
+	if err := errors.Join(s.RemoveServer("other"), s.Close(), os.Rename(copied, old)); err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
-	if found() {
-		t.Error("it's still there after updating")
+	was := read(old)
+	if !bytes.Contains(was, []byte("between us")) {
+		t.Fatal("this looks in the wrong place")
+	}
+	long := time.Now().Add(-keepOld - time.Hour)
+	age := func() {
+		t.Helper()
+		if err := os.Chtimes(old, long, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	age() // he hadn't used it for that long
+
+	run("lost", fails, "one")
+	if bytes.Contains(read(copied), []byte("between us")) {
+		t.Error("what was deleted came along")
+	}
+	run("two", (*Store).Settle, "one")
+	run("three", fails, "one", "two")
+	if !bytes.Equal(read(old), was) { // which stays for a month from now
+		t.Error("the old file changed")
+	}
+	age()
+	run("four", fails, "one", "two", "three")
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old file stays for good")
 	}
 }

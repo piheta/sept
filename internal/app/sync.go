@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/piheta/sept/internal/client"
-	"github.com/piheta/sept/internal/direct"
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
@@ -29,8 +28,7 @@ import (
 // Each then asks the other for the entries it lacks, one Want at a time.
 
 const (
-	profileContext = "sept-profile-v1"
-	resyncEvery    = 2 * time.Minute
+	profileContext = "sept-profile-v2"
 	// giveUp is how long we wait for an answer before trying again.
 	giveUp = 30 * time.Second
 	// batchBytes keeps a sealed packet, base64 included, under proto.MaxPayload.
@@ -43,11 +41,20 @@ const (
 	recent = 2 * time.Minute
 )
 
+var resyncEvery = 2 * time.Minute
+
+// profile is how the others in a room know who we are: the node only passes it on, sealed
+// for them. Key is this device, and signs it.
 type profile struct {
 	Name string `json:"name"`
+	Key  string `json:"key"`
 	Sig  []byte `json:"sig"`
-	// Direct means they can be connected to directly.
-	Direct bool `json:"direct,omitempty"`
+}
+
+// parts are what it signs. The login is the key that the node knows us by, and reports. So
+// nobody else can use the profile.
+func (p profile) parts(server, login string) [][]byte {
+	return [][]byte{[]byte(server), []byte(p.Name), []byte(login)}
 }
 
 // packet is what members send each other, sealed with the server's key.
@@ -60,22 +67,8 @@ type packet struct {
 	IDs     []string `json:"ids,omitempty"`
 	Want    []string `json:"want,omitempty"`
 	Typing  string   `json:"typing,omitempty"`
-
-	// For direct connections, see direct.go. All but Signal only go over those.
-	Signal *direct.Signal `json:"signal,omitempty"`
-	Hello  *hello         `json:"hello,omitempty"`
-	Bye    bool           `json:"bye,omitempty"` // we left the server
-	Got    []string       `json:"got,omitempty"` // which of your entries arrived
-	Tell   *tell          `json:"tell,omitempty"`
-
 	// Knock tells someone about a private chat, see chats.go.
 	Knock *chatKnock `json:"knock,omitempty"`
-}
-
-// tell is for the web view of someone in the same call.
-type tell struct {
-	Channel string `json:"channel"`
-	Data    string `json:"data"`
 }
 
 // fetch is a list of entries we are getting from another member.
@@ -86,23 +79,10 @@ type fetch struct {
 	asked  time.Time
 }
 
-// relay sends a packet to one session, or to someone near as nearby and their key,
-// or to everyone online if to is empty.
+// relay sends a packet to one session, or to everyone online if to is empty.
 func (a *App) relay(s *server, to string, p packet) {
-	if key, ok := strings.CutPrefix(to, nearby); ok {
-		if n := s.near[key]; n != nil {
-			a.over(s, n.link, p)
-		}
+	if to == "" && len(s.present) == 0 {
 		return
-	}
-	if to == "" {
-		for _, n := range s.near {
-			a.over(s, n.link, p)
-		}
-		far := func(key string) bool { return s.near[key] == nil }
-		if !slices.ContainsFunc(slices.Collect(maps.Values(s.present)), far) {
-			return
-		}
 	}
 	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), To: to, Data: s.seal(p)})
 }
@@ -130,7 +110,7 @@ func (a *App) flush(s *server) {
 	}
 	size := 0
 	for i, e := range entries {
-		if size += len(e.Body) + len(e.Sig); size > batchBytes && i > 0 {
+		if size += e.Size(); size > batchBytes && i > 0 {
 			entries, rows = entries[:i], rows[:i]
 			break
 		}
@@ -139,14 +119,43 @@ func (a *App) flush(s *server) {
 		return
 	}
 	s.sending, s.sent = time.Now(), rows
-	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: entries}), Keep: true, Once: s.Peer != "", Ref: rows[len(rows)-1]})
+	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: entries}), Keep: true, Ref: rows[len(rows)-1]})
+}
+
+// catchUp gives the node everything we wrote while it was gone, and what it lacks
+// if the server moved to it. Files come before the messages they are in, or people
+// would find them missing.
+func (a *App) catchUp(s *server) {
+	a.handOver(s)
+	files, err := a.store.UnsentFiles(s.ID)
+	if err != nil {
+		slog.Error("read unsent files", "error", err)
+	}
+	if len(files) == 0 {
+		a.flush(s)
+		return
+	}
+	mine, at := new(int), s.room() // a pointer to a struct{} isn't unique
+	s.handing = mine
+	a.running.Go(func() {
+		for _, f := range files {
+			if err := a.giveFile(at, a.files.path(s.ID, f.ID()), f); err != nil {
+				slog.Info("send file", "server", s.Name, "error", err)
+			}
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.servers[s.ID] == s && s.handing == mine {
+			s.handing = nil
+			a.flush(s)
+		}
+	})
 }
 
 func (a *App) online(l *link, ready proto.Ready) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.version, l.storage, l.session, l.addrs, l.cameras = ready.Version, ready.Storage, ready.Session, ready.Addrs, ready.Cameras
-	l.refused = ""
+	l.storage, l.session, l.refused = ready.Storage, ready.Session, ""
 	for _, s := range a.servers {
 		if s.link == l {
 			a.enter(s)
@@ -157,7 +166,7 @@ func (a *App) online(l *link, ready proto.Ready) {
 func (a *App) offline(l *link) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.session, l.addrs = "", nil
+	l.session = ""
 	for _, s := range a.servers {
 		if s.link == l {
 			a.away(s)
@@ -181,14 +190,9 @@ func (a *App) refused(l *link, why *client.Refused) {
 
 // away forgets what we know from the node of a server. Expects a.mu.
 func (a *App) away(s *server) {
-	s.caughtUp, s.sending, s.sent, s.handing, s.calls = false, time.Time{}, nil, nil, nil
-	if !strings.HasPrefix(fetching(s), nearby) {
-		s.fetch = nil
-	}
+	s.caughtUp, s.sending, s.sent, s.handing, s.fetch, s.calls = false, time.Time{}, nil, nil, nil, nil
 	clear(s.present)
-	clear(s.willing)
 	if a.call == s.ID {
-		a.call = ""
 		a.emit(EventCall, CallEvent{Type: "lost"})
 	}
 }
@@ -205,10 +209,7 @@ func (a *App) frame(l *link, f proto.Frame) {
 	case proto.TAck:
 		err = on(a, l, f, func(d proto.Ack) string { return d.Room }, a.acked)
 	case proto.TCalls:
-		err = on(a, l, f, func(d proto.Calls) string { return d.Room }, func(s *server, d proto.Calls) {
-			s.calls = d.Calls
-			a.touch()
-		})
+		err = on(a, l, f, func(d proto.Calls) string { return d.Room }, func(s *server, d proto.Calls) { a.setCalls(s, d.Calls) })
 	case proto.TJoined:
 		a.callEvent(l, CallEvent{Type: "joined"})
 	case proto.TFailed:
@@ -263,7 +264,7 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 	for _, item := range d.Items {
 		// A chat we only just heard of has news in its history.
 		a.receive(s, "", item.Data, s.fresh)
-		if s.room() != at {
+		if s.room() != at || a.servers[s.ID] != s {
 			return // the rest is from the room we left, maybe by someone who was removed
 		}
 		s.Cursor = item.N
@@ -274,14 +275,18 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 	if d.Done && !s.caughtUp {
 		s.caughtUp, s.fresh = true, false
 		a.introduce(s) // only now do we know what is already there
+		a.renewSoon()
 		a.shareIcon(s)
 		a.catchUp(s)
 		a.compare(s)
-		a.forgetDelivered(s)
 		for _, chat := range a.servers {
 			if chat.Knock == s.ID {
 				a.reachOut(chat)
 			}
+		}
+		if a.notes(s) {
+			a.inStep()
+			a.shareNews()
 		}
 		a.touch()
 	}
@@ -294,61 +299,74 @@ func (a *App) saveCursor(s *server) {
 }
 
 func (a *App) members(s *server, d proto.Members) {
-	before := maps.Clone(s.present)
 	clear(s.present)
-	clear(s.willing)
 	for _, m := range d.Members {
 		data, err := s.keys.Open(m.Profile)
 		if err != nil {
 			continue // someone with the room id but not the secret
 		}
 		var p profile
-		if json.Unmarshal(data, &p) != nil || !identity.Verify(m.Key, profileContext, p.Sig, []byte(s.ID), []byte(p.Name)) {
+		if json.Unmarshal(data, &p) != nil || p.Key == a.id.Key() || !identity.Verify(p.Key, profileContext, p.Sig, p.parts(s.ID, m.Key)...) {
 			continue
 		}
 		if p.Name, err = store.CleanName(p.Name); err != nil {
 			continue
 		}
-		if err := a.store.SetMember(s.ID, m.Key, p.Name); err != nil {
-			slog.Error("save member", "error", err)
+		s.present[m.Session] = p.Key
+		if key := a.person(s, m.Session); key != "" && key != a.store.Me() {
+			if err := a.store.SetMember(s.ID, key, p.Name); err != nil {
+				slog.Error("save member", "error", err)
+			}
 		}
-		if m.Key == a.id.Key() {
-			continue
-		}
-		s.present[m.Session] = m.Key
-		if p.Direct {
-			s.willing[m.Session] = true
-		}
-		if a.socket == nil || !p.Direct {
-			continue
-		}
-		person := a.peer(m.Key)
-		if before[m.Session] == "" {
-			person.failed, person.next = 0, time.Time{} // something changed for them, or us
-		}
-		a.greet(s, person) // if we are connected because of another server
 	}
-	a.look()
-	if s.Peer != "" && s.onNode(s.Peer) {
+	if s.Peer != "" && a.onNode(s, s.Peer) {
 		a.heard(s)
 	}
 	for _, chat := range a.servers {
 		if s.Peer == "" && chat.Knock != "" {
-			a.knockLive(chat, s)
+			a.reachOut(chat)
 		}
 	}
-	if _, ok := s.who(fetching(s)); !ok && s.fetch != nil {
+	if s.fetch != nil && s.present[s.fetch.from] == "" {
 		s.fetch = nil
 		a.compare(s)
 	}
 	a.touch()
 }
 
-func fetching(s *server) string {
-	if s.fetch == nil {
+// person returns who is behind another session on the node, or "" if they have no say: we
+// don't know them, they removed that device, or it's a private chat of two others. We may
+// only hear later whose a device is, so it isn't kept anywhere. Expects a.mu.
+func (a *App) person(s *server, session string) string {
+	device := s.present[session]
+	if device == "" {
 		return ""
 	}
-	return s.fetch.from
+	key, err := a.store.Person(s.ID, device)
+	if err != nil {
+		slog.Error("read whose a device is", "error", err)
+	}
+	if s.Peer != "" && key != s.Peer && key != a.store.Me() {
+		return ""
+	}
+	return key
+}
+
+// people lists who else is on the node, with their sessions. That can be us too, on another
+// device. Expects a.mu.
+func (a *App) people(s *server) map[string][]string {
+	out := map[string][]string{}
+	for session := range s.present {
+		if key := a.person(s, session); key != "" {
+			out[key] = append(out[key], session)
+		}
+	}
+	return out
+}
+
+// onNode tells whether someone is connected to the node. Expects a.mu.
+func (a *App) onNode(s *server, key string) bool {
+	return s.caughtUp && len(a.people(s)[key]) > 0
 }
 
 // compare starts a comparison with a random member. Everyone online has compared
@@ -358,18 +376,8 @@ func (a *App) compare(s *server) {
 		return
 	}
 	s.fetch = nil
-	var sessions []string
-	for key := range s.near {
-		sessions = append(sessions, nearby+key)
-	}
-	if s.caughtUp {
-		for session, key := range s.present {
-			if s.near[key] == nil {
-				sessions = append(sessions, session)
-			}
-		}
-	}
-	if len(sessions) == 0 {
+	sessions := slices.Collect(maps.Keys(s.present))
+	if !s.caughtUp || len(sessions) == 0 {
 		return
 	}
 	digest, err := a.store.Digest(s.ID)
@@ -477,7 +485,7 @@ func (a *App) answered(s *server) error {
 }
 
 // resync repairs whatever slipped through, such as entries the node failed to
-// store or a member who left before answering.
+// store, a member who left before answering, or a chat whose two people lost each other.
 func (a *App) resync() {
 	tick := time.NewTicker(resyncEvery)
 	defer tick.Stop()
@@ -491,8 +499,23 @@ func (a *App) resync() {
 		for _, s := range a.servers {
 			a.flush(s)
 			a.compare(s)
+			a.reachOut(s)
 		}
 		a.mu.Unlock()
+	}
+}
+
+// sweep drops what was deleted or replaced a while ago, now and once a day.
+func (a *App) sweep() {
+	for {
+		if err := a.store.Sweep(time.Now()); err != nil {
+			slog.Error("drop what was deleted", "error", err)
+		}
+		select {
+		case <-time.After(24 * time.Hour):
+		case <-a.ctx.Done():
+			return
+		}
 	}
 }
 
@@ -503,7 +526,6 @@ func (a *App) message(s *server, d proto.Message) {
 	if d.N > 0 && s.caughtUp {
 		s.Cursor = d.N
 		a.saveCursor(s)
-		a.forgetDelivered(s)
 	}
 }
 
@@ -554,37 +576,20 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 		return
 	}
 
-	if p.Hello != nil && strings.HasPrefix(from, nearby) {
-		a.greeted(s, a.peer(strings.TrimPrefix(from, nearby)), p.Hello)
-	}
-	key, ok := s.who(from)
-	isNear := ok && strings.HasPrefix(from, nearby)
 	if len(p.Entries) > 0 {
 		// What someone found out by comparing is history, and has been around.
-		valid, fresh := a.accept(s, p.Entries, live && !p.Answer)
-		if isNear {
-			a.received(s, from, key, valid, fresh)
-		}
-		if len(fresh) > 0 && slices.ContainsFunc(valid, store.Entry.Moves) {
-			a.spread(s, fresh, from) // not everyone near can hear it from the node
-			a.follow(s)
-		}
+		a.accept(s, p.Entries, live && !p.Answer)
 	}
 	if p.Knock != nil && s.Peer == "" {
 		a.knockedAt(s, *p.Knock) // stored ones come from nobody in particular
 	}
-	if !ok || (!isNear && !s.caughtUp) {
+	key := a.person(s, from)
+	if key == "" || !s.caughtUp {
 		// History, or from someone who can't prove to be a member. Or the server may have
 		// left them behind in this room, and we haven't read about it yet.
 		return
 	}
-	if p.Signal != nil {
-		a.signalled(s, key, *p.Signal)
-	}
-	if isNear {
-		a.fromNear(s, key, p)
-	}
-	if p.Typing != "" {
+	if p.Typing != "" && key != a.store.Me() {
 		a.emit(EventTyping, TypingEvent{Server: s.ID, Channel: p.Typing, Key: key})
 	}
 	if p.Digest != nil {
@@ -599,7 +604,7 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 			a.relay(s, from, packet{Entries: entries, Answer: true})
 		}
 	}
-	if err == nil && p.Answer && fetching(s) == from {
+	if err == nil && p.Answer && s.fetch != nil && s.fetch.from == from {
 		err = a.answered(s)
 	}
 	if err != nil {
@@ -619,37 +624,41 @@ func (a *App) notify(s *server, e store.Entry) {
 	}
 	a.emit(EventNotify, NotifyEvent{
 		Server: s.ID, Channel: e.Channel, Name: name, Text: text,
-		Mention: strings.Contains(e.Text, store.MentionOf(a.id.Key())), Chat: s.Peer != "", Request: s.Request,
+		Mention: strings.Contains(e.Text, store.MentionOf(a.store.Me())), Chat: s.Peer != "", Request: s.Request,
 	})
 }
 
-// accept stores entries and tells the UI which channels changed. It returns those
-// that are valid, and those of them that we didn't have yet.
-func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []store.Entry, added []store.Signed) {
+// accept stores entries, tells the UI which channels changed, and goes where they lead.
+func (a *App) accept(s *server, entries []store.Signed, live bool) {
 	var channels []string
 	refresh := func(channel string) {
 		if channel != "" && !slices.Contains(channels, channel) {
 			channels = append(channels, channel)
 		}
 	}
+	whose, moves, ours := false, false, false
 	for _, signed := range entries {
 		e, fresh, err := a.store.Receive(s.ID, signed)
 		if err != nil {
 			slog.Warn("rejected entry", "error", err)
 			continue
 		}
-		valid = append(valid, e)
+		whose = whose || e.Devices != nil
+		if e.Devices != nil || e.Seal != nil { // someone removed a device, or a chat can have its first key now
+			a.renewSoon()
+		}
 		if e.Author == s.Peer {
 			a.heard(s) // they wrote, so they have it
 		}
 		if !fresh {
 			continue
 		}
-		added = append(added, signed)
 		switch e.Kind {
+		case store.KindNode, store.KindKey:
+			moves = true
 		case store.KindText:
 			refresh(e.Channel)
-			if live && e.Author != a.id.Key() && time.Since(time.UnixMilli(e.SentAt)) < recent {
+			if live && e.Author != a.store.Me() && time.Since(time.UnixMilli(e.SentAt)) < recent {
 				a.notify(s, e)
 			}
 		case store.KindEdit, store.KindDelete, store.KindReact:
@@ -661,11 +670,26 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) (valid []stor
 			}
 		case store.KindProfile, store.KindPart:
 			a.tidy() // it may have replaced a GIF
+			ours = ours || e.Kind == store.KindPart && a.notes(s)
+		}
+	}
+	if whose && a.notes(s) {
+		a.relisted()
+		if a.servers[s.ID] != s {
+			return // they removed this one
 		}
 	}
 	for _, c := range channels {
 		a.emit(EventMessages, MessagesEvent{Server: s.ID, Channel: c})
 	}
+	if whose {
+		a.refresh(s) // messages may be from someone else than we thought
+	}
+	if whose || moves {
+		a.follow(s)
+	}
+	if ours && s.caughtUp {
+		a.inStep()
+	}
 	a.touch()
-	return valid, added
 }

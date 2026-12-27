@@ -141,7 +141,6 @@ class MockCall implements CallEngine {
   sharing = $state<string[]>([]);
   camera = $state(false);
   stats = $state<CallStats>({ rtt: 0, up: 0, down: 0, loss: 0, held: "" });
-  direct = $state(false);
   audio = $state<AudioSettings>({
     input: "",
     output: "",
@@ -150,8 +149,6 @@ class MockCall implements CallEngine {
     autoGain: true,
     camera: "",
   });
-
-  leaveDirect = (turnOff: () => Promise<void>) => turnOff();
 
   #volumes = $state<Record<string, number>>({});
   #timer: ReturnType<typeof setInterval> | undefined;
@@ -188,6 +185,7 @@ class MockCall implements CallEngine {
     active.participants.push({
       session: "s-me",
       key: me.key,
+      device: me.device,
       muted: this.muted,
       deafened: this.deafened,
       view: "",
@@ -206,7 +204,6 @@ class MockCall implements CallEngine {
     );
     this.#next++;
     this.speaking = speaking;
-    this.direct = world.direct && this.#people().length <= 4;
     const cameras = this.watching.filter((id) => id.endsWith("-camera")).length;
     const screens = this.watching.length - cameras;
     this.stats = {

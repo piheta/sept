@@ -2,18 +2,22 @@
   import { app } from "../../lib/app.svelte";
   import { plain } from "../../lib/markdown";
   import { backend, call } from "../../lib/services";
+  import AddDevice from "./AddDevice.svelte";
   import AddServer from "./AddServer.svelte";
   import Confirm from "./Confirm.svelte";
   import Invite from "./Invite.svelte";
   import Members from "./Members.svelte";
   import MoveServer from "./MoveServer.svelte";
   import NameDialog from "./NameDialog.svelte";
+  import RemoveDevice from "./RemoveDevice.svelte";
   import RemoveMember from "./RemoveMember.svelte";
 
   const dialog = $derived(app.dialog);
   const server = $derived(
     dialog && "server" in dialog ? app.servers.find((s) => s.id === dialog.server) : undefined,
   );
+  /** Whether we have others than this one. */
+  const several = $derived(!!app.me?.devices.some((d) => d.key !== app.me?.device));
 </script>
 
 {#if dialog}
@@ -100,10 +104,35 @@
         }}
         {onclose}
       >
-        Its messages are removed from this device. You need an invite to come back.
+        Its messages are removed from {several ? "all your devices" : "this device"}. You need an
+        invite to come back.
         {#if server?.owner}
           <p class="mt-2 text-amber-200">
             You created this server. Nobody else can manage it after you leave.
+          </p>
+        {/if}
+      </Confirm>
+    {:else if dialog.kind === "add-device"}
+      <AddDevice {onclose} />
+    {:else if dialog.kind === "remove-device"}
+      <RemoveDevice device={dialog.device} {onclose} />
+    {:else if dialog.kind === "erase"}
+      <Confirm
+        title="Delete everything on this device?"
+        confirm="Delete everything"
+        onconfirm={() => {
+          localStorage.clear();
+          return backend.erase();
+        }}
+        {onclose}
+      >
+        {#if app.me?.removed}
+          Your other devices keep what they have.
+        {:else if several}
+          Your other devices keep what they have. Remove this one there as well.
+        {:else}
+          <p class="text-amber-200">
+            This is your only device. Nobody can bring back your messages, or who you are.
           </p>
         {/if}
       </Confirm>

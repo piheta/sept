@@ -123,7 +123,7 @@ jobs:
           [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
           $picture.Save("$PWD/screen.png")
           $app.Refresh(); if ($app.HasExited) { throw "the app closed" }
-          if (-not (Test-Path "$env:SEPT_DATA/sept.db")) { throw "no data" }
+          if (-not (Test-Path "$env:SEPT_DATA/sept-2.db")) { throw "no data" }
 
       - name: Open on Linux
         if: runner.os == 'Linux'
@@ -137,7 +137,7 @@ jobs:
           for i in $(seq 60); do kill -0 $app; [ "$(colours)" -gt 100 ] && break; sleep 1; done
           echo "visible after $i seconds"
           sleep 2; [ "$(colours)" -gt 100 ]
-          kill -0 $app && test -s "$SEPT_DATA/sept.db"
+          kill -0 $app && test -s "$SEPT_DATA/sept-2.db"
           # The data folder is part of an id that D-Bus has rules for. This one gives another kind.
           SEPT_DATA="${SEPT_DATA}2" timeout 10 dbus-run-session sept || [ $? = 124 ]
 
@@ -155,9 +155,9 @@ jobs:
           unzip -q sept-macos-unsigned.zip
           /usr/bin/diff -r copy/Sept.app Sept.app
           copy/Sept.app/Contents/MacOS/sept & app=$!
-          for _ in $(seq 60); do [ -s "$SEPT_DATA/sept.db" ] && break; kill -0 $app; sleep 1; done
+          for _ in $(seq 60); do [ -s "$SEPT_DATA/sept-2.db" ] && break; kill -0 $app; sleep 1; done
           sleep 8; screencapture -x screen.png || true
-          kill -0 $app && test -s "$SEPT_DATA/sept.db"
+          kill -0 $app && test -s "$SEPT_DATA/sept-2.db"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

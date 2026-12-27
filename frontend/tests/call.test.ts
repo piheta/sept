@@ -89,17 +89,13 @@ test("a stream is sent in stereo, a voice isn't, and nothing else changes", () =
   const video = "m=video 9 UDP/TLS/RTP/SAVPF 98\r\na=mid:1\r\na=fmtp:98 profile-id=0\r\n";
   const plain = "minptime=10;useinbandfec=1";
   const sdp = ["v=0\r\n", audio("0", plain), video, audio("2", plain)].join("");
-  const seen: unknown[] = [];
-  const tuned = tuneSound(
-    sdp,
-    (mid, index) => (seen.push([mid, index]), index ? "screen" : "voice"),
-  );
-  expect(seen).toEqual([["0", 0], ["2", 1]]); // prettier-ignore
+  const kindOf = (mid?: string) => (mid === "2" ? "screen" : "voice");
+  const tuned = tuneSound(sdp, kindOf);
   const wanted = [`${plain};maxaveragebitrate=64000`, `${plain};stereo=1;maxaveragebitrate=128000`];
   expect(tuned).toBe(["v=0\r\n", audio("0", wanted[0]), video, audio("2", wanted[1])].join(""));
   // What the other side asked for makes room for our own.
   expect(tuneSound(tuned, () => "voice")).not.toContain("stereo");
-  expect(tuneSound(tuned, (_, index) => (index ? "screen" : "voice"))).toBe(tuned);
+  expect(tuneSound(tuned, kindOf)).toBe(tuned);
 });
 
 test("lost sound is asked for again, and only the picture we send gets a faster start", () => {

@@ -41,6 +41,7 @@ func init() {
 	application.RegisterEvent[app.TypingEvent](app.EventTyping)
 	application.RegisterEvent[app.CallEvent](app.EventCall)
 	application.RegisterEvent[app.FileEvent](app.EventFile)
+	application.RegisterEvent[app.LinkEvent](app.EventLink)
 	application.RegisterEvent[update.Status](update.Event)
 	application.RegisterEvent[application.Void](update.EventIdle)
 	application.RegisterEvent[desktop.Place](desktop.EventOpen)
@@ -118,6 +119,7 @@ func main() {
 	desk = desktop.New(core, emit)
 	updates.Idle = func() bool { return desk.Closed() > alone && !core.Busy() }
 	updates.Quit = ui.Quit
+	updates.Works = core.Settle
 	updates.Reopen = func() (args []string) {
 		if desk.Closed() > 0 {
 			args = append(args, update.Background)
@@ -131,7 +133,8 @@ func main() {
 	pages.Handle("/files/", core)
 	pages.Handle("/pictures/", core)
 
-	core.TooOld = func() { _ = updates.Check() }
+	core.TooOld = updates.Refused
+	core.StartOver = updates.Again
 	core.AskWhere = func(name string) (string, error) {
 		ask := application.Get().Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(window)
 		if ext := filepath.Ext(name); runtime.GOOS == "windows" && extension.MatchString(ext) {

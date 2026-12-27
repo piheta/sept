@@ -2,10 +2,11 @@ package store
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
+	"github.com/piheta/sept/internal/proto"
 )
 
 func without(keys ...string) Entry {
@@ -62,6 +64,19 @@ func textsOf(t *testing.T, s *Store) (out []string) {
 	return out
 }
 
+// invited gives an app the key of an invite.
+func invited(s *Store, key invite.Key) (news bool, err error) {
+	err = s.tx(func(tx *sql.Tx) error {
+		v, err := s.servers(tx, `WHERE id = ?`, server)
+		if err == nil {
+			v[0].Key = key
+			news, err = s.take(tx, v[0], nil)
+		}
+		return err
+	})
+	return news, err
+}
+
 // anotherCopy is another copy of someone's app, which knows nothing yet.
 func anotherCopy(t *testing.T, s *Store, owner string) *Store {
 	t.Helper()
@@ -103,21 +118,26 @@ func rowsOf(t *testing.T, s *Store, server string) map[string]int {
 func TestForgedKey(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob, mallory := newStore(t, "Bob", alice.id.Key()), newStore(t, "Mallory", alice.id.Key())
-	chat := Server{ID: "chat", Node: "localhost:7378", Secret: []byte("y"), Peer: mallory.id.Key()}
-	if err := bob.AddChat(chat, "Mallory"); err != nil {
+	receive(t, bob, show(t, mallory))
+	chat, err := bob.AddChat(mallory.id.Key(), "localhost:7378", server)
+	if err != nil {
 		t.Fatal(err)
 	}
 	// change is one with a copy for Bob, that is in order otherwise.
 	change := func(by *Store, id string, n int) Entry {
 		t.Helper()
-		key, err := invite.NewKey(by.id, id, n, time.Now().UnixMilli())
-		keys, err2 := by.handing(id, bob.id.Key())
+		owner := alice.id.Key()
+		if id == chat {
+			owner = ""
+		}
+		key, err := invite.NewKey(by.id, id, owner, n, time.Now().UnixMilli())
+		box, err2 := identity.SealFor(bob.id.SealKey(), purpose(id, n), key.Secret)
 		if err := errors.Join(err, err2); err != nil {
 			t.Fatal(err)
 		}
-		copies := map[string][]byte{bob.id.Key(): keys.Seal(key.Secret)}
+		copies := map[string][]byte{bob.id.Key(): box}
 		key.Secret = nil
-		return Entry{Kind: KindKey, Author: by.id.Key(), SentAt: key.At, Key: &KeyChange{Key: key, Copies: copies}}
+		return Entry{Kind: KindKey, Device: by.id.Key(), SentAt: key.At, Key: &KeyChange{Key: key, Copies: copies}}
 	}
 	take := func(by *Store, id string, e Entry) Server {
 		t.Helper()
@@ -125,7 +145,7 @@ func TestForgedKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, fresh, err := bob.Receive(id, signed); !fresh || err != nil {
+		if _, fresh, err := bob.Receive(id, signed); fresh != (id == server || by == mallory) || err != nil {
 			t.Errorf("%s: apps keep entries that they don't apply: %v %v", id, fresh, err)
 		}
 		v, err := bob.Server(id)
@@ -135,24 +155,56 @@ func TestForgedKey(t *testing.T) {
 		return v
 	}
 	receive(t, bob, add(t, alice, text("Alice", "hello")))
-	for _, id := range []string{server, chat.ID} {
-		before := rowsOf(t, bob, id)
-		for i, removed := range []map[string]int64{nil, {alice.id.Key(): 0}, {bob.id.Key(): 0}} {
-			e := change(mallory, id, i+1)
-			e.Key.Removed = removed
-			if v := take(mallory, id, e); v.Out() || v.Removed || v.Key.N != 0 || v.Key.Secret == nil {
-				t.Errorf("%s became %+v", id, v)
-			}
-			before["entries"]++
+	before := rowsOf(t, bob, server)
+	for i, removed := range []map[string]int64{nil, {alice.id.Key(): 0}, {bob.id.Key(): 0}} {
+		e := change(mallory, server, i+1)
+		e.Key.Removed = removed
+		if v := take(mallory, server, e); v.Out() || v.Removed || v.Key.N != 0 || v.Key.Secret == nil {
+			t.Errorf("the server became %+v", v)
 		}
-		if got := rowsOf(t, bob, id); !reflect.DeepEqual(got, before) {
-			t.Errorf("%s: Bob has %v, before %v", id, got, before)
-		}
+		before["entries"]++
+	}
+	if got := rowsOf(t, bob, server); !reflect.DeepEqual(got, before) {
+		t.Errorf("Bob has %v, before %v", got, before)
+	}
+	if _, err := invited(bob, change(mallory, server, 1).Key.Key); !errors.Is(err, invite.ErrInvalid) {
+		t.Errorf("an invite with Mallory's key: %v", err)
+	}
+	// Whoever has a device of the owner's can't use a key that she made with another.
+	phone := newStore(t, "Alice", alice.id.Key())
+	link(t, alice, phone)
+	receive(t, bob, show(t, phone))
+	e := change(alice, server, 1)
+	e.Device, e.Key.Removed = phone.id.Key(), map[string]int64{bob.id.Key(): 0}
+	if v := take(phone, server, e); v.Removed || v.Key.N != 0 {
+		t.Errorf("the server became %+v", v)
 	}
 
-	// One by the owner that leads nowhere shuts people out. It deletes nothing.
-	before := rowsOf(t, bob, server)
-	e := change(alice, server, 1)
+	// In a chat either can make one, but not shut out the other.
+	e = change(mallory, chat, 2)
+	e.Key.Removed = map[string]int64{bob.id.Key(): 0}
+	if v := take(mallory, chat, e); v.Out() || v.Removed || v.Key.N != 2 {
+		t.Errorf("the chat became %+v", v)
+	}
+	e = change(mallory, chat, 3)
+	clear(e.Key.Copies)
+	if v := take(mallory, chat, e); v.Out() || v.Key.N != 2 {
+		t.Errorf("without a copy for Bob: %+v", v)
+	}
+	if v := take(alice, chat, change(alice, chat, 4)); v.Key.N != 2 {
+		t.Errorf("someone else changed the chat: %+v", v)
+	}
+
+	// One by the owner that leads nowhere shuts people out. It deletes nothing. And one that
+	// removes herself changes nothing.
+	before = rowsOf(t, bob, server)
+	e = change(alice, server, 2)
+	e.Key.Removed = map[string]int64{alice.id.Key(): 0}
+	if v := take(alice, server, e); v.Key.N != 0 {
+		t.Errorf("without its owner, the server became %+v", v)
+	}
+	before["entries"]++
+	e = change(alice, server, 1)
 	e.Key.Sig = make([]byte, len(e.Key.Sig))
 	if v := take(alice, server, e); !v.Out() || v.Removed {
 		t.Errorf("Bob's server is %+v", v)
@@ -176,6 +228,13 @@ func TestNewKey(t *testing.T) {
 		}
 		return signed
 	}
+	share(show(t, bob))
+	share(show(t, mallory))
+	// Someone who gives no name isn't in the list that Alice sees.
+	hidden, other := newStore(t, "Mallory", owner).id, newStore(t, "Mallory", owner).id
+	list := identity.List{Person: hidden.Key()}
+	list.Links = append(list.Links, hidden.Change(list, identity.Link{At: 1, Add: other.Key(), Yes: other.Join(hidden.Key())}))
+	share(signedBy(t, hidden, Entry{Kind: KindProfile, Type: PartDevice, Seal: hidden.SealKey(), Devices: &list}))
 	share(add(t, alice, text("Alice", "hello")))
 	share(add(t, bob, text("Bob", "hi")))
 	share(add(t, mallory, text("Mallory", "me too")))
@@ -202,16 +261,13 @@ func TestNewKey(t *testing.T) {
 		t.Errorf("Bob reads the new room from %d in %q (%v)", v.Cursor, v.Storage, err)
 	}
 	// Mallory's app may be changed, and take what it can get.
-	var e Entry
-	keys, err := mallory.handing(server, owner)
-	if err := errors.Join(err, json.Unmarshal(change.Body, &e)); err != nil {
-		t.Fatal(err)
-	}
-	if len(e.Key.Copies) != 2 || bytes.Contains(change.Body, []byte(base64.StdEncoding.EncodeToString(a.Secret))) {
-		t.Errorf("the change says too much: %s", change.Body)
+	e := must(parse(change))(t)
+	secret := []byte(base64.StdEncoding.EncodeToString(a.Secret))
+	if len(e.Key.Copies) != 2 || bytes.Contains(change.Body, secret) || bytes.Contains(change.Content, secret) {
+		t.Errorf("the change says too much: %s %s", change.Body, change.Content)
 	}
 	for _, box := range e.Key.Copies {
-		if _, err := keys.Open(box); err == nil {
+		if _, err := mallory.id.Unseal(purpose(server, 1), box); err == nil {
 			t.Error("Mallory can open a copy")
 		}
 	}
@@ -236,10 +292,17 @@ func TestNewKey(t *testing.T) {
 
 	all = all[:2] // Mallory isn't in the room any more
 
-	// What Mallory writes from now on doesn't count for anyone.
+	// What Mallory writes from now on doesn't count for anyone, on whichever device, also after
+	// a key that isn't about her.
+	tablet := newStore(t, "Mallory", owner)
+	link(t, mallory, tablet)
+	share(show(t, tablet))
+	share(add(t, alice, Entry{Kind: KindKey, Key: &KeyChange{}}))
 	late := add(t, mallory, text("Mallory", "still here"))
-	if _, fresh, err := bob.Receive(server, late); fresh || err != nil {
-		t.Errorf("taken: %v %v", fresh, err)
+	for _, e := range []Signed{late, add(t, tablet, text("Mallory", "and here"))} {
+		if _, fresh, err := bob.Receive(server, e); fresh || err != nil {
+			t.Errorf("taken: %v %v", fresh, err)
+		}
 	}
 	if got := textsOf(t, bob); len(got) != 3 {
 		t.Errorf("Bob sees %q", got)
@@ -250,10 +313,10 @@ func TestNewKey(t *testing.T) {
 	if in, out := names(t, bob); len(in) != 3 || len(out) != 0 {
 		t.Errorf("in: %q, out: %q", in, out)
 	}
-	if news, err := mallory.Adopt(server, keyOf(t, alice)); !news || err != nil {
+	if news, err := invited(mallory, keyOf(t, alice)); !news || err != nil {
 		t.Errorf("the invite to come back: %v %v", news, err)
 	}
-	if a, m := keyOf(t, alice), keyOf(t, mallory); a.N != 2 || !reflect.DeepEqual(a, m) {
+	if a, m := keyOf(t, alice), keyOf(t, mallory); a.N != 3 || !reflect.DeepEqual(a, m) {
 		t.Errorf("Alice has %+v, Mallory has %+v", a, m)
 	}
 	receive(t, bob, late) // someone still has it
@@ -281,18 +344,23 @@ func TestRemovingSomeoneWithFastClock(t *testing.T) {
 }
 
 // Whatever order entries arrive in, and however often, everyone ends up with the
-// same key, members and messages.
+// same key, members and messages. That holds even if one of the owner's devices is stolen.
 func TestNewKeysInAnyOrder(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	owner := alice.id.Key()
+	phone := newStore(t, "Alice", owner)
+	link(t, alice, phone)
 	bob, mallory, carol := newStore(t, "Bob", owner), newStore(t, "Mallory", owner), newStore(t, "Carol", owner)
 	var log []Signed
 	share := func(signed Signed) {
 		t.Helper()
 		log = append(log, signed)
-		for _, s := range []*Store{alice, mallory, carol} {
+		for _, s := range []*Store{alice, phone, mallory, carol} {
 			receive(t, s, signed)
 		}
+	}
+	for _, s := range []*Store{alice, phone, bob, mallory, carol} {
+		share(show(t, s))
 	}
 	share(add(t, alice, Entry{Kind: KindProfile, Name: "Alice", Type: PartAbout, Text: "owner"}))
 	share(add(t, bob, text("Bob", "I'm Bob")))
@@ -313,10 +381,21 @@ func TestNewKeysInAnyOrder(t *testing.T) {
 	} {
 		log = append(log, add(t, mallory, e))
 	}
-	share(add(t, alice, without(mallory.id.Key(), carol.id.Key())))
+	share(add(t, phone, without(mallory.id.Key(), carol.id.Key())))
+	time.Sleep(3 * time.Millisecond)
+	stolen := time.Now()
+	time.Sleep(3 * time.Millisecond)
+	change(t, alice, identity.Link{Remove: phone.id.Key()})
+	share(show(t, alice))
 	share(add(t, alice, without(mallory.id.Key())))
-
+	// Whoever has the phone goes on as if it was earlier.
+	key := must(invite.NewKey(phone.id, server, owner, 1000, stolen.UnixMilli()))(t)
+	key.Secret = nil
 	want := keyOf(t, alice)
+	share(signedAt(t, phone.id, stolen, Entry{Kind: KindKey, Key: &KeyChange{Key: key}}))
+	if got := keyOf(t, alice); want.N != 3 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Alice has %+v, before %+v", got, want)
+	}
 	for i := range 40 {
 		s := anotherCopy(t, bob, owner)
 		rand.Shuffle(len(log), func(i, j int) { log[i], log[j] = log[j], log[i] })
@@ -356,7 +435,7 @@ func TestNewKeyFromOldCopy(t *testing.T) {
 	owner := alice.id.Key()
 	copied := anotherCopy(t, alice, owner)
 	bob, mallory := newStore(t, "Bob", owner), newStore(t, "Mallory", owner)
-	hi := []Signed{add(t, bob, text("Bob", "hi")), add(t, mallory, text("Mallory", "hi"))}
+	hi := []Signed{show(t, bob), add(t, bob, text("Bob", "hi")), show(t, mallory), add(t, mallory, text("Mallory", "hi"))}
 	for _, s := range []*Store{alice, copied, bob} {
 		receive(t, s, hi...)
 	}
@@ -398,7 +477,7 @@ func TestKeyFromInvite(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	owner := alice.id.Key()
 	mallory := newStore(t, "Mallory", owner)
-	receive(t, alice, add(t, mallory, text("Mallory", "hi")))
+	receive(t, alice, show(t, mallory))
 	dave := newStore(t, "Dave", owner) // joined with the old invite, which Alice doesn't know
 	one := add(t, alice, without(mallory.id.Key()))
 	receive(t, dave, one)
@@ -407,23 +486,23 @@ func TestKeyFromInvite(t *testing.T) {
 		t.Errorf("Dave has %+v", got)
 	}
 	key := keyOf(t, alice)
-	if news, err := dave.Adopt(server, key); !news || err != nil {
+	if news, err := invited(dave, key); !news || err != nil {
 		t.Errorf("Dave's new invite: %v %v", news, err)
 	}
 	if got := keyOf(t, dave); !reflect.DeepEqual(got, key) {
 		t.Errorf("Dave has %+v", got)
 	}
-	if news, err := dave.Adopt(server, key); news || err != nil {
+	if news, err := invited(dave, key); news || err != nil {
 		t.Errorf("the same again: %v %v", news, err)
 	}
-	if news, err := mallory.Adopt(server, key); news || !errors.Is(err, ErrRemoved) {
+	if news, err := invited(mallory, key); news || !errors.Is(err, ErrRemoved) {
 		t.Errorf("Mallory with an invite of someone else: %v %v", news, err)
 	}
 
 	// Alice makes another key. A friend gives it to Mallory, who isn't back in.
 	two := add(t, alice, without(mallory.id.Key()))
 	key = keyOf(t, alice)
-	if news, err := mallory.Adopt(server, key); !news || err != nil {
+	if news, err := invited(mallory, key); !news || err != nil {
 		t.Errorf("an app can't know yet: %v %v", news, err)
 	}
 	receive(t, mallory, two)
@@ -431,7 +510,7 @@ func TestKeyFromInvite(t *testing.T) {
 		t.Errorf("Mallory has %+v", got)
 	}
 	// Dave gets there with either of the two, and doesn't go back.
-	if news, err := dave.Adopt(server, key); !news || err != nil {
+	if news, err := invited(dave, key); !news || err != nil {
 		t.Errorf("Dave skips one: %v %v", news, err)
 	}
 	receive(t, dave, one, two)
@@ -446,7 +525,7 @@ func TestOwnerWithInvite(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	old := anotherCopy(t, alice, alice.id.Key())
 	change := add(t, alice, without())
-	if news, err := old.Adopt(server, keyOf(t, alice)); !news || err != nil {
+	if news, err := invited(old, keyOf(t, alice)); !news || err != nil {
 		t.Fatalf("the invite: %v %v", news, err)
 	}
 	if left, err := old.Uninformed(); err != nil || len(left) > 0 {
@@ -465,8 +544,11 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	owner := alice.id.Key()
 	bob, dave := newStore(t, "Bob", owner), newStore(t, "Dave", owner) // whom Alice never heard of
+	link(t, alice, newStore(t, "Alice", owner))
 	hello := add(t, alice, text("Alice", "hello"))
 	log := []Signed{
+		show(t, alice),
+		show(t, bob),
 		hello,
 		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
 		add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 20, 20)}),
@@ -485,9 +567,6 @@ func TestRemovedKeepsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := bob.Append("other", text("Bob", "elsewhere")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bob.db.Exec(`INSERT INTO left_nodes (server, node, at) VALUES (?, 'old.example:443', 1)`, server); err != nil {
 		t.Fatal(err)
 	}
 	before, elsewhere, daves := rowsOf(t, bob, server), rowsOf(t, bob, "other"), rowsOf(t, dave, server)
@@ -524,12 +603,12 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	// Alice lets Bob back in, who gets everything from the others, as when joining.
 	again := add(t, alice, without())
 	time.Sleep(3 * time.Millisecond)
-	if news, err := bob.Adopt(server, keyOf(t, alice)); !news || err != nil {
+	if news, err := invited(bob, keyOf(t, alice)); !news || err != nil {
 		t.Fatalf("Bob's invite: %v %v", news, err)
 	}
 	receive(t, bob, append(log, change, again)...)
 	before["entries"] += 2
-	before["reads"], before["left_nodes"] = 0, 0
+	before["reads"] = 0
 	if got := rowsOf(t, bob, server); !reflect.DeepEqual(got, before) {
 		t.Errorf("Bob is back with %v, before %v", got, before)
 	}
@@ -545,13 +624,23 @@ func TestOldRooms(t *testing.T) {
 	left := func() []Left {
 		t.Helper()
 		list, err := alice.Uninformed()
-		for _, l := range list {
+		for i, l := range list {
 			err = errors.Join(err, alice.Informed(l))
+			list[i].place, list[i].Owner = "", ""
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		return list
+	}
+	word := func(want ...Signed) {
+		t.Helper()
+		got := must(alice.Word(server))(t)
+		order := func(a, b Signed) int { return bytes.Compare(a.Body, b.Body) }
+		slices.SortFunc(got, order)
+		if slices.SortFunc(want, order); !reflect.DeepEqual(got, want) {
+			t.Errorf("the word is %s, want %s", got, want)
+		}
 	}
 	later := func(by time.Duration) {
 		t.Helper()
@@ -559,11 +648,12 @@ func TestOldRooms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first := keyOf(t, alice).Secret
+	first, me := keyOf(t, alice).Secret, show(t, alice)
 	change := add(t, alice, without())
-	if got, want := left(), []Left{{Server: server, Node: "localhost:7378", Key: first, Word: change.ID(server), Alone: true}}; !reflect.DeepEqual(got, want) {
+	if got, want := left(), []Left{{Server: server, Node: "localhost:7378", Key: first, Alone: true}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after a new key: %+v, want %+v", got, want)
 	}
+	word(me, change)
 	if got := left(); len(got) > 0 {
 		t.Errorf("again on the same day: %+v", got)
 	}
@@ -571,9 +661,11 @@ func TestOldRooms(t *testing.T) {
 	// On another node the same key goes on, and people may still need what is there.
 	second := keyOf(t, alice).Secret
 	move := add(t, alice, movedTo("new.example:443"))
-	if got, want := left(), []Left{{Server: server, Node: "localhost:7378", Key: second, Word: move.ID(server)}}; !reflect.DeepEqual(got, want) {
+	if got, want := left(), []Left{{Server: server, Node: "localhost:7378", Key: first, Alone: true}, {Server: server, Node: "localhost:7378", Key: second}}; len(got) != 2 ||
+		!reflect.DeepEqual(got, want) && !reflect.DeepEqual([]Left{got[1], got[0]}, want) {
 		t.Errorf("after moving: %+v, want %+v", got, want)
 	}
+	word(me, change, move)
 	later(tellAgain + time.Minute)
 	if got := left(); len(got) != 2 {
 		t.Errorf("a day later: %+v", got)
@@ -605,11 +697,11 @@ func TestDatabaseWithoutKeys(t *testing.T) {
 		s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: alice.id.Key(), Secret: []byte("x")})); err != nil {
 		t.Fatal(err)
 	}
-	receive(t, alice, add(t, s, text("Bob", "hi")))
+	receive(t, alice, show(t, s))
 	receive(t, s, add(t, alice, movedTo("new.example:443")))
 	if _, err := s.db.Exec(`DROP TABLE left_rooms;
-		INSERT INTO left_nodes (server, node, at) SELECT id, 'localhost:7378', joined_at FROM servers;
 		ALTER TABLE servers DROP COLUMN key; ALTER TABLE servers DROP COLUMN key_n; ALTER TABLE servers DROP COLUMN key_at; ALTER TABLE servers DROP COLUMN key_sig;
+		ALTER TABLE servers DROP COLUMN key_by; ALTER TABLE servers DROP COLUMN key_ord;
 		ALTER TABLE members DROP COLUMN until; PRAGMA user_version = 5`); err != nil {
 		t.Fatal(err)
 	}
@@ -621,16 +713,15 @@ func TestDatabaseWithoutKeys(t *testing.T) {
 		if got, want := keyOf(t, s), keyOf(t, alice); !reflect.DeepEqual(got, want) || string(got.Secret) != "x" {
 			t.Errorf("after updating, Bob has %+v, want %+v", got, want)
 		}
-		if left, err := s.Uninformed(); err != nil || len(left) > 0 {
-			t.Errorf("only the owner leaves word, but Bob wants to in %+v (%v)", left, err)
-		}
 	}
 	receive(t, s, add(t, alice, without()))
 	if got, want := keyOf(t, s), keyOf(t, alice); !reflect.DeepEqual(got, want) || got.N != 1 {
 		t.Errorf("after a new key, Bob has %+v, want %+v", got, want)
 	}
-	// As if a version that doesn't know new keys had kept that one.
-	if _, err := s.db.Exec(`UPDATE servers SET key = NULL, key_n = 0, key_at = 0, key_sig = NULL; PRAGMA user_version = 5`); err != nil {
+	// As if a version that doesn't know new keys had kept that one. In 0.8, left_rooms had one
+	// more column.
+	if _, err := s.db.Exec(`UPDATE servers SET key = NULL, key_n = 0, key_at = 0, key_sig = NULL, key_ord = '';
+		ALTER TABLE left_rooms ADD word TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 6`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -643,26 +734,91 @@ func TestDatabaseWithoutKeys(t *testing.T) {
 	}
 }
 
-// A change has a limit, and one that is too large changes nothing.
-func TestLargestKey(t *testing.T) {
+// A thief makes Ann's list as long as he can, and Mallory comes as many people who have lists as
+// well. Alice can still remove them, and whoever was there before gets the new key.
+func TestFullServer(t *testing.T) {
 	alice := newStore(t, "Alice", "")
-	join := func(people int) {
+	owner := alice.id.Key()
+	desk, phone, bob, old := newStore(t, "Ann", owner), newStore(t, "Ann", owner), newStore(t, "Bob", owner), newStore(t, "Bob", owner)
+	link(t, desk, phone)
+	link(t, bob, old)
+	receive(t, alice, show(t, alice), show(t, desk), show(t, phone), show(t, bob), show(t, old))
+	exec := func(query string, args ...any) {
 		t.Helper()
-		for range people {
-			key, _, err := ed25519.GenerateKey(nil)
-			if err := errors.Join(err, alice.SetMember(server, base64.RawURLEncoding.EncodeToString(key), "Someone")); err != nil {
-				t.Fatal(err)
+		if _, err := alice.db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shows := func(key string) {
+		t.Helper()
+		exec(`INSERT INTO profiles (server, key, part, ord, value, data) VALUES (?, ?, 'device', '', '', ?)`, server, key, alice.id.SealKey())
+	}
+	list, his := must(phone.Own())(t), []*identity.Identity{}
+	for range 49 {
+		next, now := must(identity.Load(t.TempDir()))(t), time.Now().UnixMilli()
+		list.Links = append(list.Links, phone.id.Change(list, identity.Link{At: now, Add: next.Key(), Yes: next.Join(list.Person)}))
+		shows(next.Key())
+		if his = append(his, next); len(his) > 1 {
+			for i := range int64(20) {
+				list.Links = append(list.Links, next.Change(list, identity.Link{At: now + i, Remove: his[0].Key()}))
 			}
 		}
 	}
-	join(850)
-	receive(t, newStore(t, "Bob", alice.id.Key()), add(t, alice, without()))
-	want := keyOf(t, alice)
-	join(150)
-	if _, err := alice.Append(server, without()); err == nil {
-		t.Error("made a change that nobody would take")
+	if err := alice.Learn(list); err != nil {
+		t.Fatal(err)
 	}
-	if got := keyOf(t, alice); !reflect.DeepEqual(got, want) {
-		t.Errorf("Alice has %+v, want %+v", got, want)
+	links := string(must(json.Marshal(list.Links[:50]))(t))
+	var hers []string
+	for i := range 200 {
+		key := fmt.Sprintf("%043d", i)
+		if hers = append(hers, key); i == 150 { // these fill what is left between the others
+			links = string(must(json.Marshal([]identity.Link{list.Links[1], list.Links[3]}))(t))
+		}
+		exec(`INSERT INTO members (server, key, name, links) VALUES (?, ?, 'Mallory', ?)`, server, key, links)
+		exec(`INSERT INTO entries (server, id, author, person, at, body, sig) VALUES (?1, ?2, ?2, ?2, 0, '{}', '')`, server, key)
+		shows(key)
+	}
+	time.Sleep(3 * time.Millisecond)
+	change(t, bob, identity.Link{Remove: old.id.Key()})
+	receive(t, alice, show(t, bob))
+	signed := add(t, alice, without(fmt.Sprintf("%043d", 0)))
+	receive(t, bob, signed)
+	key, anns := must(parse(signed))(t).Key, 0
+	for device := range key.Copies {
+		if must(alice.Person(server, device))(t) == desk.Me() {
+			anns++
+		}
+	}
+	if key.Copies[desk.id.Key()] == nil || key.Copies[phone.id.Key()] == nil || keyOf(t, bob).Secret == nil || anns != 10 {
+		t.Errorf("Ann has %d copies for her devices, and Bob has %+v", anns, keyOf(t, bob))
+	}
+	for _, id := range append(must(bob.Own())(t).IDs(), list.IDs()...) {
+		if !slices.Contains(key.Links, id) {
+			t.Fatalf("it doesn't go by all of Ann's list and Bob's, only by %d links", len(key.Links))
+		}
+	}
+	if stale := must(alice.Stale())(t); len(stale) > 0 {
+		add(t, alice, Entry{Kind: KindKey, Key: &KeyChange{}}) // once he was out, there was room for one more
+	}
+	if stale := must(alice.Stale())(t); len(stale) > 0 {
+		t.Error("every new key calls for the next")
+	}
+	if word := must(json.Marshal(must(alice.Word(server))(t)))(t); len(word) > proto.MaxPayload-1000 {
+		t.Errorf("what goes into old rooms takes %d bytes", len(word))
+	}
+
+	// Carol came after all of Mallory's people. Once those are out, there is room for what she says.
+	carol, lost := newStore(t, "Carol", owner), newStore(t, "Carol", owner)
+	link(t, carol, lost)
+	receive(t, alice, show(t, carol), show(t, lost))
+	change(t, carol, identity.Link{Remove: lost.id.Key()})
+	receive(t, alice, show(t, carol))
+	add(t, alice, without(hers...))
+	if stale := must(alice.Stale())(t); len(stale) == 0 {
+		t.Error("nobody noticed that Carol removed a device")
+	}
+	add(t, alice, Entry{Kind: KindKey, Key: &KeyChange{}})
+	if stale := must(alice.Stale())(t); len(stale) > 0 {
+		t.Error("the new key doesn't go by what Carol says")
 	}
 }

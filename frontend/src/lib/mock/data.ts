@@ -80,7 +80,20 @@ const profile = (name: string): Profile => ({
   ...profiles[name],
 });
 
-export const me: Me = { ...people.piheta, profile: profile("piheta") };
+const mode = new URLSearchParams(location.search).get("mock");
+const fresh = mode === "welcome" || mode === "empty";
+
+export const me: Me = {
+  ...people.piheta,
+  device: people.piheta.key,
+  profile: profile("piheta"),
+  devices: [
+    { key: people.piheta.key, name: "MacBook", by: "" },
+    { key: "pc", name: "Desktop", by: people.piheta.key },
+    { key: "laptop", name: "Old laptop", by: "pc" },
+  ].slice(0, fresh ? 1 : 3),
+  removed: mode === "removed",
+};
 
 let counter = 0;
 export const newId = () => `m${String(++counter).padStart(6, "0")}`;
@@ -128,7 +141,6 @@ const member = (name: string, online = true, owner = false): Member => ({
   profile: profile(name),
   online,
   owner,
-  direct: false,
 });
 
 function person(
@@ -139,6 +151,7 @@ function person(
   return {
     session: id,
     key: people[name].key,
+    device: people[name].key,
     muted: !!opts.muted || !!opts.deafened,
     deafened: !!opts.deafened,
     view: "",
@@ -353,7 +366,7 @@ messages.set("fresh-general", []);
 
 type Plain = Omit<
   Server,
-  "peer" | "request" | "asks" | "latest" | "icon" | "refused" | "cameras" | "out" | "removed"
+  "peer" | "request" | "asks" | "latest" | "icon" | "refused" | "out" | "removed"
 > & {
   icon?: string;
 };
@@ -365,7 +378,6 @@ const servers: Server[] = (<Plain[]>[
     node: "node.thelab.example:7378",
     owner: true,
     online: true,
-    nodeUp: true,
     channels: [
       channel("general", "general", "text"),
       channel("dev", "dev", "text", 3, 1),
@@ -405,7 +417,6 @@ const servers: Server[] = (<Plain[]>[
     node: "owls.example:7378",
     owner: false,
     online: true,
-    nodeUp: true,
     channels: [
       channel("owls-lobby", "lobby", "text", 12, 0),
       channel("owls-voice", "Campfire", "voice"),
@@ -426,7 +437,6 @@ const servers: Server[] = (<Plain[]>[
     node: "10.0.4.12:7378",
     owner: false,
     online: false,
-    nodeUp: false,
     channels: [channel("off-general", "general", "text"), channel("off-voice", "Voice", "voice")],
     members: [member("jonas_h", false, true), member("piheta", false), member("Kaja", false)],
     calls: [],
@@ -437,7 +447,6 @@ const servers: Server[] = (<Plain[]>[
     node: "localhost:7378",
     owner: true,
     online: true,
-    nodeUp: true,
     channels: [
       channel("fresh-general", "general", "text"),
       channel("fresh-voice", "Voice", "voice"),
@@ -453,7 +462,6 @@ const servers: Server[] = (<Plain[]>[
   asks: "",
   latest: 0,
   refused: "",
-  cameras: true,
   out: "",
   removed: [],
 }));
@@ -471,9 +479,7 @@ export function chat(id: string, who: string, request = false, unread = 0): Serv
     node: "node.thelab.example:7378",
     owner: false,
     online: true,
-    nodeUp: true,
     refused: "",
-    cameras: true,
     out: "",
     channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
     members: who === "piheta" ? [member(who)] : [member("piheta"), member(who, who !== "sindre")],
@@ -506,16 +512,11 @@ const chats = [
   chat("chat-sindre", "sindre"),
 ];
 
-const mode = new URLSearchParams(location.search).get("mock");
-
 export const state: State = {
   me: mode === "welcome" ? null : me,
-  servers: mode === "welcome" || mode === "empty" ? [] : [...servers, ...chats],
-  direct: mode === "direct",
-  nodes:
-    mode === "welcome" || mode === "empty" ? [] : ["localhost:7378", "node.thelab.example:7378"],
+  servers: fresh ? [] : [...servers, ...chats],
+  nodes: fresh ? [] : ["localhost:7378", "node.thelab.example:7378"],
   official: ["node-se-1.sept.chat:7378"],
   onlyOwn: false,
 };
-if (mode === "direct") servers[1].nodeUp = false;
 export const broken = mode === "broken";

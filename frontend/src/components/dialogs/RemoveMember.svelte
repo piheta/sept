@@ -9,7 +9,7 @@
     $props();
 
   const name = $derived(app.nameOf(person, server));
-  // Someone with Sept on two computers is in here twice, and removing one leaves the other.
+  // Someone who set Sept up twice is in here twice, and removing one leaves the other.
   const namesakes = $derived(
     server.members.filter((m) => !m.owner && m.key !== person && m.name === name),
   );

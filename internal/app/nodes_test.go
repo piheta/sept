@@ -69,7 +69,7 @@ func (a *testApp) move(server string, n *testNode) {
 
 func (a *testApp) isOn(server string, n *testNode) bool {
 	s := a.state(server)
-	return s.Node == n.addr && s.NodeUp
+	return s.Node == n.addr && s.Online
 }
 
 func TestChoosingNodes(t *testing.T) {
@@ -292,20 +292,20 @@ func TestMovingDuringCall(t *testing.T) {
 	alice := startApp(t, "Alice")
 	server, other := must(alice.CreateServer("Den", old.addr))(t), must(alice.CreateServer("Other", old.addr))(t)
 	eventually(t, "connected", func() bool { return alice.isOn(server, old) && alice.isOn(other, old) })
-	alice.locked(func() { alice.call, alice.part.server = server, server })
+	alice.locked(func() { alice.call = server })
 	alice.move(server, next)
 	if !alice.saw(func(e any) bool { v, ok := e.(CallEvent); return ok && v.Type == "lost" }) {
 		t.Error("the call didn't notice")
 	}
 	eventually(t, "only one of them moved", func() bool { return alice.isOn(server, next) && alice.isOn(other, old) })
 	alice.locked(func() {
-		if alice.part.server != server {
+		if alice.call != server {
 			t.Error("the part in the call is lost, so it can't go on")
 		}
 	})
 	// The old node has no say any more.
 	var l *link
-	alice.locked(func() { l = alice.links[old.addr]; alice.call = server })
+	alice.locked(func() { l = alice.links[old.addr] })
 	alice.frame(l, proto.Frame{Type: proto.TFailed, Data: []byte(`{"reason":"x"}`)})
 	if alice.saw(func(e any) bool { v, ok := e.(CallEvent); return ok && v.Type == "failed" }) {
 		t.Error("the old node interfered")

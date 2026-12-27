@@ -3,9 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -192,26 +190,26 @@ func (a *App) MoveServer(id, host string) error {
 	if err != nil {
 		return err
 	}
-	return a.relocate(s, store.Entry{Kind: store.KindNode, Nodes: []string{address}})
+	move := store.Entry{Kind: store.KindNode, Nodes: []string{address}}
+	if notes := a.shared(); notes != nil && hostOf(notes.Node) == hostOf(s.Node) { // the node may be about to go
+		if err := a.relocate(notes, move); err != nil {
+			return err
+		}
+	}
+	return a.relocate(s, move)
 }
 
 // relocate writes an entry that puts a server of ours in another room, and goes there.
 // Expects a.mu.
 func (a *App) relocate(s *server, e store.Entry) error {
-	signed, err := a.store.Append(s.ID, e)
-	if err != nil {
+	if _, err := a.store.Append(s.ID, e); err != nil {
 		return err
 	}
+	word, err := a.store.Word(s.ID)
 	// The old room gets nothing else that it lacks, as not everyone there may come along.
-	word := []store.Signed{signed}
-	a.spread(s, word, "")
 	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: word}), Keep: true})
 	a.follow(s)
-	select {
-	case a.moved <- struct{}{}:
-	default:
-	}
-	return nil
+	return err
 }
 
 // follow goes to the room that a server is in now, if we are still in another one:
@@ -232,21 +230,15 @@ func (a *App) follow(s *server) {
 		return
 	}
 	slog.Info("server moved", "server", s.Name, "node", hostOf(now.Node), "key", now.Key.N)
+	a.send(s, proto.TLeave, proto.Leave{Room: s.keys.Room()})
 	if rekeyed {
-		a.quit(s)    // people near use the key as well
 		a.refresh(s) // what someone wrote after they were removed is gone
-	} else {
-		a.send(s, proto.TLeave, proto.Leave{Room: s.keys.Room()})
 	}
-	switch {
-	case now.Out():
+	if now.Out() {
 		a.hangUp(s, "You aren't in "+s.Name+" any more.")
 		if now.Removed {
 			a.cleanUp(s.ID)
 		}
-	case rekeyed && a.part.server == s.ID:
-		a.call = "" // it went with the room
-		a.emit(EventCall, CallEvent{Type: "moved"})
 	}
 	a.away(s)
 	old := s.link
@@ -254,20 +246,16 @@ func (a *App) follow(s *server) {
 	s.link = a.linkTo(a.addressFor(now))
 	a.release(old)
 	a.enter(s)
-	a.partWays()
-	for _, p := range a.peers {
-		if a.isMember(s, p.key) {
-			a.greet(s, p)
-		}
-	}
 	for _, chat := range a.servers {
 		if chat.Knock == s.ID && chat.Knocked { // the new room doesn't have it
-			chat.Knocked = false
-			if err := a.store.SetKnock(chat.ID, s.ID, false); err != nil {
-				slog.Error("save knock", "error", err)
-			}
+			a.setKnock(chat, s.ID, false)
 		}
 	}
+	select {
+	case a.moved <- struct{}{}:
+	default:
+	}
+	a.renewSoon() // our other devices may not know yet
 	a.touch()
 }
 
@@ -379,11 +367,11 @@ func (a *App) leaveWord() {
 }
 
 func (a *App) inform(l store.Left) error {
-	word, err := a.store.Entries(l.Server, []string{l.Word}, batchBytes)
-	if err != nil || len(word) == 0 {
+	word, err := a.store.Word(l.Server)
+	if err != nil {
 		return err
 	}
-	keys, err := invite.Derive(l.Key, a.id.Key())
+	keys, err := invite.Derive(l.Key, l.Owner)
 	if err != nil {
 		return err
 	}
@@ -391,16 +379,4 @@ func (a *App) inform(l store.Left) error {
 		return err
 	}
 	return a.store.Informed(l)
-}
-
-// moveOf reads the part of an invite that tells where the server moved to.
-func moveOf(inv invite.Invite) ([]store.Signed, error) {
-	if len(inv.Move) == 0 {
-		return nil, nil
-	}
-	var entry store.Signed
-	if err := json.Unmarshal(inv.Move, &entry); err != nil {
-		return nil, fmt.Errorf("%w: %w", invite.ErrInvalid, err)
-	}
-	return []store.Signed{entry}, nil
 }

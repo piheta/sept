@@ -1,0 +1,187 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/invite"
+	"github.com/piheta/sept/internal/store"
+)
+
+// quickly has apps do without waiting what would take a test too long.
+func quickly(t *testing.T) {
+	settled, renew, tell := identity.Settled, renewWithin, tellEvery
+	identity.Settled, renewWithin, tellEvery = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}
+	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery = settled, renew, tell })
+}
+
+// removes takes b off the list of a's devices. The app that b has is a thief's, and goes on as if
+// nothing happened: it doesn't read there.
+func (a *testApp) removes(b *testApp) {
+	a.t.Helper()
+	b.locked(func() {
+		if err := b.leave(b.App.chatWith(b.store.Me())); err != nil {
+			a.t.Fatal(err)
+		}
+	})
+	if err := a.RemoveDevices([]string{b.id.Key()}); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func same(server string, people ...*testApp) bool {
+	return together(server, people[0].keyOf(server).N, people...)
+}
+
+// Alice has two devices. Either can do everything with her server. Bob was away when the second
+// one came and made a new key, and still finds his way.
+func TestTwoDevicesOfTheOwner(t *testing.T) {
+	quickly(t)
+	renewWithin = 1 // what both do at the same moment, they also tell each other at the same moment
+	n := startNode(t, "")
+	desk, phone, bob := startApp(t, "Alice"), newDevice(t), startApp(t, "Bob")
+	server := den(t, n, desk, bob)
+	desk.say(server, "from the desk")
+	eventually(t, "Bob reads it", func() bool { return len(bob.texts(server)) == 1 })
+	bob.shutdown()
+
+	desk.linksTo(phone, n)
+	eventually(t, "the phone has everything", func() bool { return len(phone.texts(server)) == 1 && phone.state(server).Owner })
+	if err := phone.RenameServer(server, "The Lair"); err != nil {
+		t.Fatal(err)
+	}
+	const rounds = 5
+	for i := range rounds { // both make a key, and leave for rooms of their own
+		desk.locked(func() {
+			phone.locked(func() {
+				for _, a := range []*testApp{desk, phone} {
+					if err := a.relocate(a.servers[server], store.Entry{Kind: store.KindKey, Key: &store.KeyChange{}}); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		})
+		eventually(t, "they meet again", func() bool { return together(server, i+1, desk, phone) })
+	}
+	phone.newKey(server)
+	eventually(t, "both go on", func() bool { return together(server, rounds+1, desk, phone) })
+	phone.say(server, "from the phone")
+	eventually(t, "word is left", func() bool { return phone.informed() && phone.sent(server) })
+	me := desk.id.Key()
+	desk.shutdown()
+	phone.shutdown()
+
+	bob.start()
+	eventually(t, "Bob follows", func() bool {
+		return bob.keyOf(server).N == rounds+1 && len(bob.texts(server)) == 2 && bob.state(server).Name == "The Lair"
+	})
+	if members := bob.state(server).Members; len(members) != 2 || !slices.ContainsFunc(members, func(m Member) bool { return m.Key == me && m.Owner }) {
+		t.Errorf("Bob sees %+v", members)
+	}
+
+	// Someone new only has the invite.
+	inv := must(bob.Invite(server))(t)
+	t.Logf("with a key that another device made, it has %d characters", len(inv))
+	carol := startApp(t, "Carol")
+	phone.start()
+	must(carol.JoinServer(inv))(t)
+	eventually(t, "Carol gets in", func() bool { return len(carol.texts(server)) == 2 && carol.state(server).Name == "The Lair" })
+	untrue := must(invite.Parse(inv))(t)
+	untrue.List = nil
+	if _, err := startApp(t, "Dave").JoinServer(untrue.String()); !errors.Is(err, invite.ErrInvalid) {
+		t.Errorf("an invite that doesn't show whose device made the key: %v", err)
+	}
+}
+
+// The phone of the owner is stolen, and does what the thief wants: it gives the server a key
+// with a high number and an early date, and moves it. Alice removes the phone, and that's it.
+func TestStolenPhoneOfTheOwner(t *testing.T) {
+	quickly(t)
+	n, evil := startNode(t, ""), startNode(t, "")
+	desk, phone, bob, carol := startApp(t, "Alice"), newDevice(t), startApp(t, "Bob"), startApp(t, "Carol")
+	server := den(t, n, desk, bob, carol)
+	desk.linksTo(phone, n)
+	eventually(t, "all are there", func() bool {
+		return same(server, desk, phone, bob, carol) && must(bob.store.Person(server, phone.id.Key()))(t) == desk.id.Key()
+	})
+	carol.shutdown()
+
+	at := time.Now().Add(-time.Hour)
+	key := must(invite.NewKey(phone.id, server, desk.id.Key(), 1000, at.UnixMilli()))(t)
+	copies := map[string][]byte{}
+	for _, a := range []*testApp{desk, phone, bob} {
+		copies[a.id.Key()] = must(identity.SealFor(a.id.SealKey(), fmt.Sprintf("sept-key-v2 %s 1000", server), key.Secret))(t)
+	}
+	key.Secret = nil
+	theft := []store.Signed{
+		phone.dated(server, at, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{Key: key, Copies: copies}}),
+		phone.dated(server, time.Now(), store.Entry{Kind: store.KindNode, Nodes: []string{evil.addr}}),
+	}
+	for _, a := range []*testApp{phone, desk, bob} {
+		a.locked(func() { a.accept(a.servers[server], theft, false) })
+	}
+	eventually(t, "everyone follows the thief", func() bool { return same(server, phone, desk, bob) && bob.isOn(server, evil) })
+
+	desk.removes(phone)
+	eventually(t, "Alice and Bob have a key of hers", func() bool {
+		return same(server, desk, bob) && !same(server, desk, phone) && bob.keyOf(server).By == ""
+	})
+	// What the thief did before still counts, so she moves the server back herself.
+	if err := desk.MoveServer(server, n.addr); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "they are back", func() bool { return same(server, desk, bob) && bob.isOn(server, n) })
+	desk.say(server, "without the thief")
+	eventually(t, "they talk", func() bool { return slices.Contains(bob.texts(server), "without the thief") })
+	carol.start()
+	eventually(t, "Carol comes along", func() bool {
+		return same(server, desk, bob, carol) && slices.Contains(carol.texts(server), "without the thief")
+	})
+	if got := phone.texts(server); slices.Contains(got, "without the thief") {
+		t.Errorf("the thief reads %q", got)
+	}
+}
+
+// Bob removes a device of his. Alice's server gets a new key by itself, as soon as she is there.
+func TestRemovedDeviceIsLockedOut(t *testing.T) {
+	quickly(t)
+	n := startNode(t, "")
+	alice, bob, tablet := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
+	server := den(t, n, alice, bob)
+	bob.linksTo(tablet, n)
+	eventually(t, "Alice knows both", func() bool { return alice.knowsDevice(server, tablet) && tablet.general(server) != "" })
+	before := must(alice.Invite(server))(t)
+	alice.shutdown()
+
+	bob.removes(tablet)
+	eventually(t, "the node has it", func() bool { return bob.sent(server) })
+	tablet.say(server, "let me in")
+	alice.start()
+	eventually(t, "the tablet is out", func() bool { return together(server, 1, alice, bob) && tablet.state(server).Out == "key" })
+	bob.say(server, "just us")
+	eventually(t, "they talk", func() bool { return slices.Contains(alice.texts(server), "just us") })
+	if got := append(alice.texts(server), bob.texts(server)...); slices.Contains(got, "let me in") {
+		t.Errorf("what the tablet writes still counts: %q", got)
+	}
+	if got := tablet.texts(server); slices.Contains(got, "just us") {
+		t.Errorf("the tablet reads %q", got)
+	}
+	// Someone new who removed a device long ago is no reason for another key.
+	carol, old := startApp(t, "Carol"), newDevice(t)
+	carol.linksTo(old, n)
+	carol.removes(old)
+	if _, err := carol.JoinServer(before); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "an old invite only says to ask for a new one", func() bool { return carol.state(server).Out == "key" })
+	must(carol.JoinServer(must(bob.Invite(server))(t)))(t)
+	eventually(t, "Carol is in", func() bool { return same(server, alice, bob, carol) && alice.knows(server, carol) })
+	time.Sleep(5 * renewWithin)
+	if stale := must(alice.store.Stale())(t); len(stale) > 0 || alice.keyOf(server).N != 1 {
+		t.Errorf("the key has number %d now", alice.keyOf(server).N)
+	}
+}

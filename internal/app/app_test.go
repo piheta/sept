@@ -234,6 +234,14 @@ func joinBy(t *testing.T, host, guest *testApp, server string) {
 		t.Fatalf("joined %s, want %s", id, server)
 	}
 	eventually(t, "the new member sees the channels", func() bool { return guest.general(server) != "" })
+	if host.state(server).Online {
+		eventually(t, "the other can write to them", func() bool { return host.reaches(server, guest) })
+	}
+}
+
+// reaches tells whether a could seal something for b, whom a met in a server.
+func (a *testApp) reaches(server string, b *testApp) bool {
+	return len(must(a.store.Seals(store.Server{ID: server, Peer: b.store.Me()}))(a.t)) > 0
 }
 
 func TestConversation(t *testing.T) {
@@ -351,7 +359,8 @@ func TestWritingWhileDisconnected(t *testing.T) {
 	})
 }
 
-// If a node loses its data, members restore history from each other.
+// If a node loses its data, members restore history from each other. What was taken back more
+// than a month ago isn't in there.
 func TestHistoryFromOtherMembers(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
@@ -363,7 +372,27 @@ func TestHistoryFromOtherMembers(t *testing.T) {
 		want = append(want, long)
 		alice.say(server, long)
 	}
-	eventually(t, "Bob has it all", func() bool { return len(bob.texts(server)) == len(want) })
+	for i := range 40 {
+		alice.say(server, "the password is 1234")
+		if id := alice.last(server).ID; i%2 == 0 {
+			want = append(want, "never mind")
+			err := alice.Edit(server, id, "never mind")
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err := alice.Remove(server, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "Bob has it all", func() bool { return slices.Equal(bob.texts(server), want) && level(server, alice, bob) })
+	for _, at := range []time.Time{time.Now(), time.Now().AddDate(0, 0, 31)} {
+		if err := bob.store.Sweep(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bob.onDisk("password") > 0 || alice.onDisk("password") == 0 {
+		t.Error("it's gone at Bob's only")
+	}
 	inv := must(alice.Invite(server))(t)
 
 	n.stop()
@@ -379,7 +408,10 @@ func TestHistoryFromOtherMembers(t *testing.T) {
 	eventually(t, "Bob reconnects", func() bool { return bob.state(server).Online })
 	carol := startApp(t, "Carol")
 	must(carol.JoinServer(inv))(t)
-	eventually(t, "Carol gets Alice's history from Bob", func() bool { return len(carol.texts(server)) == len(want) })
+	eventually(t, "Carol gets Alice's history from Bob", func() bool { return slices.Equal(carol.texts(server), want) && level(server, bob, carol) })
+	if carol.onDisk("password") > 0 {
+		t.Error("Carol gets what was deleted before")
+	}
 	if name := must(carol.Messages(server, carol.general(server), "", 1))(t)[0].Name; name != "Alice" {
 		t.Errorf("author shown as %q", name)
 	}

@@ -6,6 +6,7 @@ import type { Participant } from "../src/lib/types";
 const person = (key: string, connection: string, ...screens: string[]): Participant => ({
   session: `${key}-session`,
   key,
+  device: key,
   muted: false,
   deafened: false,
   view: "",

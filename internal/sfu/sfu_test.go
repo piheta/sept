@@ -3,7 +3,6 @@ package sfu
 import (
 	"fmt"
 	"net"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +13,6 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
-
-	"github.com/piheta/sept/internal/direct"
 )
 
 func freePort(t *testing.T) int {
@@ -592,31 +589,5 @@ func TestTenPeopleThreeScreens(t *testing.T) {
 	}
 	if loss > 1 {
 		t.Errorf("lost %.2f%% of packets", loss)
-	}
-}
-
-// Apps ask for their address on the port for calls, and calls keep working.
-func TestAddress(t *testing.T) {
-	s, err := New(Config{Port: freePort(t), PublicIPs: []string{"203.0.113.5"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	addrs := s.Addrs()
-	if len(addrs) < 2 || !strings.HasPrefix(addrs[0], "203.0.113.5:") {
-		t.Fatalf("addresses are %v", addrs)
-	}
-	i := slices.IndexFunc(addrs, func(a string) bool { return strings.HasPrefix(a, "127.0.0.1:") })
-	if i < 0 {
-		t.Fatalf("no local address in %v", addrs)
-	}
-	socket, err := direct.Listen(0, func([]byte, netip.AddrPort) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer socket.Close()
-	want := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(socket.Port()))
-	if got := socket.Seen(t.Context(), []netip.AddrPort{netip.MustParseAddrPort(addrs[i])}); len(got) != 1 || got[0] != want {
-		t.Errorf("the node sees %v, want %v", got, want)
 	}
 }

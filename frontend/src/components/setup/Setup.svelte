@@ -20,7 +20,7 @@
     {
       title: "You are a key, not an account",
       text: "Sept made it on this device. There is no email address, phone number or password to give.",
-      limit: "If you lose the device, you lose the key. There is no recovery yet.",
+      limit: "You can add more devices. If you lose all of them, you lose the key.",
     },
     {
       title: "Messages are kept on your own devices",
@@ -98,8 +98,12 @@
   /** Read out at each step, and where Tab goes on from. */
   const heading = (node: HTMLElement) => node.focus({ preventScroll: true });
 
-  /** The bubble goes to where the app shows this person's picture, and turns into that. */
-  function land(_: Element) {
+  /**
+   * The bubble goes to where the app shows this person's picture, and turns into that. If they
+   * added this device to others, there are servers in that place, and it only fades.
+   */
+  function land(node: Element) {
+    if (app.me!.devices.length > 1) return fade(node, { duration: calm ? 0 : 300 });
     scene.picture ??= avatarArt(app.me!.key);
     return {
       duration: calm ? 0 : 1100,

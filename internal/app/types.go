@@ -15,8 +15,19 @@ type Profile struct {
 
 type Me struct {
 	Key     string  `json:"key"`
+	Device  string  `json:"device"` // the key of this one, the same if it's the first
 	Name    string  `json:"name"`
 	Profile Profile `json:"profile"`
+	// Devices are all of ours. Removed means that another one removed this one.
+	Devices []Device `json:"devices"`
+	Removed bool     `json:"removed"`
+}
+
+// Device is one of ours. By is the one that added it, if it isn't the first.
+type Device struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	By   string `json:"by"`
 }
 
 type Channel struct {
@@ -33,7 +44,6 @@ type Member struct {
 	Profile Profile `json:"profile"`
 	Online  bool    `json:"online"`
 	Owner   bool    `json:"owner"`
-	Direct  bool    `json:"direct"`
 }
 
 type Share struct {
@@ -44,6 +54,7 @@ type Share struct {
 type Participant struct {
 	Session  string  `json:"session"`
 	Key      string  `json:"key"`
+	Device   string  `json:"device"`
 	Muted    bool    `json:"muted"`
 	Deafened bool    `json:"deafened"`
 	View     string  `json:"view"` // the camera they show large, "all", or ""
@@ -71,9 +82,7 @@ type Server struct {
 	Icon     string    `json:"icon"`
 	Owner    bool      `json:"owner"`
 	Online   bool      `json:"online"`
-	NodeUp   bool      `json:"nodeUp"`
 	Refused  string    `json:"refused"` // why the node doesn't let us in, or ""
-	Cameras  bool      `json:"cameras"` // false while the node is too old to carry them
 	Channels []Channel `json:"channels"`
 	Members  []Member  `json:"members"`
 	Calls    []Call    `json:"calls"`
@@ -86,7 +95,6 @@ type Server struct {
 type State struct {
 	Me      *Me      `json:"me"`
 	Servers []Server `json:"servers"`
-	Direct  bool     `json:"direct"`
 	// Nodes are our own, without access tokens and the preferred one first.
 	// Official are the public ones, unless we added them as ours. OnlyOwn keeps
 	// new servers off those.
@@ -159,6 +167,7 @@ const (
 	EventTyping   = "typing"
 	EventCall     = "call"
 	EventFile     = "file"
+	EventLink     = "link"
 )
 
 type MessagesEvent struct {
@@ -189,17 +198,21 @@ type FileEvent struct {
 	Done int64  `json:"done"`
 }
 
+// LinkEvent is about adding a device, see link.go. Asks is what someone has to agree to: the name
+// of the new device, or on that one the name of who it becomes. In the end it's Done, or there
+// is a Reason why not.
+type LinkEvent struct {
+	Asks   string `json:"asks"`
+	Done   bool   `json:"done"`
+	Reason string `json:"reason"`
+}
+
 // CallEvent drives the WebRTC side of a call, which lives in the webview.
-// Type is "joined", "failed", "lost", "offer" or "answer", which are about the
-// node, "moved" if the server got a new key and the call starts over with that,
-// "ended" if we aren't in the server any more, or "tell", with Data from the web view
-// of Key.
+// Type is "joined", "failed", "offer" or "answer", which come from the node, "lost" if
+// that is gone or the server isn't there any more, or "ended" if we aren't in the
+// server any more.
 type CallEvent struct {
 	Type   string `json:"type"`
 	Reason string `json:"reason"`
 	SDP    string `json:"sdp"`
-	// Direct means there is no node in the call that we joined.
-	Direct bool   `json:"direct"`
-	Key    string `json:"key"`
-	Data   string `json:"data"`
 }

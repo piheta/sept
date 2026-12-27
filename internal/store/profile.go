@@ -189,7 +189,7 @@ func (s *Store) ShowProfile(server string) error {
 	}
 	rows, err := s.db.Query(`SELECT o.part, o.value, o.data, o.file FROM own_profile o
 		LEFT JOIN profiles p ON p.server = ? AND p.key = ? AND p.part = o.part
-		WHERE o.value <> coalesce(p.value, '')`, server, s.id.Key())
+		WHERE o.value <> coalesce(p.value, '')`, server, s.Me())
 	if err != nil {
 		return err
 	}

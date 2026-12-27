@@ -107,7 +107,7 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   await expect(bob.page.getByRole("heading", { name: "general" })).toBeVisible();
 });
 
-test("someone with two computers is removed from both, and stays out", async ({ world }) => {
+test("someone who set Sept up twice is removed as both, and stays out", async ({ world }) => {
   const [ann, liv] = [await world.person("Ann"), await world.person("Liv")];
   const laptop = await world.newcomer("Liv's laptop");
   await laptop.button("Skip").click();
@@ -170,6 +170,42 @@ test("someone with two computers is removed from both, and stays out", async ({ 
     laptop.page.getByRole("heading", { name: "You were removed from Den" }),
   ).toBeVisible();
   await expect(laptop.page.getByText("soup at six")).toBeHidden();
+});
+
+test("a second device is the same person, until it's removed", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  const phone = await world.device(ann, "Ann's phone");
+  const write = async (person: Person, text: string) => {
+    await person.channel("general").click();
+    await person.page.getByRole("textbox", { name: "Message general" }).fill(text);
+    await person.page.keyboard.press("Enter");
+  };
+  await write(ann, "from the desk");
+  await write(phone, "from the sofa");
+  await write(bob, "hi both");
+  for (const { page } of [ann, phone, bob])
+    for (const text of ["from the desk", "from the sofa", "hi both"])
+      await expect(page.getByText(text)).toBeVisible();
+  await bob.button("People").first().click();
+  const people = bob.page.getByRole("complementary").getByRole("button", { name: /^Ann/ });
+  await expect(people).toHaveCount(1);
+  await bob.button("Servers").first().click();
+
+  // The first one can remove others from the start.
+  await ann.button("Settings").first().click();
+  await ann.button("Profile").first().click();
+  await ann.button(/^Remove /).click();
+  await ann.page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(phone.page.getByRole("heading", { name: "This device was removed" })).toBeVisible();
+  await expect(ann.button(/^Remove /)).toBeHidden();
+  await ann.button("Close settings").click();
+  await write(bob, "still there?");
+  await write(ann, "only the desk");
+  await expect(bob.page.getByText("only the desk")).toBeVisible();
+  await expect(ann.page.getByText("still there?")).toBeVisible();
+  await phone.page.reload();
+  await expect(phone.page.getByRole("heading", { name: "This device was removed" })).toBeVisible();
 });
 
 test("only a Mac asks what Sept may use", async ({ world }) => {

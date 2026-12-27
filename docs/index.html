@@ -279,11 +279,11 @@ footer a:hover { color: var(--ink); }
           <tr><th scope="row">Messages and files</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">No. They're sealed before they leave your device.</td></tr>
           <tr><th scope="row">Your name, picture and profile</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">No. They travel like messages.</td></tr>
           <tr><th scope="row">Voice, video and screens</th><td class="d" data-l="Members">Whoever is in the call</td><td class="s" data-l="The node">No. Each frame is encrypted, and the node only forwards it.</td></tr>
-          <tr><th scope="row">Notes to yourself</th><td class="d" data-l="Members">No</td><td class="s" data-l="The node">No. They never leave your device.</td></tr>
+          <tr><th scope="row">Notes to yourself</th><td class="d" data-l="Members">No</td><td class="s" data-l="The node">No. They're sealed, and only go to other devices of yours.</td></tr>
           <tr><th scope="row">Your public key</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">Yes</td></tr>
           <tr><th scope="row">Which servers you're in</th><td class="d" data-l="Members">The members of each</td><td class="s" data-l="The node">Yes, as ids without names</td></tr>
           <tr><th scope="row">When you're online</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">Yes</td></tr>
-          <tr><th scope="row">Your IP address</th><td class="d" data-l="Members">Only those you connect to directly, if you turn that on</td><td class="s" data-l="The node">Yes</td></tr>
+          <tr><th scope="row">Your IP address</th><td class="d" data-l="Members">No</td><td class="s" data-l="The node">Yes</td></tr>
         </tbody>
       </table>
     </div>
@@ -357,19 +357,18 @@ footer a:hover { color: var(--ink); }
             <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;0.55;0.55;0;0" keyTimes="0;0.49;0.51;0.7;0.76;1"/>
           </use>
         </svg>
-        <figcaption>A message, once it's on its way. Private chats work the same, with a key that comes from both people's keys, and the node deletes its copy once it's delivered.</figcaption>
+        <figcaption>A message, once it's on its way. Private chats work the same, with a key that only two people have.</figcaption>
       </figure>
 
       <dl class="specs">
-        <div class="reveal"><dt>Identity</dt><dd>An <code>Ed25519</code> key pair, made on your device the first time Sept opens. Names can repeat; keys can't.</dd></div>
+        <div class="reveal"><dt>Identity</dt><dd>An <code>Ed25519</code> key pair, made on your device the first time Sept opens. Each device you add has its own. Names can repeat; keys can't.</dd></div>
         <div class="reveal" style="--d:60ms"><dt>Servers</dt><dd>One shared secret, which comes with the invite. The room id, the message keys and the call keys all derive from it. The node never gets it. To remove someone, the owner seals a new one for each of the others.</dd></div>
         <div class="reveal" style="--d:120ms"><dt>Messages</dt><dd>Signed by their author, sealed with <code>ChaCha20-Poly1305</code>, and kept in <code>SQLite</code> by every member. Changes to a server only count when its owner signed them.</dd></div>
         <div class="reveal"><dt>Files</dt><dd>Up to 100 MB, each sealed with a key of its own, which travels inside the message. The node stores the pieces.</dd></div>
         <div class="reveal" style="--d:60ms"><dt>Calls</dt><dd><code>WebRTC</code> through the node's forwarder, so you upload each screen once however many watch. Every frame is encrypted again in the app.</dd></div>
-        <div class="reveal" style="--d:120ms"><dt>Direct links</dt><dd>Off until you turn them on, as they show your IP address. Then the node introduces you, and your routers let you through on one <code>UDP</code> port. No outside STUN servers.</dd></div>
-        <div class="reveal"><dt>Private chats</dt><dd>The key comes from both people's keys with <code>X25519</code>, so no invite is needed. The first message arrives as a request.</dd></div>
-        <div class="reveal" style="--d:60ms"><dt>History</dt><dd>Members who are online together compare digests and fill each other's gaps, so it outlives what the node keeps.</dd></div>
-        <div class="reveal" style="--d:120ms"><dt>Updates</dt><dd>Built and attested by GitHub, signed with <code>Ed25519</code>, and checked by the app before it replaces itself. New versions install by themselves, never during a call.</dd></div>
+        <div class="reveal" style="--d:120ms"><dt>Private chats</dt><dd>The key goes to the other person with the first message, sealed with <code>X25519</code> and <code>ML-KEM-768</code>. That holds against quantum computers, too. The first message arrives as a request.</dd></div>
+        <div class="reveal"><dt>History</dt><dd>Members who are online together compare digests and fill each other's gaps, so it outlives what the node keeps.</dd></div>
+        <div class="reveal" style="--d:60ms"><dt>Updates</dt><dd>Built and attested by GitHub, signed with <code>Ed25519</code>, and checked by the app before it replaces itself. New versions install by themselves, never during a call.</dd></div>
       </dl>
 
       <div class="yet reveal">
@@ -380,7 +379,7 @@ footer a:hover { color: var(--ink); }
         <ul>
           <li>A node can't read what it relays, but it does see IP addresses, public keys, and when people are online.</li>
           <li>Anyone with an invite can read the server and its history, until the owner resets the invites. Someone who was removed can't read what comes after, but may have kept what they had.</li>
-          <li>If you lose your device, you lose your identity. There's no recovery yet.</li>
+          <li>If you lose all your devices, you lose your identity. There's no recovery yet.</li>
           <li>Messages on your device aren't encrypted there, so use disk encryption.</li>
           <li>The design hasn't been audited.</li>
         </ul>

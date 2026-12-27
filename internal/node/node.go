@@ -239,11 +239,7 @@ func (n *Node) connect(w http.ResponseWriter, r *http.Request) {
 		slog.Info("disconnected", "session", s.id, "reason", context.Cause(ctx))
 	}()
 
-	ready := proto.Ready{Version: proto.Version, Session: s.id, Storage: n.backlog.id, Files: ticket}
-	if n.cfg.SFU != nil {
-		ready.Addrs, ready.Cameras = n.cfg.SFU.Addrs(), true
-	}
-	s.send(proto.TReady, ready)
+	s.send(proto.TReady, proto.Ready{Version: proto.Version, Session: s.id, Storage: n.backlog.id, Files: ticket})
 	go s.write(ctx, ws, n.cfg.pingEvery)
 	go n.replay(ctx, s)
 	for {
@@ -290,7 +286,7 @@ func (n *Node) authenticate(ctx context.Context, ws *websocket.Conn, r *http.Req
 	if !identity.VerifyRaw(auth.Key, proto.AuthMessage(auth.Host, nonce), auth.Sig) {
 		return auth, errors.New("the login has a bad signature")
 	}
-	if auth.Version < proto.Version {
+	if auth.Version < proto.Oldest {
 		return auth, errTooOld
 	}
 	host := auth.Host
@@ -477,16 +473,6 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 		})
 	case proto.TRTC:
 		return with(f, func(d proto.RTC) error { return n.rtc(s, d) })
-	case proto.TForget:
-		return with(f, func(d proto.Forget) error {
-			n.mu.Lock()
-			in := s.rooms[d.Room]
-			n.mu.Unlock()
-			if !in {
-				return errors.New("not in that room")
-			}
-			return n.backlog.forget(d.Room, d.Upto, s.key)
-		})
 	}
 	return fmt.Errorf("unknown frame type")
 }
@@ -615,11 +601,7 @@ func (n *Node) relay(s *session, d proto.Send) (int64, error) {
 		// Storing while holding the lock keeps delivery in storage order, which
 		// is what lets apps remember their position as a single number.
 		var err error
-		once := ""
-		if d.Once {
-			once = s.key
-		}
-		msg.N, err = n.backlog.add(d.Room, d.Data, once, &s.source.messages)
+		msg.N, err = n.backlog.add(d.Room, d.Data, &s.source.messages)
 		if errors.Is(err, errTooMuch) {
 			// Those who are online still get it. Without a confirmation the app
 			// tries again later.

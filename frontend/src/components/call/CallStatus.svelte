@@ -57,7 +57,6 @@
       </p>
       {#if health.advice}<p class="mt-1 text-gray-300">{health.advice}</p>{/if}
       <dl class="mt-2.5 grid grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1.5">
-        {@render row("Route", call.direct ? "Direct" : "Through the node")}
         {@render row("Delay", `${Math.round(call.stats.rtt)} ms`, health.delay)}
         {@render row("Lost on the way", `${call.stats.loss.toFixed(0)}%`, health.lost)}
         {@render row("You receive", rate(call.stats.down))}

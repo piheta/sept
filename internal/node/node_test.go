@@ -145,12 +145,11 @@ func TestLogin(t *testing.T) {
 	}
 }
 
-// An app from before new keys would stay behind when a server gets one.
 func TestOlderApp(t *testing.T) {
 	_, addr := start(t, Config{})
 	id := newIdentity(t)
 	a, hello := dial(t, addr)
-	a.send(proto.TAuth, proto.Auth{Version: proto.Version - 1, Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
+	a.send(proto.TAuth, proto.Auth{Version: proto.Oldest - 1, Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
 	if _, err := a.read(); websocket.CloseStatus(err) != proto.TooOld || !strings.Contains(err.Error(), "too old, update it") {
 		t.Errorf("an older app was told: %v", err)
 	}
@@ -223,7 +222,7 @@ func TestSlowReader(t *testing.T) {
 	n, addr := start(t, Config{})
 	const count = 100
 	for range count {
-		if _, err := n.backlog.add("room", make([]byte, 400<<10), "", new(allowance)); err != nil {
+		if _, err := n.backlog.add("room", make([]byte, 400<<10), new(allowance)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -283,7 +282,7 @@ func TestStorage(t *testing.T) {
 		t.Error("the id should belong to the database")
 	}
 	for i := range 40 {
-		if _, err := b.add([]string{"a", "b"}[i%2], make([]byte, 1000), "", new(allowance)); err != nil {
+		if _, err := b.add([]string{"a", "b"}[i%2], make([]byte, 1000), new(allowance)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -325,74 +324,6 @@ func TestOnlyOnePath(t *testing.T) {
 	}
 }
 
-// What was sent with Once goes once someone else has it, and nothing else does.
-func TestForget(t *testing.T) {
-	b, err := openBacklog(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.db.Close()
-	for _, once := range []string{"alice", "", "bob", "alice"} {
-		if _, err := b.add("room", []byte(once+" says hi"), once, new(allowance)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := b.add("other", []byte("elsewhere"), "alice", new(allowance)); err != nil {
-		t.Fatal(err)
-	}
-	left := func(room string) (out []string) {
-		items, err := b.after(room, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, item := range items {
-			out = append(out, string(item.Data))
-		}
-		return out
-	}
-	if err := b.forget("room", 3, "bob"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(left("room"), ", "); got != " says hi, bob says hi, alice says hi" {
-		t.Errorf("after Bob has the first three: %s", got)
-	}
-	if err := b.forget("room", 10, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(left("room"), ", "); got != " says hi, alice says hi" {
-		t.Errorf("after Alice has everything: %s", got)
-	}
-	if len(left("other")) != 1 {
-		t.Error("another room lost something")
-	}
-	var bytes int64
-	if err := b.db.QueryRow(`SELECT bytes FROM sizes WHERE room = 'room'`).Scan(&bytes); err != nil || bytes != int64(len(" says hi")+len("alice says hi")+2*payloadCost) {
-		t.Errorf("room counted as %d bytes (%v)", bytes, err)
-	}
-}
-
-// Nodes from before 0.2 have no column for Once.
-func TestOldBacklog(t *testing.T) {
-	dir := t.TempDir()
-	old, err := openDB(dir, "node.db", `CREATE TABLE payloads (n INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL,
-		at INTEGER NOT NULL, data BLOB NOT NULL); INSERT INTO payloads (room, at, data) VALUES ('room', 1, 'kept')`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old.Close()
-	b, err := openBacklog(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.db.Close()
-	if _, err := b.add("room", []byte("new"), "alice", new(allowance)); err != nil {
-		t.Fatal(err)
-	}
-	if items, err := b.after("room", 0); err != nil || len(items) != 2 || string(items[0].Data) != "kept" {
-		t.Errorf("got %v (%v)", items, err)
-	}
-}
-
 // Older nodes counted only the data of what they store.
 func TestOldSizes(t *testing.T) {
 	dir := t.TempDir()
@@ -431,7 +362,7 @@ func TestOldSizes(t *testing.T) {
 
 	// What no longer fits goes when the database is opened.
 	for i := range 100 {
-		if _, err := b.add("room", []byte{byte(i)}, "", new(allowance)); err != nil {
+		if _, err := b.add("room", []byte{byte(i)}, new(allowance)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -483,13 +414,13 @@ func TestStoringALot(t *testing.T) {
 	}
 	alice, mallory := new(allowance), new(allowance)
 	for i := range 500 {
-		if _, err := b.add("den", make([]byte, 1000), "", alice); err != nil {
+		if _, err := b.add("den", make([]byte, 1000), alice); err != nil {
 			t.Fatalf("Alice's message %d: %v", i, err)
 		}
 	}
 	before, refused := count("den"), 0
 	for i := range 2000 {
-		_, err := b.add(fmt.Sprint("made up ", i), make([]byte, 1000), "", mallory)
+		_, err := b.add(fmt.Sprint("made up ", i), make([]byte, 1000), mallory)
 		if errors.Is(err, errTooMuch) {
 			refused++
 		} else if err != nil {
@@ -504,7 +435,7 @@ func TestStoringALot(t *testing.T) {
 	for i := range 4 {
 		by := new(allowance)
 		for range 200 {
-			n, err := b.add(fmt.Sprint("room ", i), make([]byte, 1000), "", by)
+			n, err := b.add(fmt.Sprint("room ", i), make([]byte, 1000), by)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -519,7 +450,7 @@ func TestStoringALot(t *testing.T) {
 		t.Fatal(err)
 	}
 	carol := new(allowance)
-	if _, err := b.add("den", make([]byte, 1000), "", carol); err == nil || !carol.unused(time.Now()) {
+	if _, err := b.add("den", make([]byte, 1000), carol); err == nil || !carol.unused(time.Now()) {
 		t.Errorf("storing: %v, and it counts for Carol: %v", err, !carol.unused(time.Now()))
 	}
 }
@@ -715,7 +646,7 @@ func TestFlood(t *testing.T) {
 	t.Logf("Bob got %d of Mallory's messages", got)
 }
 
-// Everyone can have one camera on at a time, and apps can tell which nodes allow it.
+// Everyone can have one camera on at a time.
 func TestCamera(t *testing.T) {
 	free, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -728,12 +659,7 @@ func TestCamera(t *testing.T) {
 	}
 	t.Cleanup(func() { media.Close() })
 	_, addr := start(t, Config{SFU: media})
-	alice, hello := dial(t, addr)
-	id := newIdentity(t)
-	alice.send(proto.TAuth, proto.Auth{Version: proto.Version, Key: id.Key(), Host: addr, Sig: id.SignRaw(proto.AuthMessage(addr, hello.Nonce))})
-	if !next[proto.Ready](alice, proto.TReady).Cameras {
-		t.Error("the node doesn't say that it carries cameras")
-	}
+	alice := connect(t, addr, newIdentity(t), "")
 	alice.join("room")
 	alice.send(proto.TCallJoin, proto.CallJoin{Room: "room", Call: "lounge"})
 	alice.send(proto.TPublish, proto.Share{ID: "one", Kind: proto.KindCamera})

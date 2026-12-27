@@ -15,13 +15,18 @@ import (
 // DefaultPort is where nodes listen: HTTP/WebSocket on TCP, media on UDP.
 const DefaultPort = 7378
 
-// Version goes up when older apps can't keep up with newer ones any more. A node
-// turns away apps that are older than itself, and tells the others how new it is.
+// Version goes up when there is something new to know about the other side, and Oldest
+// when what is older can't keep up any more. Apps and nodes both turn that away, so
+// raising it takes an update for everyone.
 //
-//	1: servers can get a new key. Apps up to 0.7 would stay behind and not notice.
-const Version = 1
+//	1: servers can get a new key
+//	2: people have several devices
+const (
+	Version = 2
+	Oldest  = 2
+)
 
-// TooOld is the code that a node closes the connection to an older app with.
+// TooOld is the code that a node closes the connection to an app with that is.
 const TooOld = 4000
 
 // MaxFrame is the largest WebSocket message either side accepts.
@@ -74,7 +79,6 @@ const (
 	TUnpublish = "unpublish"
 	TWatch     = "watch"
 	TStatus    = "status"
-	TForget    = "forget"
 )
 
 // TRTC carries SDP in both directions.
@@ -113,12 +117,6 @@ type Ready struct {
 	// Files gives access to the files of the rooms this session is in, for as
 	// long as it lasts.
 	Files string `json:"files"`
-	// Addrs are the node's addresses for calls. They also tell apps their own
-	// address on the internet, see direct.Reflect.
-	Addrs []string `json:"addrs,omitempty"`
-	// Cameras means the node takes shares of KindCamera. Nodes up to 0.3 refuse
-	// them, and say nothing here.
-	Cameras bool `json:"cameras,omitempty"`
 }
 
 // Join enters a room. Since is the position of the last stored payload the app
@@ -158,25 +156,15 @@ type Members struct {
 
 // Send relays a sealed payload to a room, or to one session when To is set.
 // With Keep the node also stores it for members who are offline, and answers
-// with an Ack carrying Ref once it is on disk. Once lets someone else in the room
-// delete it after they have it, see Forget. Alone deletes everything that was stored
-// there before, files too, and is for rooms that a server left.
+// with an Ack carrying Ref once it is on disk. Alone deletes everything that was
+// stored there before, files too, and is for rooms that a server left.
 type Send struct {
 	Room  string `json:"room"`
 	To    string `json:"to,omitempty"`
 	Data  []byte `json:"data"`
 	Keep  bool   `json:"keep,omitempty"`
-	Once  bool   `json:"once,omitempty"`
 	Alone bool   `json:"alone,omitempty"`
 	Ref   int64  `json:"ref,omitempty"`
-}
-
-// Forget tells the node that we have what it stored in a room up to Upto. It
-// deletes what others sent there with Once. Nodes from before 0.2 ignore it, and
-// keep such payloads as long as any other.
-type Forget struct {
-	Room string `json:"room"`
-	Upto int64  `json:"upto"`
 }
 
 type Ack struct {

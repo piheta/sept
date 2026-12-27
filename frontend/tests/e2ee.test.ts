@@ -75,7 +75,7 @@ test("changed frames are dropped", async () => {
   expect((await run("decrypt", "a", [sealed])).length).toBe(1);
 });
 
-test("several connections can send with one key, but never the same counter", async () => {
+test("several lines can send with one key, but never the same counter", async () => {
   setKey("a", newKey());
   const both = await Promise.all([run("encrypt", "a", plain), run("encrypt", "a", plain)]);
   const counter = (f: Frame) => new DataView(f.data).getUint32(f.data.byteLength - 5);

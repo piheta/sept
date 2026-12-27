@@ -223,13 +223,6 @@ export class Person {
     await expect(this.channel(name)).toBeVisible();
   }
 
-  async allowDirect() {
-    await this.button("Settings").first().click();
-    await this.button("Connection").first().click();
-    await this.page.getByText("Connect directly when possible").click();
-    await this.button("Close settings").click();
-  }
-
   async join(channel = "Lounge") {
     await this.channel(channel).click();
     await expect(this.button("Leave call")).toBeVisible();
@@ -468,6 +461,39 @@ export class World {
     await page.addInitScript(prepare, { udp, port: own?.port ?? 0 });
     await page.goto(url);
     return new Person(name, page, own);
+  }
+
+  /**
+   * Adds another device to those of someone who made a server. The code names our node, as
+   * the official one stays out of tests.
+   */
+  async device(owner: Person, name: string, options?: Parameters<World["newcomer"]>[1]) {
+    const device = await this.newcomer(name, options);
+    await owner.button("Settings").first().click();
+    await owner.button("Connection").first().click();
+    await owner.page.getByText("Only use my nodes").click();
+    await owner.button("Profile").first().click();
+    await owner.button("Add a device").click();
+    const code = await owner.page.getByText(/^\w{5}-\w{5}\s*@/).textContent();
+
+    await device.button("Skip").click();
+    await device.button("I already use Sept").click();
+    await device.page.getByRole("textbox", { name: "Code" }).fill(code!.replace(/\s/g, ""));
+    await device.page.keyboard.press("Enter");
+    // A click in the first moment doesn't count, as it's meant for what was there before.
+    await expect(device.page.getByText(`Become ${owner.name}`)).toBeVisible();
+    await device.page.waitForTimeout(600);
+    await device.page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+    await expect(
+      owner.page.getByRole("heading", { name: /^Add .+ to your devices/ }),
+    ).toBeVisible();
+    await owner.page.waitForTimeout(600);
+    await owner.page.getByRole("dialog").getByRole("button", { name: "Add", exact: true }).click();
+    await expect(device.channel("Lounge")).toBeVisible();
+    await expect(device.page.getByPlaceholder("Name")).toBeHidden();
+    await expect(owner.page.getByRole("dialog")).toBeHidden();
+    await owner.button("Close settings").click();
+    return device;
   }
 
   /** Makes a server on the node, with a voice channel called Lounge, and lets the others in. */

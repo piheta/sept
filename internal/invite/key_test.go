@@ -27,30 +27,12 @@ func TestKeyVector(t *testing.T) {
 	}
 	owner, member := person(1), person(2)
 	inv := Invite{Name: "Den", Node: "203.0.113.7:7378", Owner: owner.Key(), Secret: bytes.Repeat([]byte{3}, 32)}
-	server := inv.Server()
+	server := inv.Server("")
 	if server != "ZJ0oBK1g4EBxQn-KKriKfqNNqchnLSy8" {
 		t.Errorf("the server's id is %s", server)
 	}
 
-	// The copy of the new secret that the owner sealed for the member.
-	agreed, err := member.Agree(owner.Key())
-	if err != nil {
-		t.Fatal(err)
-	}
-	chat, err := Derive(Pair(agreed, owner.Key(), member.Key()), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := chat.Handing(server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	box, _ := base64.StdEncoding.DecodeString("BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFUUUFITX/fCa7cF9K3yHE9FKUem+Fk1lcqs4L+oOkjZOXSej7/WPfnG3UKdj/Dv9p")
-	secret, err := keys.Open(box)
-	if err != nil || !bytes.Equal(secret, bytes.Repeat([]byte{4}, 32)) {
-		t.Fatalf("the copy has %x, %v", secret, err)
-	}
-
+	secret := bytes.Repeat([]byte{4}, 32)
 	sig, _ := base64.RawURLEncoding.DecodeString("J_SZMTMbD5meMggj3eqZ9l5Q2sCUf6Tga5T5E1b5rw7d76IIurBPjf3i41bVeDaK_MqrqkCIqqaht_KtMROMDA")
 	key := Key{N: 1, At: 1800000000000, Secret: secret, Sig: sig}
 	if !key.Valid(server, owner.Key()) || key.Valid(server, member.Key()) || key.Valid("elsewhere", owner.Key()) {
@@ -71,7 +53,7 @@ func TestKeyVector(t *testing.T) {
 		if data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(text, prefix)); err != nil || string(data) != want {
 			t.Errorf("the invite is %s, want %s", data, want)
 		}
-		if back, err := Parse(text); err != nil || back.Server() != server || !bytes.Equal(back.Secret, inv.Secret) || (back.Key == nil) != (inv.Key == nil) {
+		if back, err := Parse(text); err != nil || back.Server("") != server || !bytes.Equal(back.Secret, inv.Secret) || (back.Key == nil) != (inv.Key == nil) {
 			t.Errorf("read back: %+v, %v", back, err)
 		}
 		inv.Key = &key
@@ -79,5 +61,16 @@ func TestKeyVector(t *testing.T) {
 	key.At--
 	if _, err := Parse(inv.String()); err == nil {
 		t.Error("an invite with a key that the owner didn't sign")
+	}
+	// Another device of theirs says that it was the one.
+	key, err := NewKey(member, server, owner.Key(), 2, 5)
+	if err != nil || !key.Valid(server, owner.Key()) || key.Maker(owner.Key()) != member.Key() {
+		t.Errorf("a key by another device: %+v, %v", key, err)
+	}
+	if key.By = ""; key.Valid(server, owner.Key()) {
+		t.Error("a key by the wrong device")
+	}
+	if key, err := NewKey(owner, server, owner.Key(), 6, 5); err != nil || key.Valid(server, owner.Key()) {
+		t.Errorf("a key whose number is higher than its date: %v", err)
 	}
 }

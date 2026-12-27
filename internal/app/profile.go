@@ -73,12 +73,12 @@ func (a *App) showProfile() {
 	a.touch()
 }
 
-// introduce writes our profile to a server, unless it is there already. GIFs go
-// to its node first, again if it has dropped them by now. That needs a
+// introduce writes our profile to a server, unless it is there already: first whose device this
+// is. GIFs go to its node before the rest, again if it has dropped them by now. That needs a
 // connection, so otherwise it waits for the next one. Expects a.mu.
 func (a *App) introduce(s *server) {
 	list, err := a.store.Moving()
-	if err != nil {
+	if err = errors.Join(a.store.ShowDevice(s.ID), err); err != nil {
 		slog.Error("read profile", "error", err)
 		return
 	}

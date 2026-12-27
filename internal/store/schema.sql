@@ -19,12 +19,15 @@ CREATE TABLE IF NOT EXISTS servers (
     name_ord  TEXT NOT NULL DEFAULT '',
     node      TEXT NOT NULL,            -- where it is now
     node_ord  TEXT NOT NULL DEFAULT '', -- of the entry that moved it there, if it ever moved
+    home      TEXT NOT NULL DEFAULT '', -- where it was before the first of those
     owner     TEXT NOT NULL,
     secret    BLOB NOT NULL,            -- the first, which the id comes from
     key       BLOB,                     -- the one it uses now, once the owner replaced that. NULL if we got no copy
     key_n     INTEGER NOT NULL DEFAULT 0, -- how often they did, and the rest of invite.Key
     key_at    INTEGER NOT NULL DEFAULT 0,
+    key_by    TEXT NOT NULL DEFAULT '',
     key_sig   BLOB,
+    key_ord   TEXT NOT NULL DEFAULT '', -- of the entry that has it, or empty if we only know it from an invite
     storage   TEXT NOT NULL DEFAULT '',   -- the node's database that cursor belongs to
     cursor    INTEGER NOT NULL DEFAULT 0, -- last stored payload fetched from the node
     joined_at INTEGER NOT NULL,
@@ -43,25 +46,43 @@ CREATE TABLE IF NOT EXISTS members (
     key    TEXT NOT NULL,
     name   TEXT NOT NULL,
     until  INTEGER, -- once the owner removed them: the date of the newest entry of theirs that counts
+    links  TEXT NOT NULL DEFAULT '', -- the list of their devices, as []identity.Link in JSON
     PRIMARY KEY (server, key)
 ) WITHOUT ROWID;
 
+-- What follows from those lists: whose the devices in a server are, see devices.go. They are in
+-- the order in which we heard of them.
+CREATE TABLE IF NOT EXISTS devices (
+    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    key    TEXT NOT NULL,
+    person TEXT NOT NULL,
+    until  INTEGER, -- like that of a member, once they removed it
+    PRIMARY KEY (server, key)
+);
+
 -- The source of truth: everything members ever wrote, signed. The tables below
 -- are derived from it and only exist to make reading fast. Where entries replace
--- each other, "ord" decides which one counts (see Entry.order). "unsent" says what
--- the node still has to get, see node.go.
+-- each other, "ord" decides which one counts (see Entry.order). "author" is the device
+-- that wrote an entry, and "person" whose it was, or empty if the entry doesn't count, see
+-- devices.go. The other tables only have the person. "unsent" says what the node still has
+-- to get, see node.go. "content" is what the entry says, until "gone" is a while ago, see
+-- content.go.
 CREATE TABLE IF NOT EXISTS entries (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     id     TEXT NOT NULL,
     author TEXT NOT NULL,
+    person TEXT NOT NULL DEFAULT '',
     at     INTEGER NOT NULL,
     body   BLOB NOT NULL,
     sig    BLOB NOT NULL,
     unsent INTEGER NOT NULL DEFAULT 0,
+    gone   INTEGER NOT NULL DEFAULT 0, -- when we saw that something else counts instead
+    content BLOB,
     UNIQUE (server, id)
 );
-CREATE INDEX IF NOT EXISTS entries_by_time ON entries (server, author, at);
+CREATE INDEX IF NOT EXISTS entries_by_person ON entries (server, person, at);
 CREATE INDEX IF NOT EXISTS entries_waiting ON entries (server, unsent, at) WHERE unsent;
+DROP INDEX IF EXISTS entries_by_time;
 DROP INDEX IF EXISTS entries_unsent;
 
 CREATE TABLE IF NOT EXISTS channels (
@@ -109,7 +130,8 @@ CREATE TABLE IF NOT EXISTS reactions (
     PRIMARY KEY (server, message, author, emote)
 ) WITHOUT ROWID;
 
--- What members show of themselves, like own_profile.
+-- What members show of themselves, like own_profile. What a device shows of itself
+-- (PartDevice) is under its own key.
 CREATE TABLE IF NOT EXISTS profiles (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     key    TEXT NOT NULL,
@@ -141,40 +163,27 @@ CREATE TABLE IF NOT EXISTS reads (
 ) WITHOUT ROWID;
 
 -- Rooms that our own servers moved out of, to another node or because of a new key.
--- Members who were offline look for the server there first, so we leave word: "word"
--- is the entry that says where it went, and "told" when we last left that there.
+-- Members who were offline look for the server there first, so we leave word of where it
+-- went. "told" is when we last did.
 CREATE TABLE IF NOT EXISTS left_rooms (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     node   TEXT NOT NULL,
     key    BLOB NOT NULL, -- the secret that it used there
     at     INTEGER NOT NULL,
-    word   TEXT NOT NULL,
     told   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (server, node, key)
-) WITHOUT ROWID;
-
--- What there was instead of left_rooms before version 6, see prepare. It stays for a
--- release, for those who go back to the one before.
-CREATE TABLE IF NOT EXISTS left_nodes (
-    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
-    node   TEXT NOT NULL,
-    at     INTEGER NOT NULL,
-    told   TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (server, node)
-) WITHOUT ROWID;
-
--- Where we last reached people directly, so that we find each other again when no
--- node can help. "list" has addresses with ports, separated by spaces. Empty
--- unless direct connections are turned on.
-CREATE TABLE IF NOT EXISTS addresses (
-    key  TEXT PRIMARY KEY,
-    list TEXT NOT NULL
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS settings (
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL
 ) WITHOUT ROWID;
+
+-- Up to 0.8, people could connect to each other without the node, and up to 0.7,
+-- left_nodes was what left_rooms is now.
+DROP TABLE IF EXISTS addresses;
+DROP TABLE IF EXISTS left_nodes;
+DELETE FROM settings WHERE name = 'direct';
 
 -- People whose private chats we turned down. Knocks from them are ignored, until we
 -- write to them ourselves.

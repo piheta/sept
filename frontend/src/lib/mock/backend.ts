@@ -17,6 +17,7 @@ const handlers: Handlers = {
   messages: new Set(),
   notify: new Set(),
   typing: new Set(),
+  link: new Set(),
   file: new Set(),
   update: new Set(),
   idle: new Set(),
@@ -82,6 +83,9 @@ function filming(who: string, on = true) {
   changed();
 }
 
+/** Has the other device ask, while someone adds one. */
+const asking = (asks: string) => emit("link", { asks, done: false, reason: "" });
+
 let nextId = 1;
 
 /** What the system would show. `mock.notes` has it. */
@@ -127,11 +131,6 @@ export const backend: Backend = {
     await wait();
     show({ about: text });
   },
-  async setDirect(on) {
-    await wait();
-    state.direct = on;
-    changed();
-  },
   async setPicture(part, picture, gif) {
     await wait();
     const still = picture ? `p${nextId++}` : "";
@@ -143,6 +142,30 @@ export const backend: Backend = {
   async fetchGif(id) {
     await wait(300);
     return pictures.get(id)!;
+  },
+  async offerLink() {
+    await wait(300);
+    return `K7QM2-XH4RD${state.onlyOwn ? `@${state.nodes[0]}` : ""}`;
+  },
+  async linkTo(code) {
+    await wait(300);
+    if (!/^\w{5}-?\w{5}(@|$)/.test(code)) throw new Error("that isn't a code from Sept");
+    setTimeout(asking, 1000, me.name);
+  },
+  async acceptLink() {
+    await wait(state.me ? 300 : 3000);
+    (state.me ??= me).devices.push({ key: newId(), name: "Phone", by: me.device });
+    changed();
+    emit("link", { asks: "", done: true, reason: "" });
+  },
+  async cancelLink() {},
+  async removeDevices(keys) {
+    await wait(300);
+    state.me!.devices = state.me!.devices.filter((d) => !keys.includes(d.key));
+    changed();
+  },
+  async erase() {
+    location.search = "?mock=welcome";
   },
   async addNode(address) {
     await wait(300);
@@ -170,7 +193,7 @@ export const backend: Backend = {
   async moveServer(id, node) {
     await wait(300);
     server(id).node = node;
-    server(id).online = server(id).nodeUp = true;
+    server(id).online = true;
     changed();
   },
   async newKey(id, without) {
@@ -212,12 +235,10 @@ export const backend: Backend = {
       node: state.nodes[0] ?? state.official[0],
       owner: true,
       online: true,
-      nodeUp: true,
       refused: "",
-      cameras: true,
       out: "",
       channels: [general, voice],
-      members: [{ ...state.me!, online: true, owner: true, direct: false }],
+      members: [{ ...state.me!, online: true, owner: true }],
       removed: [],
       calls: [],
     });
@@ -440,5 +461,5 @@ export const backend: Backend = {
 
 // Lets tests and the console play other people.
 Object.assign(window, {
-  mock: { incoming, emit, state, changed, people, updating, filming, notes, desktop },
+  mock: { incoming, emit, state, changed, people, updating, filming, asking, notes, desktop },
 });

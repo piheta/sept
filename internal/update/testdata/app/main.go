@@ -62,6 +62,7 @@ func main() {
 	quit, slow := make(chan struct{}), false
 	u.Quit = sync.OnceFunc(func() { close(quit) })
 	u.Reopen = func() []string { return os.Args[1:] }
+	u.Works = func() {}
 	if len(os.Args) < 2 || os.Args[1] != "blank" { // as if its page wasn't up yet
 		say("%s failed: %q", version, u.Shown().Failed)
 	}

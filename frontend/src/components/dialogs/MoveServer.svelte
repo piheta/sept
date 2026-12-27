@@ -21,13 +21,13 @@
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!node || busy) return;
-    const { id, nodeUp } = server;
+    const { id, online } = server;
     busy = true;
     error = "";
     try {
       await backend.moveServer(id, node);
       onclose();
-      if (nodeUp) return app.toast("info", "Moved", "Everyone in the server moves along.");
+      if (online) return app.toast("info", "Moved", "Everyone in the server moves along.");
       app.dialog = { kind: "invite", server: id };
       app.toast("info", "Moved", "The old node is down, so send everyone this new invite.");
     } catch (err) {

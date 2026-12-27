@@ -1,7 +1,6 @@
 package node
 
 import (
-	"errors"
 	"time"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -27,8 +26,7 @@ const backlogSchema = `
 		n    INTEGER PRIMARY KEY AUTOINCREMENT,
 		room TEXT NOT NULL,
 		at   INTEGER NOT NULL,
-		data BLOB NOT NULL,
-		once TEXT NOT NULL DEFAULT '' -- the key of who sent it, if others may delete it
+		data BLOB NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS payloads_by_room ON payloads (room, n);
 	CREATE INDEX IF NOT EXISTS payloads_by_age ON payloads (at);
@@ -43,20 +41,6 @@ type backlog struct {
 }
 
 func openBacklog(dir string) (*backlog, error) {
-	// Databases from before 0.2 lack a column.
-	db, err := openDB(dir, "node.db", `SELECT 1`)
-	if err != nil {
-		return nil, err
-	}
-	var old bool
-	err = db.QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('payloads') WHERE name = 'once')
-		AND EXISTS (SELECT 1 FROM pragma_table_info('payloads') WHERE name = 'data')`).Scan(&old)
-	if err == nil && old {
-		_, err = db.Exec(`ALTER TABLE payloads ADD COLUMN once TEXT NOT NULL DEFAULT ''`)
-	}
-	if err := errors.Join(err, db.Close()); err != nil {
-		return nil, err
-	}
 	s, err := openShelf(dir, "node.db", backlogSchema, shelf{table: "payloads", cost: payloadCost, perRoom: maxRoomBytes, inAll: maxBytes})
 	if err != nil {
 		return nil, err
@@ -69,10 +53,9 @@ func openBacklog(dir string) (*backlog, error) {
 	return b, nil
 }
 
-// add stores a payload. once is the key of its sender, if others in the room may
-// delete it once they have it, or "".
-func (b *backlog) add(room string, data []byte, once string, by *allowance) (int64, error) {
-	return b.shelf.add(by, room, `INSERT INTO payloads (room, at, data, once) VALUES (?, ?, ?, ?)`, room, time.Now().UnixMilli(), data, once)
+// add stores a payload.
+func (b *backlog) add(room string, data []byte, by *allowance) (int64, error) {
+	return b.shelf.add(by, room, `INSERT INTO payloads (room, at, data) VALUES (?, ?, ?)`, room, time.Now().UnixMilli(), data)
 }
 
 // after returns the next batch of payloads stored after n.
@@ -99,9 +82,3 @@ func (b *backlog) after(room string, n int64) ([]proto.Stored, error) {
 // sent is at most what a payload takes up in a Backlog frame: its data in
 // base64, and its number and the JSON around them.
 func sent(data []byte) int { return (len(data)+2)/3*4 + 40 }
-
-// forget deletes what others sent to a room with Once, up to n, now that key has it.
-func (b *backlog) forget(room string, n int64, key string) error {
-	_, err := b.db.Exec(`DELETE FROM payloads WHERE room = ? AND n <= ? AND once <> '' AND once <> ?`, room, n, key)
-	return err
-}

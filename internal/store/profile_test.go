@@ -111,8 +111,8 @@ func TestLargestPicture(t *testing.T) {
 	data = append(data, bytes.Repeat([]byte{255}, MaxPicture-len(data))...)
 	signed := add(t, s, Entry{Kind: KindProfile, Name: strings.Repeat("Ø", MaxName), Type: PartBackground, Data: data,
 		Files: []File{*gifFile(strings.Repeat("Ø", 100), MaxMoving)}})
-	if len(signed.Body) > 64<<10 {
-		t.Fatalf("an entry of %d bytes", len(signed.Body))
+	if signed.Size() > 64<<10 {
+		t.Fatalf("an entry of %d bytes", signed.Size())
 	}
 }
 
@@ -139,7 +139,7 @@ func TestProfilesFromBeforeUpdating(t *testing.T) {
 	receive(t, s, add(t, bob, Entry{Kind: KindProfile, Name: "Bob", Type: PartAbout, Text: "hi"}),
 		add(t, bob, Entry{Kind: KindText, Channel: "general", Name: "Bob", Text: `my "profile"`}))
 	// An old version keeps what it doesn't understand, without checking it.
-	odd, err := sign(bad.id, server, Entry{Author: bad.id.Key(), SentAt: 1, Kind: KindProfile, Type: PartPicture, Data: huge.Bytes()})
+	odd, err := sign(bad.id, server, Entry{Device: bad.id.Key(), SentAt: 1, Kind: KindProfile, Type: PartPicture, Data: huge.Bytes()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func signedBy(t *testing.T, id *identity.Identity, e Entry) Signed {
 
 func signedAt(t *testing.T, id *identity.Identity, at time.Time, e Entry) Signed {
 	t.Helper()
-	e.Author, e.SentAt = id.Key(), at.UnixMilli()
+	e.Device, e.SentAt = id.Key(), at.UnixMilli()
 	signed, err := sign(id, server, e)
 	if err != nil {
 		t.Fatal(err)

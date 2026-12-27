@@ -25,7 +25,7 @@
 		<key>NSHighResolutionCapable</key>
 		<string>true</string>
 		<key>NSLocalNetworkUsageDescription</key>
-		<string>Sept connects directly to people on the same network, if you turn that on.</string>
+		<string>Sept connects to your node, if that is on the same network.</string>
 		<key>NSMicrophoneUsageDescription</key>
 		<string>Sept uses the microphone so that others can hear you in calls.</string>
 		<key>NSScreenCaptureUsageDescription</key>

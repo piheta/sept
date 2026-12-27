@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -43,12 +42,11 @@ func TestMoving(t *testing.T) {
 		t.Errorf("moved to an address we don't understand: %q", node)
 	}
 
-	entry, err := bob.Moved(server)
-	if err != nil || entry == nil || entry.ID(server) != second.ID(server) {
-		t.Errorf("the entry that counts: %v %v", entry, err)
+	if word := must(bob.Word(server))(t); len(word) != 1 || word[0].ID(server) != second.ID(server) {
+		t.Errorf("the entry that counts: %v", word)
 	}
-	if entry, err := newStore(t, "Carol", "").Moved(server); entry != nil || err != nil {
-		t.Errorf("never moved, but got %v %v", entry, err)
+	if word := must(newStore(t, "Carol", "").Word(server))(t); len(word) > 0 {
+		t.Errorf("never moved, but got %v", word)
 	}
 
 	for name, bad := range map[string]Entry{
@@ -136,7 +134,7 @@ func TestHandingOver(t *testing.T) {
 	}
 	old := func(s *Store, e Entry) Signed {
 		t.Helper()
-		e.Author, e.SentAt = s.id.Key(), time.Now().Add(-KeepFor-time.Hour).UnixMilli()
+		e.Device, e.SentAt = s.id.Key(), time.Now().Add(-KeepFor-time.Hour).UnixMilli()
 		signed, err := sign(s.id, server, e)
 		if err != nil {
 			t.Fatal(err)
@@ -239,57 +237,6 @@ func TestMovedBeforeUpdating(t *testing.T) {
 		}
 		s.Close()
 	}
-}
-
-// The owner still leaves word where a server was before they updated. That also goes for
-// moves in an older version that they went back to for a while.
-func TestLeftBeforeUpdating(t *testing.T) {
-	dir := t.TempDir()
-	id, err := identity.Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(dir, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(s.SetName("Alice"),
-		s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: id.Key(), Secret: []byte("x")})); err != nil {
-		t.Fatal(err)
-	}
-	for i, node := range []string{"b.example:443", "c.example:443", "token@c.example:443", "d.example:443"} {
-		if i == 3 {
-			add(t, s, without()) // from here on, the others are in rooms with another key
-			time.Sleep(3 * time.Millisecond)
-		}
-		if _, err := s.db.Exec(`CREATE TABLE before AS SELECT * FROM left_rooms`); err != nil {
-			t.Fatal(err)
-		}
-		add(t, s, movedTo(node))
-		want, err := s.Uninformed()
-		if err != nil || len(want) == 0 {
-			t.Fatalf("nothing to compare with: %v", err)
-		}
-		// An older version has them in its own table, and leaves ours as it was.
-		if _, err := s.db.Exec(`REPLACE INTO left_nodes (server, node, at) SELECT server, node, max(at) FROM left_rooms GROUP BY node;
-			DELETE FROM left_rooms; INSERT INTO left_rooms SELECT * FROM before; DROP TABLE before; PRAGMA user_version = 5`); err != nil {
-			t.Fatal(err)
-		}
-		s.Close()
-		if s, err = Open(dir, id); err != nil {
-			t.Fatal(err)
-		}
-		got, err := s.Uninformed()
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("after moving to %s and updating: %+v (%v), want %+v", node, got, err, want)
-		}
-		for _, l := range got {
-			if err := s.Informed(l); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	s.Close()
 }
 
 // The icon and the order of the channels go along, however old they are.

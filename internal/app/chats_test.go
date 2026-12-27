@@ -2,15 +2,21 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
 	"github.com/piheta/sept/internal/store"
 )
@@ -91,6 +97,13 @@ func TestPrivateChat(t *testing.T) {
 	joinBy(t, alice, carol, server)
 	eventually(t, "Alice sees Bob", func() bool { return alice.state(server).Members[1].Online })
 
+	dave := must(identity.Load(t.TempDir()))(t).Key()
+	if err := alice.store.SetMember(server, dave, "Dave"); err != nil { // with an app from before 0.9
+		t.Fatal(err)
+	}
+	if _, err := alice.OpenChat(dave); err == nil || !strings.HasPrefix(err.Error(), "Dave has to open Sept once") {
+		t.Errorf("a chat with someone who couldn't read it: %v", err)
+	}
 	chat := must(alice.OpenChat(bob.id.Key()))(t)
 	if again := must(alice.OpenChat(bob.id.Key()))(t); again != chat {
 		t.Error("a second chat with the same person")
@@ -121,7 +134,6 @@ func TestPrivateChat(t *testing.T) {
 	if c, _ := bob.chatWith(alice); c.Request {
 		t.Error("answering leaves the request")
 	}
-	eventually(t, "the node forgets what both have", func() bool { return n.stored(chat) == 0 })
 	if len(carol.chats()) != 0 {
 		t.Error("Carol knows of the chat")
 	}
@@ -149,23 +161,6 @@ func TestChatWithSomeoneOffline(t *testing.T) {
 	bob.write(chat, "later")
 	alice.start()
 	eventually(t, "Alice finds the answer", func() bool { return slices.Equal(alice.chatTexts(chat), []string{"call me", "later"}) })
-}
-
-func TestChatWithoutNode(t *testing.T) {
-	n := startNode(t, "")
-	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
-	server := must(alice.CreateServer("The Den", n.addr))(t)
-	joinBy(t, alice, bob, server)
-	alice.goDirect()
-	bob.goDirect()
-	meet(t, server, alice, bob)
-	n.stop()
-	eventually(t, "the node is gone", func() bool { return !alice.state(server).NodeUp && !bob.state(server).NodeUp })
-
-	chat := must(alice.OpenChat(bob.id.Key()))(t)
-	alice.write(chat, "just us")
-	eventually(t, "it arrives without a node", func() bool { return slices.Equal(bob.chatTexts(chat), []string{"just us"}) })
-	eventually(t, "Alice knows it arrived", func() bool { return !alice.chatPending(chat) })
 }
 
 func TestDecliningChat(t *testing.T) {
@@ -197,32 +192,10 @@ func TestDecliningChat(t *testing.T) {
 	})
 	bob.shutdown()
 	bob.start()
-	eventually(t, "Bob is back", func() bool { return bob.state(server).NodeUp })
+	eventually(t, "Bob is back", func() bool { return bob.state(server).Online })
 	time.Sleep(time.Second)
 	if _, ok := bob.chatWith(alice); ok {
 		t.Error("the chat came back")
-	}
-}
-
-// Someone near hears that we declined, and stops writing to us there.
-func TestDecliningChatNearby(t *testing.T) {
-	n := startNode(t, "")
-	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
-	server := must(alice.CreateServer("The Den", n.addr))(t)
-	joinBy(t, alice, bob, server)
-	alice.goDirect()
-	bob.goDirect()
-	meet(t, server, alice, bob)
-
-	chat := must(alice.OpenChat(bob.id.Key()))(t)
-	alice.write(chat, "buy my stuff")
-	eventually(t, "they are near in the chat", func() bool { return alice.isNear(chat, bob) && bob.isNear(chat, alice) })
-	if err := bob.DeclineChat(chat); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "Alice hears of it", func() bool { return !alice.isNear(chat, bob) })
-	if !alice.isNear(server, bob) {
-		t.Error("they aren't near in their server any more")
 	}
 }
 
@@ -237,7 +210,9 @@ func TestBothStartingChat(t *testing.T) {
 	joinBy(t, alice, bob, first)
 	eventually(t, "both see each other", func() bool {
 		var ok bool
-		alice.locked(func() { ok = alice.servers[first].onNode(bob.id.Key()) && alice.servers[second].onNode(bob.id.Key()) })
+		alice.locked(func() {
+			ok = alice.onNode(alice.servers[first], bob.id.Key()) && alice.onNode(alice.servers[second], bob.id.Key())
+		})
 		return ok
 	})
 
@@ -353,7 +328,7 @@ func TestChatOnSharedNode(t *testing.T) {
 	alice.write(chat, "hello")
 	eventually(t, "Bob reads the request", func() bool {
 		c, ok := bob.chatWith(alice)
-		return ok && c.Request && c.NodeUp && slices.Equal(bob.chatTexts(chat), []string{"hello"})
+		return ok && c.Request && c.Online && slices.Equal(bob.chatTexts(chat), []string{"hello"})
 	})
 	if c, _ := bob.chatWith(alice); c.Node != n.addr {
 		t.Errorf("the chat is on %s, want %s", c.Node, n.addr)
@@ -362,7 +337,7 @@ func TestChatOnSharedNode(t *testing.T) {
 	// Whatever token a knock has for the node, Bob uses the one of their server.
 	carol := startApp(t, "Carol")
 	joinBy(t, alice, carol, server)
-	eventually(t, "Carol knows Bob", func() bool { return must(carol.store.NameOf(server, bob.id.Key()))(t) != "" })
+	eventually(t, "Carol can write to Bob", func() bool { return carol.reaches(server, bob) && carol.knows(server, bob) })
 	other := must(carol.OpenChat(bob.id.Key()))(t)
 	carol.locked(func() { carol.servers[other].Knock = "" }) // she knocks herself, below
 	carol.write(other, "hi")
@@ -374,14 +349,21 @@ func TestChatOnSharedNode(t *testing.T) {
 // app could.
 func knockAs(t *testing.T, server string, from, to *testApp, node string) {
 	t.Helper()
-	from.locked(func() {
-		keys, _, err := from.pair(to.id.Key())
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, _ := json.Marshal(knockData{Node: node})
-		from.relay(from.servers[server], "", packet{Knock: &chatKnock{Tag: keys.Knock(), Data: keys.Seal(data)}})
-	})
+	knock := from.knock(to, node)
+	from.locked(func() { from.relay(from.servers[server], "", knock) })
+}
+
+// knock is about the chat that a has with b, or about a new one.
+func (a *testApp) knock(b *testApp, node string) packet {
+	a.t.Helper()
+	inv, err := a.store.Invite(invite.Chat(a.id.Key(), b.id.Key()))
+	if err != nil {
+		key := must(invite.NewKey(a.id, invite.Chat(a.id.Key(), b.id.Key()), "", 1, time.Now().UnixMilli()))(a.t)
+		inv.Key = &key
+	}
+	inv.Node, inv.Peer, inv.Owner = node, a.id.Key(), a.id.Key()
+	data, _ := json.Marshal(inv)
+	return packet{Knock: &chatKnock{Boxes: [][]byte{must(identity.SealFor(b.id.SealKey(), knockContext, data))(a.t)}}}
 }
 
 // connectedTo tells whether an app has a connection to a node, and whether it is
@@ -409,7 +391,7 @@ func TestKnockNamingAnotherNode(t *testing.T) {
 	eventually(t, "everyone is online", func() bool {
 		var ok bool
 		alice.locked(func() {
-			ok = alice.servers[server].onNode(bob.id.Key()) && alice.servers[server].onNode(mallory.id.Key())
+			ok = alice.onNode(alice.servers[server], bob.id.Key()) && alice.onNode(alice.servers[server], mallory.id.Key())
 		})
 		return ok
 	})
@@ -425,6 +407,9 @@ func TestKnockNamingAnotherNode(t *testing.T) {
 	}
 	if !alice.notified(func(e NotifyEvent) bool { return e.Request && e.Name == "Mallory" }) {
 		t.Error("nobody told Alice about the request")
+	}
+	if v := must(alice.store.Server(request.ID))(t); v.Owner != "" {
+		t.Error("Mallory owns the chat")
 	}
 	if err := alice.AcceptChat(request.ID); err != nil {
 		t.Fatal(err)
@@ -500,6 +485,23 @@ func TestOwnKnockAgain(t *testing.T) {
 	}
 }
 
+// Mallory knocks as if she was Bob, with a key of hers. It doesn't help to say that it's his.
+func TestKnockAsSomeoneElse(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
+	server := den(t, n, alice, bob, mallory)
+	key := must(invite.NewKey(mallory.id, invite.Chat(alice.id.Key(), bob.id.Key()), "", 1, time.Now().UnixMilli()))(t)
+	for _, by := range []*testApp{mallory, bob} {
+		key.By = by.id.Key()
+		data := must(json.Marshal(invite.Invite{Node: n.addr, Peer: bob.id.Key(), Key: &key}))(t)
+		box := must(identity.SealFor(alice.id.SealKey(), knockContext, data))(t)
+		alice.locked(func() { alice.knockedAt(alice.servers[server], chatKnock{Boxes: [][]byte{box}}) })
+		if len(alice.chats()) > 0 {
+			t.Error("Alice has a chat that Bob didn't start")
+		}
+	}
+}
+
 // Someone who names our own node in a knock doesn't learn its token from us.
 func TestKnockNamingOwnNode(t *testing.T) {
 	own, n := startNode(t, "secret"), startNode(t, "")
@@ -511,7 +513,7 @@ func TestKnockNamingOwnNode(t *testing.T) {
 	}
 	eventually(t, "Mallory sees Alice", func() bool {
 		var ok bool
-		mallory.locked(func() { ok = mallory.servers[server].onNode(alice.id.Key()) })
+		mallory.locked(func() { ok = mallory.onNode(mallory.servers[server], alice.id.Key()) })
 		return ok
 	})
 	knockAs(t, server, mallory, alice, "guess@"+own.addr)
@@ -576,7 +578,7 @@ func TestStartingChatOnLeftNode(t *testing.T) {
 	bob.shutdown()
 	eventually(t, "Alice sees that Bob is gone", func() bool {
 		var ok bool
-		alice.locked(func() { ok = !alice.servers[den].onNode(b) })
+		alice.locked(func() { ok = !alice.onNode(alice.servers[den], b) })
 		return ok
 	})
 	chat := must(alice.OpenChat(b))(t)
@@ -611,7 +613,7 @@ func TestChatWithOldTokens(t *testing.T) {
 	}
 	eventually(t, "Alice sees Bob", func() bool {
 		var ok bool
-		alice.locked(func() { ok = alice.servers[server].onNode(bob.id.Key()) })
+		alice.locked(func() { ok = alice.onNode(alice.servers[server], bob.id.Key()) })
 		return ok
 	})
 	chat := must(alice.OpenChat(bob.id.Key()))(t)
@@ -628,7 +630,7 @@ func TestKnockMovesAlong(t *testing.T) {
 	server := must(alice.CreateServer("Den", old.addr))(t)
 	joinBy(t, alice, bob, server)
 	joinBy(t, alice, carol, server)
-	eventually(t, "Bob knows Carol", func() bool { return bob.knows(server, carol) })
+	eventually(t, "Bob can write to Carol", func() bool { return bob.reaches(server, carol) && bob.knows(server, carol) })
 	key := carol.id.Key()
 	carol.shutdown()
 	chat := must(bob.OpenChat(key))(t)
@@ -647,4 +649,193 @@ func TestKnockMovesAlong(t *testing.T) {
 	carol.start()
 	must(carol.JoinServer(fresh))(t)
 	eventually(t, "Carol hears that Bob wrote", func() bool { return len(carol.chats()) == 1 })
+}
+
+// oldChat makes one as it was up to 0.8, when its secret came from the two people's keys, and so
+// did its id. With ourselves, those are our notes. An app that runs doesn't see it yet.
+func (a *testApp) oldChat(peer, node string, texts ...string) string {
+	a.t.Helper()
+	me := a.id.Key()
+	secret := sha256.Sum256([]byte(min(me, peer) + max(me, peer))) // both computed the same
+	id, _, err := a.store.Take(invite.Invite{Node: node, Secret: secret[:], Peer: peer}, false)
+	for _, text := range texts {
+		_, err2 := a.store.Append(id, store.Entry{Kind: store.KindText, Channel: store.ChatChannel, Name: "x", Text: text})
+		err = errors.Join(err, err2)
+	}
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return id
+}
+
+// Alice has a chat with Bob from before. Dave said no to hers back then, and now he writes to
+// her. Carol hasn't heard yet that Alice wrote to her, and is the last to get this version.
+func TestChatsFromBefore(t *testing.T) {
+	quickly(t)
+	n := startNode(t, "")
+	alice, bob, carol, dave := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol"), startApp(t, "Dave")
+	server := den(t, n, alice, bob, dave)
+	me := alice.id.Key()
+	withBob, withCarol := alice.oldChat(bob.id.Key(), n.addr, "one", "two"), alice.oldChat(carol.id.Key(), n.addr, "are you there?")
+	withDave := alice.oldChat(dave.id.Key(), n.addr, "hi Dave")
+	bob.oldChat(me, n.addr, "three")
+	if err := alice.store.SetKnock(withCarol, server, false); err != nil {
+		t.Fatal(err)
+	}
+	alice.shutdown()
+	bob.shutdown()
+	eventually(t, "Dave can write to Alice", func() bool { return len(must(dave.store.Seals(store.Server{ID: server, Peer: me}))(t)) > 0 })
+	soon := must(dave.OpenChat(me))(t)
+	eventually(t, "Dave is in his chat", func() bool { return dave.state(soon).Online })
+	picture := randomBytes(200_000)
+	if err := dave.Send(soon, store.ChatChannel, "hi Alice", "", []string{dave.upload(soon, "cat.bin", "application/octet-stream", picture)}); err != nil {
+		t.Fatal(err)
+	}
+
+	alice.start()
+	bob.start()
+	hasKey := func(chat string, other *testApp) {
+		eventually(t, "the chat has a key of its own", func() bool {
+			_, ok := other.chatWith(alice)
+			return ok && other.state(chat).ID != "" && together(chat, 1, alice, other)
+		})
+	}
+	hasKey(withBob, bob)
+	hasKey(withDave, dave)
+	eventually(t, "Bob and Alice have it all", func() bool { return len(alice.chatTexts(withBob)) == 3 && len(bob.chatTexts(withBob)) == 3 })
+	alice.write(withBob, "four")
+	eventually(t, "it goes on", func() bool { return slices.Contains(bob.chatTexts(withBob), "four") })
+	eventually(t, "Alice has nothing left to do", func() (ok bool) {
+		alice.locked(func() { ok = !alice.renewing })
+		return ok
+	})
+	joinBy(t, alice, carol, server)
+	hasKey(withCarol, carol)
+	eventually(t, "Carol gets hers", func() bool { return slices.Equal(carol.chatTexts(withCarol), []string{"are you there?"}) })
+	if !carol.state(withCarol).Request || dave.state(withDave).Request {
+		t.Error("only Dave has written")
+	}
+	eventually(t, "Alice and Dave read each other", func() bool {
+		return slices.Equal(alice.chatTexts(withDave), []string{"hi Dave", "hi Alice"}) && slices.Equal(dave.chatTexts(withDave), []string{"hi Dave", "hi Alice"})
+	})
+	message := must(alice.Messages(withDave, store.ChatChannel, "", 1))(t)[0]
+	eventually(t, "Alice gets Dave's file", func() bool { return alice.FetchFile(withDave, message.ID, 0) == nil })
+	if got := must(os.ReadFile(alice.files.path(withDave, message.Files[0].ID)))(t); !bytes.Equal(got, picture) {
+		t.Error("the file changed")
+	}
+}
+
+// Bob has two devices. Either finds a chat that Alice started while both were off, on its own.
+// The one that he removes doesn't get anything new.
+func TestChatWithTwoDevices(t *testing.T) {
+	quickly(t)
+	n := startNode(t, "")
+	alice, desk, phone := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
+	server := den(t, n, alice, desk)
+	desk.linksTo(phone, n)
+	eventually(t, "Alice knows both", func() bool { return alice.knowsDevice(server, desk) && alice.knowsDevice(server, phone) })
+	me := desk.store.Me()
+	desk.shutdown()
+	phone.shutdown()
+
+	chat := must(alice.OpenChat(me))(t)
+	alice.write(chat, "hello")
+	eventually(t, "the node has it", func() (ok bool) {
+		alice.locked(func() { ok = alice.servers[chat].Knocked })
+		return ok && alice.sent(chat)
+	})
+	alice.shutdown()
+	desk.start()
+	eventually(t, "the desk has it", func() bool { return slices.Equal(desk.chatTexts(chat), []string{"hello"}) })
+	desk.write(chat, "from the desk")
+	eventually(t, "it's sent", func() bool { return desk.sent(chat) && desk.sent(must(desk.OpenChat(me))(t)) })
+	desk.shutdown()
+	alice.start()
+	alice.write(chat, "nice")
+	eventually(t, "that is sent, too", func() bool { return alice.sent(chat) })
+	alice.shutdown()
+	phone.start()
+	eventually(t, "the phone has it all", func() bool { return slices.Equal(phone.chatTexts(chat), []string{"hello", "from the desk", "nice"}) })
+	if unread := phone.state(chat).Channels[0].Unread; unread != 1 {
+		t.Errorf("%d unread, but he answered the first on his desk", unread)
+	}
+
+	alice.start()
+	desk.start()
+	eventually(t, "all are there", func() bool { return same(chat, alice, desk, phone) })
+	was := alice.keyOf(chat).N
+	desk.removes(phone)
+	eventually(t, "they go on without the phone", func() bool {
+		return alice.keyOf(chat).N > was && same(chat, alice, desk) && !same(chat, alice, phone)
+	})
+	alice.write(chat, "just us")
+	eventually(t, "the desk reads on", func() bool { return slices.Contains(desk.chatTexts(chat), "just us") })
+	phone.write(chat, "me again")
+	late := phone.dated(chat, time.Now(), store.Entry{Kind: store.KindText, Channel: store.ChatChannel, Name: "Bob", Text: "me again"})
+	if _, fresh, err := alice.store.Receive(chat, late); fresh || err != nil {
+		t.Errorf("a changed app can still write: %v %v", fresh, err)
+	}
+	if slices.Contains(phone.chatTexts(chat), "just us") || slices.Contains(alice.chatTexts(chat), "me again") {
+		t.Error("the phone is still in the chat")
+	}
+}
+
+// A stolen phone of Bob's takes Alice to another room, where he isn't. He removes it, and has no
+// way to tell her in the chat. But they still meet in a server.
+func TestLosingEachOther(t *testing.T) {
+	quickly(t)
+	every := resyncEvery
+	resyncEvery = 500 * time.Millisecond
+	t.Cleanup(func() { resyncEvery = every })
+	n := startNode(t, "")
+	alice, desk, phone := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
+	server := den(t, n, alice, desk)
+	desk.linksTo(phone, n)
+	eventually(t, "Alice knows both", func() bool { return alice.knowsDevice(server, desk) && alice.knowsDevice(server, phone) })
+	chat := must(alice.OpenChat(desk.id.Key()))(t)
+	alice.write(chat, "hello")
+	eventually(t, "all are there", func() bool { return same(chat, alice, desk, phone) })
+
+	key := must(invite.NewKey(phone.id, chat, "", 1000, time.Now().Add(-time.Hour).UnixMilli()))(t)
+	box := must(identity.SealFor(alice.id.SealKey(), fmt.Sprintf("sept-key-v2 %s 1000", chat), key.Secret))(t)
+	key.Secret = nil
+	theft := phone.dated(chat, time.UnixMilli(key.At), store.Entry{Kind: store.KindKey, Key: &store.KeyChange{Key: key, Copies: map[string][]byte{alice.id.Key(): box}}})
+	for _, a := range []*testApp{desk, alice} {
+		a.locked(func() { a.accept(a.servers[chat], []store.Signed{theft}, false) })
+	}
+	eventually(t, "Alice is gone", func() bool { return alice.keyOf(chat).N == 1000 && desk.keyOf(chat).N < 1000 })
+	desk.removes(phone)
+	eventually(t, "they find each other", func() bool { return same(chat, alice, desk) && alice.keyOf(chat).By == desk.id.Key() })
+	alice.write(chat, "there you are")
+	eventually(t, "Bob reads it", func() bool { return slices.Contains(desk.chatTexts(chat), "there you are") })
+}
+
+// Mallory has the keys of a chat of two others. That doesn't make her one of them.
+func TestStrangerInChat(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Bob")
+	den(t, n, alice, bob, mallory)
+	chat := must(alice.OpenChat(bob.id.Key()))(t)
+	alice.write(chat, "just us")
+	eventually(t, "Bob has it", func() bool { return len(bob.chatTexts(chat)) == 1 && same(chat, alice, bob) })
+
+	hers := mallory.lurkIn(n, must(alice.store.Server(chat))(t))
+	hers.ask(alice.id.Key())
+	hers.say(packet{Entries: []store.Signed{mallory.dated(chat, time.Now(), store.Entry{Kind: store.KindText, Channel: store.ChatChannel, Name: "Bob", Text: "it's me, Bob"})}})
+	alice.write(chat, "still us")
+	eventually(t, "Bob goes on", func() bool { return len(bob.chatTexts(chat)) >= 2 })
+	time.Sleep(200 * time.Millisecond)
+	for _, a := range []*testApp{alice, bob} {
+		if got := a.chatTexts(chat); !slices.Equal(got, []string{"just us", "still us"}) {
+			t.Errorf("the chat says %q", got)
+		}
+		if m := a.state(chat).Members; len(m) != 2 {
+			t.Errorf("%d people are in it", len(m))
+		}
+	}
+	hers.mu.Lock()
+	defer hers.mu.Unlock()
+	if slices.ContainsFunc(hers.packets, func(p packet) bool { return p.Answer || len(p.IDs) > 0 }) {
+		t.Error("they answer her")
+	}
 }

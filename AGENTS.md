@@ -23,24 +23,28 @@ released, and what to keep in mind while doing it.
 - **Old and new versions meet.** Friends update at different times, so a new app
   talks to old apps and old nodes, and the reverse.
   - Keep old databases readable. `store.prepare` adds missing columns before
-    `schema.sql` runs, and the node's `openBacklog` does the same. Its `recount`
-    counts old databases again when the cost per row changes (`user_version`
-    holds it), and removes what no longer fits.
+    `schema.sql` runs. The node's `recount` counts old databases again when the cost
+    per row changes (`user_version` holds it), and removes what no longer fits.
   - People go back, too: a new version that doesn't work makes way for the one before it.
     So a database that a new version has touched has to work with the release before it.
     Only add tables and columns, and give new columns a default. Take something away one
-    release after nothing uses it any more.
+    release after nothing uses it any more. If that can't be, work on a copy, as `takeOver`
+    does with the database of 0.8 and before. It copies that at every start, until the new
+    version has shown that it works (`Updates.Works`).
   - Raise `current` in `store.prepare` when a version applies entries that older ones only
     keep. An older one puts its own number back, and then the newer one applies what was
     missed. So every step in `prepare` has to work on a database that already had it.
   - Make new protocol fields and frame types optional. Nodes from 0.1.3 on log
     frames they don't know at debug level and carry on, and `encoding/json`
     skips unknown fields.
-  - When an app has to know what its node can do, have the node say so in
-    `Ready`, as `cameras` does. Nodes up to 0.3 refuse cameras, and the app
-    explains that instead of trying. Older apps don't show cameras.
-  - When older apps can't keep up any more, raise `proto.Version`. Nodes turn away
-    apps that are older than they are. The app then says so, and calls `App.TooOld`.
+  - Never refuse an entry, a part or a link because it has a kind or a field that you don't
+    know. Keep it as it came, and pass it on. Otherwise people compare forever.
+  - What everyone has to agree on can't change without raising `Oldest`: which links of a list
+    of devices count, which of two keys, and what an entry's id is.
+  - Raise `proto.Version` when an app has to know what its node can do, or the reverse.
+    Both say theirs when they connect.
+  - Raise `proto.Oldest` when older ones can't keep up any more. Nodes and apps turn away
+    whatever has a lower `Version`. An app that is too old says so, and calls `App.TooOld`.
     It takes an update for everyone, so do it rarely.
   - Release notes say which side needs the new version.
 - **Look and feel.** Keep the original minimal, translucent design:
@@ -68,8 +72,7 @@ released, and what to keep in mind while doing it.
 | `internal/client` | Keeps an app connected to a node |
 | `internal/node`, `cmd/node` | The node: relays sealed frames, keeps a backlog for people who are offline, forwards calls |
 | `internal/sfu` | Call forwarding on the node |
-| `internal/direct` | Connections between members without the node |
-| `internal/identity` | A person's Ed25519 key pair, and X25519 agreement from it |
+| `internal/identity` | This device's keys, to sign with and to open what was sealed for it, and lists of someone's devices |
 | `internal/invite` | Invites, and every key derived from a server's secret |
 | `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
 | `frontend/e2e` | Tests that play whole calls, see below |
@@ -81,8 +84,20 @@ released, and what to keep in mind while doing it.
 
 ## How it works, briefly
 
-- **Identity.** There are no accounts: each install creates an Ed25519 key pair,
-  and the public key is who you are. Names can repeat; keys can't.
+- **Identity.** There are no accounts. Each device creates an Ed25519 key pair, which never
+  leaves it, and a person is a list of devices. Who you are is the public key of your first
+  one, for good, also when that is gone. Names can repeat; keys can't.
+  - Any device on the list (`identity.List`) adds others and removes them. Each change is
+    signed, and nobody else decides who belongs to a person: everyone works out the same
+    list from the same changes. `list.go` has the rules, and says which attack each is for.
+  - A device signs entries (`Entry.Device`), and the store finds out whose it is
+    (`Entry.Author`). Everything but the log goes by the person.
+  - Each device shows its list in every server, as the `device` part of its profile, with a
+    key to seal something for it (`internal/store/devices.go`). That can come after its other
+    entries, or say that some don't count. Then `settle` makes the server's tables again.
+    What doesn't count stays in the log without a `person`, as it may count again.
+  - A list is only for the server that it was heard in. Otherwise a server's owner could
+    say in others which devices are someone's.
 - **Servers.** A server starts with a secret, and its id comes from that for good. The
   owner can replace the secret. `invite.Derive(secret, owner)` gives, from the one in use:
   - the room id the node knows it by
@@ -90,26 +105,40 @@ released, and what to keep in mind while doing it.
   - the keys for calls
 
   Everything in a server is an entry: messages, edits, reactions, profiles,
-  channels. Each entry is signed by its author, never changed, and stored by
-  every member. Entries that change the server itself (channels, name, node, key,
-  icon, channel order) count only when the owner wrote them. The icon and the
-  order are `part` entries, which apps before 0.2.3 keep without showing.
-  Only pictures (a profile's picture and background, a server's icon) may carry
-  data or files, because only they are checked. Other parts are text, and apps
-  keep the ones they don't know without applying them.
+  channels. Each entry is signed by the device it's from, never changed, and stored by
+  every member. What it says is its `content`, and only a hash of that is signed. So
+  everyone can drop it a month after it was deleted or replaced (`Store.Sweep`), and
+  members still have the same entries. What is large or private belongs in there, and
+  what decides how an entry counts doesn't.
+
+  Entries that change the server itself (channels, name, node, key, icon, channel order)
+  count only when the owner wrote them. The icon and the order are `part` entries. Only
+  pictures (a profile's picture and background, a server's icon) may carry data or files,
+  because only they are checked. Other parts are text, and apps keep the ones they don't
+  know without applying them.
 - **New keys** (`internal/store/key.go`, `internal/app/key.go`) are how the owner
   removes someone, or makes a leaked invite useless. The page says it in these words, and
   never "key". Both are `App.NewKey`. Someone whom it no longer lists as removed can come
   back with a new invite, but the page doesn't offer that:
   - `s.ID` never changes, and is for entries, files and the page. Everything for a node
     uses `s.keys.Room()`. The two are the same until the first new key.
-  - A `key` entry has the new secret for each member, sealed for them, and lists who is
-    removed. It deletes what a removed person has. So it counts only from the owner, and
-    only for people it names: whoever just got no copy keeps everything.
-  - The owner's app leaves that entry in every room that the server left, in place of
+  - A `key` entry has the new secret for each device of each member, sealed for it, and lists
+    who is removed. It deletes what a removed person has. So it counts only from the owner,
+    and only for people it names: whoever just got no copy keeps everything. That is anyone
+    whose app hasn't shown yet what to seal it with, or who isn't in the list of members.
+    They need a new invite. There is room for 150 devices, and ten of each person. Those
+    who came first count, so invented people can only take the room of whoever joins later.
+  - When a member removes a device, that still has the secret. So the owner's app makes a new
+    key by itself (`renewSoon`).
+  - Friends can hear of two devices that remove each other in different orders, or of two people
+    who say that a device is theirs. `Links` in the newest key settles that for everyone in the
+    server.
+  - The owner's app leaves the entry in every room that the server left, in place of
     everything else there (`Send.Alone`), and again every day for 180 days
     (`left_rooms`). Until someone who comes back there has read it, their app answers
     nobody, because a stranger may be waiting.
+  - Invites, and everything else that brings a server along, go through `Store.Take`, which
+    checks the key.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
   are offline. They can't read them. When the node is missing something,
   members fill the gap from each other by comparing digests. A node uses one
@@ -125,14 +154,14 @@ released, and what to keep in mind while doing it.
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs
   only as sharp as that needs.
-- **Direct connections** are a setting, off by default, because they show your
-  IP address to the other members. The node introduces members who both allow
-  them, and relays otherwise. There are no outside STUN servers.
 - **Private chats** (`internal/app/chats.go`):
-  - A chat is a server with two members and the single channel `chat`. Its
-    secret comes from both people's keys, so it needs no invite.
-  - The first message "knocks" on the other person through a server they share.
-    It arrives there as a request.
+  - A chat is a server with two members and the single channel `chat`. Its id comes from
+    both people's ids. Whoever starts it makes its first key, and either can make the next
+    one. Their app does so by itself when they remove a device. Chats from 0.8 keep their id.
+  - The first message "knocks" on the other person through a server they share, with an
+    invite that is sealed for each of their devices. It arrives there as a request.
+  - Should the two ever end up with different keys, a knock brings them together again. An
+    app sends one when it sees the other person in a server, but not in the chat (`reachOut`).
   - A knock names the chat's node. The app connects by itself only to a node it
     uses anyway: one of its own, or that of a server the two share. A request on
     any other node connects only once it is accepted or answered.
@@ -142,11 +171,27 @@ released, and what to keep in mind while doing it.
   - If both start a chat on different nodes, it moves to the one whose address
     comes first. For someone who doesn't use that node, the chat stays where it is
     and `Offer` holds the other node, until they agree to it.
-  - Chat entries go to the node with `Once` set. The receiver sends `TForget`
-    once it has them, and the node deletes them.
-  - A chat with yourself holds notes. It has no node (its link never connects),
-    and `store.Append` doesn't mark its entries as unsent, so nothing of it
+  - A chat with yourself holds notes. Until there is a second device it has no node (its link
+    never connects), and `store.Append` doesn't mark its entries as unsent, so nothing of it
     leaves the device. Its files stay in the files folder.
+- **Several devices** (`internal/app/link.go` and `own.go`):
+  - A device that someone has shows a code, and they enter it on the new one. Both meet in a
+    room that only the code leads to, and on both sides someone has to agree. A code is only
+    ever typed in or scanned: never make a link of it, or a stranger could send one.
+  - The new device gets an invite to the notes, and everything else from there. It has to be
+    new. Two people can't become one.
+  - Devices keep in step through the notes, with `part` entries: how to get to a server or
+    chat, that someone left it, what a device is called, and their name. The newest of each
+    type counts, and every device brings itself in line with them (`inStep`). Pictures and the
+    text about someone need none, as every server shows them.
+  - The list in our notes is ours (`Store.Own`), and goes from there to every server.
+  - `App.RemoveDevices` makes new keys for the notes, the chats and the servers that are ours.
+    A removed device locks itself once it hears of that, and deletes nothing: a thief may have
+    removed it.
+  - Unread messages, what is muted, the order of servers and nodes aren't in step yet.
+  - A call is on one device. Joining it on another ends it on the first.
+  - **Delete everything** only leaves a mark in the data folder. The next start deletes, before
+    anything has the data open.
 - **Outside the window** (`internal/desktop`, and `lib/desktop.svelte.ts` in the page):
   - Closing the window hides it and leaves the call. Everything else runs on, such as
     comparing with other members every two minutes.
@@ -200,8 +245,8 @@ released, and what to keep in mind while doing it.
     crash there can't always be undone.
   - `Begin` must not look into the app's folder unless an update left something there. If
     that is Documents or Downloads, macOS asks about it before the window appears.
-  - `Updates.Check` looks at once. It's also what to call when a node refuses an app for
-    its age.
+  - `Updates.Check` looks at once, also for a version that failed here. When a node refuses
+    an app for its age, call `Refused`, which leaves that one out.
 
 ## Everyday commands
 
@@ -269,9 +314,10 @@ Use this for anything visual, without Go:
 1. Run `cd frontend && bunx vite --port 9331`.
 2. Open `http://localhost:9331/?mock`.
 
-Other states: `?mock=welcome`, `empty`, `direct` and `broken`. In the console,
+Other states: `?mock=welcome`, `empty`, `removed` and `broken`. In the console,
 `mock.incoming(server, channel, who, text)` plays someone else writing,
-`mock.filming(who, on)` turns someone's camera on or off, and
+`mock.filming(who, on)` turns someone's camera on or off,
+`mock.asking(name)` plays the other device while **Add a device** is open, and
 `mock.updating({...})` plays an update, such as `{ next: "0.2.0", stage: "ready" }`.
 
 Take screenshots with Playwright's headless Chromium:
@@ -297,6 +343,7 @@ when a call breaks in a way that the others didn't catch, and see it fail withou
   `frontend/test-results`. On GitHub that's the file `calls` of the run. Open the
   recording with `bunx playwright show-trace <trace.zip>`.
 - Playwright brings its own browser: `bunx playwright install --only-shell chromium`.
+- `world.device(owner, name)` adds a second device to those of whoever made the server.
 - `world.person(name, { line: true })` gives someone a line of their own to the node.
   Its `loss` and `speed` make it a bad one, also in the middle of a call.
 - It can't tell how a call sounds, and it knows nothing of real microphones or the web
@@ -325,6 +372,8 @@ window. A headless browser can then use the real app.
      up on the official node. Then **Create a server**.
    - Copy the `sept://join/…` invite from the dialog.
    - Bob: **I have an invite**, then paste it.
+   - A second device: turn on **Only use my nodes** under Settings → **Connection** before
+     **Add a device**, or the two meet on the official node.
 5. To test offline delivery, stop one app, act in the other, then start the
    first again with the same `SEPT_DATA`.
 6. Keep everything in a temporary directory, and stop every process you started.
@@ -395,7 +444,7 @@ suffix, such as `v1.2.3-rc.1`, becomes a prerelease that apps leave alone.
 Apps install a release by themselves within hours, so look at it well before you publish
 it. To stop a bad one, mark the release before it as the latest again
 (`gh release edit vX.Y.Z --latest`). Apps that haven't installed it yet drop it at their next
-check. Those that have it need a newer version. If the bad one raised `proto.Version`, its nodes
+check. Those that have it need a newer version. If the bad one raised `proto.Oldest`, its nodes
 refuse the apps before it, so nodes have to go back as well:
 `gh workflow run latest.yml -f tag=vX.Y.Z`, with the same version. But going back behind 0.8
 undoes removals: apps up to 0.7 give the server's history to people who were removed. Once

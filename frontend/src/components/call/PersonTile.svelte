@@ -17,7 +17,7 @@
   };
   let { person, small = false, awake, onpick }: Props = $props();
   const speaking = $derived(!!call.speaking[person.session]);
-  const own = $derived(person.key === app.me?.key);
+  const own = $derived(person.device === app.me?.device);
 
   /** Empty if it's off or hidden. */
   const camera = $derived(app.cameraOf(person));

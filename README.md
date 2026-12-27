@@ -42,9 +42,8 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   each of them, and moves along by themselves, even if they were offline for up to
   180 days. Whoever was removed can't read what comes after, and their Sept deletes its
   copy of the server. Invites from before stop working. The owner finds this under
-  **Members** in the menu of the server, or by clicking someone's name. Someone with Sept
-  on two computers is two people, so remove both. This can't be undone: whoever was removed
-  stays out, also with a new invite.
+  **Members** in the menu of the server, or by clicking someone's name. It goes for all of
+  their devices, and can't be undone: whoever was removed stays out, also with a new invite.
   **Reset invites** gives a server a new key without removing anyone, for when an invite
   got into the wrong hands.
 - **Messages** are signed by their author, encrypted with the server's key and
@@ -57,15 +56,21 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   GIFs can be up to 10 MB and travel like files.
 - **Private messages** go to anyone you share a server with: the People tab
   lists them all, and clicking someone opens your chat with them. A chat works
-  like a server with two members, whose key both of you compute from your own
-  keys, so no invite is needed. Its messages go directly when you can, and
-  otherwise through the node of a server you share, which deletes its copy once
-  the other person has it. The first message arrives as a request, which they
-  can accept, answer or decline. A request on a node they don't use waits until
-  they accept it, so nobody can make their app connect where they like.
+  like a server with two members. Your app sends them its key, sealed so that only
+  they can open it, so no invite is needed. Its messages go through the node of a
+  server you share. The first message arrives as a request, which they can accept,
+  answer or decline. A request on a node they don't use waits until they accept it, so
+  nobody can make their app connect where they like.
 - **Notes to yourself** are at the top of the People tab, marked "you". What you
-  write there, files included, stays on your device and goes to nobody, not even
-  a node.
+  write there, files included, stays on your device. If you have several, it goes to
+  those, and a node passes it on sealed.
+- **Several devices** can be the same person. Click **Add a device** under Settings →
+  Profile, and enter the code on the new one, under **I already use Sept**. It then has
+  your servers, private messages and notes. What is unread or muted is still up to each
+  device, and so are your own nodes. In the same place you remove a device that you lost or
+  gave away. It can't read what comes after, and invites to your servers from before stop
+  working. A new device can remove others after a day. Someone who set up Sept twice is two
+  people. To become one, delete everything on one of the two, and add it.
 - **A node** connects the members of a server. New servers go on Sept's own node in
   Sweden, which is open to everyone. It is one small program that anyone can host:
   add yours once, under Settings → Connection, and new servers go there instead.
@@ -74,8 +79,9 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   if the old node is gone.
 - **What a node does** is keep encrypted messages and files for up to 30 days for
   people who are offline, and forward calls. It can't read any of them, but it
-  does see IP addresses, public keys and when people are online. If it loses its
-  data, members restore the history from each other, though not the files.
+  does see IP addresses, public keys and when people are online. It can also work out
+  which devices are the same person's. If it loses its data, members restore the
+  history from each other, though not the files.
 - **Calls** go through the node, so you upload each screen once no matter how
   many people watch. You only receive the screens you choose to watch. Cameras
   show by themselves, but you only receive those you can see at the moment, and
@@ -88,13 +94,6 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   Your system tells you about new messages while you look elsewhere, and Sept's icon
   shows how many are unread. Settings → Notifications has all of this, and can start
   Sept when you log in. On a Linux desktop without a tray, closing the window quits.
-- **Direct connections** are off until you turn them on under Settings →
-  Connection. Two members who both did that reach each other without the node:
-  with messages, files, and calls of up to four people who all allow it. The
-  node introduces them, or a member who is connected to both. From then on they
-  can do without it, and carry on if it goes down. If their routers don't allow
-  a direct connection, everything goes through the node as usual. The node still
-  keeps a sealed copy of messages and files for people who are offline.
 
 ### What to know before relying on it
 
@@ -115,14 +114,14 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - Anyone in a server can delete what its node keeps for people who are offline, if they
   change their Sept for that. Messages come back from the other members, but files only
   from whoever sent them.
-- Deleted and edited messages disappear from view, but the signed originals stay
-  in everyone's database. So do earlier pictures and texts of profiles.
-- With direct connections on, the members of your servers can see your IP
-  address. Otherwise only the node does. And you upload a screen or your camera
-  once for each person who watches.
+- What you delete or change is out of sight at once, and gone from everyone's device
+  a month later. That doesn't go for what was written with Sept 0.8 or older, nor for
+  someone who changes their Sept to keep it.
 - The messages and files on your device are not encrypted. Use disk encryption.
 - A file nobody else opened within 30 days is only on the device it came from.
-- If you lose your device, you lose your identity. There is no recovery yet.
+- If you lose all your devices, you lose your identity. There is no recovery yet.
+- Whoever has one of your devices, unlocked, is you until you remove it on another one.
+  They can also add devices, and remove yours.
 - A malicious node could cut off messages or calls, and replay sound or video
   from earlier in the same voice channel to someone who just joined. It can't
   make up messages. But if whoever runs it is also a member of the server, they
@@ -131,7 +130,7 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   any node sees. When it's full, the oldest messages and files on it make room for
   new ones. If that matters to you, run your own.
 - If a node is down, so are the servers on it, until it returns or their owner
-  moves them. Only people who are connected directly can carry on.
+  moves them.
 - Every few hours the app asks GitHub for a new version, so GitHub sees your IP
   address. Nothing is installed until you click the button.
 - The design has not been audited.
@@ -215,9 +214,6 @@ internet. Addresses on the local network, such as a reverse proxy's, only count
 towards the first. With `-own-cert`, it prints its address only the first time,
 when it makes its key. After that, `sept-node -address` prints it.
 
-Nobody needs to open ports for direct connections. If yours never work, your
-router may be strict about them: forwarding UDP port 7377 to your computer helps.
-
 ## Build the app
 
 You need Go 1.26+, [Bun](https://bun.sh) and the
@@ -252,13 +248,11 @@ Anyone can check that a file was built here, with
 |--------|----------|
 | `cmd/node`, `internal/node` | the node |
 | `internal/sfu` | call forwarding |
-| `internal/direct` | connections between members without the node |
 | `internal/app` | the app's logic, without any user interface |
 | `internal/update`, `cmd/release` | updating the app, and signing what it updates to |
 | `internal/store` | the history: signed entries, and what follows from them |
 | `internal/invite`, `internal/identity` | keys and encryption |
 | `frontend/src/lib/call.svelte.ts` | capturing, sending and receiving calls |
-| `frontend/src/lib/direct.ts` | calls without the node |
 | `docs` | the website at [sept.chat](https://sept.chat) |
 
 ## Earlier versions

@@ -105,7 +105,7 @@ func (f File) Check() error {
 // Files returns the files of a message and who sent it.
 func (s *Store) Files(server, message string) (files []File, author string, err error) {
 	var body []byte
-	if err := s.db.QueryRow(`SELECT e.body, e.author FROM messages m JOIN entries e ON e.server = m.server AND e.id = m.id
+	if err := s.db.QueryRow(`SELECT `+said+`, m.author FROM messages m JOIN entries e ON e.server = m.server AND e.id = m.id
 		WHERE m.server = ? AND m.id = ?`, server, message).Scan(&body, &author); err != nil {
 		return nil, "", fmt.Errorf("find message: %w", err)
 	}
@@ -120,8 +120,8 @@ func (s *Store) InUse(server string, f File) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, err := s.db.Query(`SELECT e.body FROM messages m JOIN entries e ON e.server = m.server AND e.id = m.id
-		WHERE m.server = ? AND instr(e.body, CAST(? AS BLOB))
+	rows, err := s.db.Query(`SELECT `+said+` FROM messages m JOIN entries e ON e.server = m.server AND e.id = m.id
+		WHERE m.server = ? AND instr(`+said+`, CAST(? AS BLOB))
 			AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
 				AND x.author = m.author AND x.text IS NULL)`, server, string(hashes))
 	if err != nil {
@@ -144,7 +144,7 @@ func (s *Store) InUse(server string, f File) (bool, error) {
 
 // UnsentFiles returns the files in our messages that no node has confirmed yet.
 func (s *Store) UnsentFiles(server string) ([]File, error) {
-	rows, err := s.db.Query(`SELECT e.body FROM entries e JOIN messages m ON m.server = e.server AND m.id = e.id
+	rows, err := s.db.Query(`SELECT `+said+` FROM entries e JOIN messages m ON m.server = e.server AND m.id = e.id
 		WHERE e.server = ? AND e.unsent AND e.unsent = ? ORDER BY e.at`, server, waiting)
 	if err != nil {
 		return nil, err
@@ -161,13 +161,13 @@ func (s *Store) UnsentFiles(server string) ([]File, error) {
 	return out, rows.Err()
 }
 
-// filesOf reads the files from a stored entry. This isn't left to SQLite, since
+// filesOf reads the files from what a stored entry said. This isn't left to SQLite, since
 // it understands some JSON differently than what checked the entry. Versions of
 // the app that didn't know about files didn't check them at all.
 func filesOf(body []byte) []File {
-	var e Entry
-	if len(body) == 0 || json.Unmarshal(body, &e) != nil || e.validate() != nil {
+	var c content
+	if len(body) == 0 || json.Unmarshal(body, &c) != nil || validFiles(c.Files) != nil {
 		return nil
 	}
-	return e.Files
+	return c.Files
 }

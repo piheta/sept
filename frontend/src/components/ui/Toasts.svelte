@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
 
@@ -18,7 +19,7 @@
   class="fixed inset-auto top-3 right-3 m-0 w-72 max-w-[calc(100vw-1.5rem)] space-y-2 overflow-visible bg-transparent text-white"
   {@attach raise}
 >
-  {#each app.toasts as toast (toast.id)}
+  {#each app.toasts as { device, ...toast } (toast.id)}
     <div class="floating flex animate-appear gap-2 rounded-lg p-2.5">
       <Icon
         name={toast.tone === "error" ? "alert" : "bell"}
@@ -27,6 +28,19 @@
       <div class="min-w-0 flex-1 text-[0.88rem] leading-snug">
         <strong class="block font-semibold">{toast.title}</strong>
         <span class="line-clamp-3 text-gray-300">{toast.text}</span>
+        {#if device}
+          <Button
+            look="glass"
+            class="mt-2"
+            small
+            onclick={() => {
+              app.dismiss(toast.id);
+              app.dialog = { kind: "remove-device", device };
+            }}
+          >
+            Not me
+          </Button>
+        {/if}
       </div>
       <IconButton icon="x" label="Dismiss" size="sm" onclick={() => app.dismiss(toast.id)} />
     </div>

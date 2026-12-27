@@ -38,11 +38,12 @@ func validPart(e Entry) error {
 	return nil // later versions may know other parts
 }
 
-// applyPart keeps the newest part that the owner wrote.
-func applyPart(tx *sql.Tx, server string, e Entry) error {
+// applyPart keeps the newest part that the owner wrote, or in our notes one of our devices.
+func (s *Store) applyPart(tx *sql.Tx, server string, e Entry) error {
 	var value string
 	var data, file []byte
 	var err error
+	by := "owner"
 	switch e.Type {
 	case PartIcon:
 		var moving *File
@@ -60,10 +61,12 @@ func applyPart(tx *sql.Tx, server string, e Entry) error {
 		}
 		value = string(order)
 	default:
-		return nil
+		if value, by = e.Text, "peer"; e.Author != s.Me() {
+			return nil
+		}
 	}
 	_, err = tx.Exec(`INSERT INTO server_parts (server, part, ord, value, data, file)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6 FROM servers WHERE id = ?1 AND owner = ?7
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6 FROM servers WHERE id = ?1 AND `+by+` = ?7
 		ON CONFLICT DO UPDATE SET ord = ?3, value = ?4, data = ?5, file = ?6 WHERE ord < ?3`,
 		server, e.Type, e.order(), value, data, file, e.Author)
 	return err

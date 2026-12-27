@@ -14,7 +14,6 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
-	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -32,7 +31,6 @@ type SFU struct {
 	api    *webrtc.API
 	mux    *ice.MultiUDPMuxDefault
 	tcp    ice.TCPMux
-	port   int
 	public []string
 }
 
@@ -52,12 +50,7 @@ func New(cfg Config) (*SFU, error) {
 		return nil, err
 	}
 
-	system, err := stdnet.NewNet()
-	if err != nil {
-		return nil, fmt.Errorf("read network addresses: %w", err)
-	}
 	mux, err := ice.NewMultiUDPMuxFromPort(cfg.Port,
-		ice.UDPMuxFromPortWithNet(network{system}),
 		ice.UDPMuxFromPortWithLoopback(),
 		ice.UDPMuxFromPortWithReadBufferSize(socketBuffer),
 		ice.UDPMuxFromPortWithWriteBufferSize(socketBuffer))
@@ -73,7 +66,7 @@ func New(cfg Config) (*SFU, error) {
 	settings.SetLite(true)
 	settings.SetICETimeouts(10*time.Second, 20*time.Second, 2*time.Second)
 	networks := []webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6}
-	s := &SFU{mux: mux, port: cfg.Port, public: cfg.PublicIPs}
+	s := &SFU{mux: mux, public: cfg.PublicIPs}
 	if cfg.Listener != nil {
 		s.tcp = ice.NewTCPMuxDefault(ice.TCPMuxParams{
 			Listener:        cfg.Listener,

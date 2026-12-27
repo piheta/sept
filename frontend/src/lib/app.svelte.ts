@@ -12,7 +12,9 @@ import { load, save } from "./storage";
 import type {
   CallStatus,
   ChannelKind,
+  Device,
   Events,
+  Me,
   Member,
   Message,
   Participant,
@@ -32,7 +34,7 @@ export interface Person {
   /** Connected anywhere we can see. */
   online: boolean;
   chat: Server | null;
-  /** True for ourselves, whose chat holds notes that stay on this device. */
+  /** True for ourselves, whose chat holds notes that nobody else gets. */
   me: boolean;
 }
 
@@ -49,13 +51,18 @@ export type Dialog =
   | { kind: "leave-server"; server: string }
   | { kind: "channel"; server: string; id: string; name: string; channelKind: ChannelKind }
   | { kind: "delete-channel"; server: string; id: string; name: string }
-  | { kind: "delete-message"; server: string; message: Message };
+  | { kind: "delete-message"; server: string; message: Message }
+  | { kind: "add-device" }
+  | { kind: "remove-device"; device: Device }
+  | { kind: "erase" };
 
 export interface Toast {
   id: number;
   tone: "error" | "info";
   title: string;
   text: string;
+  /** A new device of ours, if it's about that. Then it stays until someone answers it. */
+  device?: Device;
 }
 
 /** Whether someone is at our window. A closed one may still claim to have the focus. */
@@ -128,6 +135,8 @@ class App {
   split = $derived(this.shown.length > 1);
   /** Where we were in each server. */
   #places: Record<string, string> = load("places", {});
+  /** Those of our devices that nobody has to hear about here any more. */
+  #devices: string[] = load("devices", []);
 
   dialog = $state.raw<Dialog | null>(null);
   toasts = $state.raw<Toast[]>([]);
@@ -166,9 +175,8 @@ class App {
     return this.pane.channelId;
   }
   /**
-   * Who we can write to: ourselves first, for notes that stay on this device, then
-   * everyone we share a server or a chat with. Online first, then whoever we
-   * talked to last, then by name.
+   * Who we can write to: ourselves first, for notes, then everyone we share a server or a
+   * chat with. Online first, then whoever we talked to last, then by name.
    */
   people = $derived.by(() => {
     const found = new Map<string, Person>();
@@ -324,6 +332,7 @@ class App {
     const peopleBefore = this.callPeople.length;
     const inCall = call.status === "connected";
     this.snapshot = next;
+    if (next.me) this.#meetDevices(next.me);
 
     // A second pane whose channel is gone closes, but one stays to say that we are out of
     // its server. The last one finds something else.
@@ -350,6 +359,24 @@ class App {
       if (this.callPeople.length > peopleBefore) this.#play("join");
       else if (this.callPeople.length < peopleBefore) this.#play("leave");
     }
+  }
+
+  /**
+   * Says so when another device added one, as a thief could do that. After a restart it says so
+   * again, until someone has answered.
+   */
+  #meetDevices({ device: ours, devices }: Me) {
+    const isNew = !this.#devices.includes(ours);
+    for (const device of devices) {
+      const { key, name, by } = device;
+      if (this.#devices.includes(key) || this.toasts.some((t) => t.device?.key === key)) continue;
+      if (isNew || by === ours) this.#know(device);
+      else this.toast("info", "New device", `${name} was added to your devices.`, device);
+    }
+  }
+
+  #know({ key }: Device) {
+    save("devices", (this.#devices = [...this.#devices, key]));
   }
 
   /** Also one that was only just added: the page hears of it a moment later. */
@@ -570,13 +597,15 @@ class App {
     void desktop.tell(place, title, plain(n.text));
   }
 
-  toast(tone: Toast["tone"], title: string, text: string) {
+  toast(tone: Toast["tone"], title: string, text: string, device?: Device) {
     const id = nextToast++;
-    this.toasts = [...this.toasts.slice(-3), { id, tone, title, text }];
-    setTimeout(() => this.dismiss(id), tone === "error" ? 8000 : 5000);
+    this.toasts = [...this.toasts.slice(-3), { id, tone, title, text, device }];
+    if (!device) setTimeout(() => this.dismiss(id), tone === "error" ? 8000 : 5000);
   }
 
   dismiss(id: number) {
+    const device = this.toasts.find((t) => t.id === id)?.device;
+    if (device) this.#know(device);
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
 

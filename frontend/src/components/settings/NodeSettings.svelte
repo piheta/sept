@@ -35,7 +35,7 @@
   const change = (action: () => Promise<void>) => app.attempt("Couldn't change your nodes", action);
 </script>
 
-<div class="mt-2 border-t border-line pt-3">
+<div>
   <h2 class="text-[0.92rem]">Nodes</h2>
   <p class="text-[0.8rem] text-gray-400">New servers go on the first one that works.</p>
 

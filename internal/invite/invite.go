@@ -32,7 +32,10 @@ const (
 	secretSize = 32
 )
 
-var ErrInvalid = errors.New("this invite is not valid")
+var (
+	ErrInvalid = errors.New("this invite is not valid")
+	ErrNewer   = errors.New("this invite needs a newer version of Sept")
+)
 
 type Invite struct {
 	Name  string `json:"n"`
@@ -45,6 +48,13 @@ type Invite struct {
 	// Move is the owner's entry that put the server on Node, if it was on another
 	// one before. Members who lost it there find it again with this.
 	Move json.RawMessage `json:"m,omitempty"`
+	// List shows that the devices which made these are the owner's.
+	List *identity.List `json:"l,omitempty"`
+	// Needs is the lowest proto.Version that can use the invite, if not all can.
+	Needs int `json:"v,omitempty"`
+	// Peer is the other person of a private chat. Such an invite is only ever sealed for a
+	// device, and never a link.
+	Peer string `json:"p,omitempty"`
 }
 
 func NewSecret() []byte {
@@ -61,10 +71,23 @@ func (i Invite) String() string {
 	return prefix + base64.RawURLEncoding.EncodeToString(data)
 }
 
-// Server is the id of the server that a valid invite is for.
-func (i Invite) Server() string {
-	keys, _ := Derive(i.Secret, i.Owner)
+// Server is the id of the server that a valid invite is for, if we are me.
+func (i Invite) Server(me string) string {
+	if i.Peer != "" && len(i.Secret) == 0 {
+		return Chat(me, i.Peer)
+	}
+	keys, err := Derive(i.Secret, i.Owner)
+	if err != nil {
+		return ""
+	}
 	return keys.Room()
+}
+
+// Chat is the id of the private chat of two people. Both know it without asking the other,
+// and it says nothing about the chat's keys.
+func Chat(a, b string) string {
+	sum := sha256.Sum256([]byte("sept-chat-v1 " + min(a, b) + " " + max(a, b)))
+	return base64.RawURLEncoding.EncodeToString(sum[:24])
 }
 
 func Parse(text string) (Invite, error) {
@@ -77,13 +100,14 @@ func Parse(text string) (Invite, error) {
 		return Invite{}, ErrInvalid
 	}
 	var inv Invite
-	if err := json.Unmarshal(data, &inv); err != nil {
+	err = json.Unmarshal(data, &inv)
+	if inv.Needs > proto.Version {
+		return Invite{}, ErrNewer // whatever else is wrong with it
+	}
+	if err != nil || len(inv.Secret) != secretSize || !identity.ValidKey(inv.Owner) || inv.Peer != "" {
 		return Invite{}, ErrInvalid
 	}
-	if len(inv.Secret) != secretSize || !identity.ValidKey(inv.Owner) {
-		return Invite{}, ErrInvalid
-	}
-	if inv.Key != nil && !inv.Key.Valid(inv.Server(), inv.Owner) {
+	if inv.Key != nil && !inv.Key.Valid(inv.Server(""), inv.Owner) {
 		return Invite{}, ErrInvalid
 	}
 	if inv.Node, err = NormalizeNode(inv.Node); err != nil {
@@ -152,17 +176,6 @@ func Pin(cert *x509.Certificate) string {
 	return base64.RawURLEncoding.EncodeToString(hash[:])
 }
 
-// Pair computes the secret behind the private chat of two people, from what
-// identity.Agree gives either of them. Its keys come from Derive with no owner.
-func Pair(agreed []byte, a, b string) []byte {
-	a, b = min(a, b), max(a, b)
-	secret, err := hkdf.Key(sha256.New, agreed, []byte(a+" "+b), "sept-v1 pair", secretSize)
-	if err != nil {
-		panic(err) // only fails for absurd sizes
-	}
-	return secret
-}
-
 type Keys struct {
 	secret []byte
 	owner  string
@@ -196,10 +209,6 @@ func (k *Keys) derive(purpose string, size int) []byte {
 
 // Room is the id a node knows this server by.
 func (k *Keys) Room() string { return k.room }
-
-// Knock is what the private chat that these are the keys of is recognised by, in
-// the servers that the two have in common. Nobody else can tell whom it is for.
-func (k *Keys) Knock() string { return base64.RawURLEncoding.EncodeToString(k.derive("knock", 16)) }
 
 // Call is the id a node knows a voice channel by.
 func (k *Keys) Call(channel string) string {

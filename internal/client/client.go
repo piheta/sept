@@ -234,6 +234,10 @@ func dial(ctx context.Context, address string, id *identity.Identity, instance s
 		}
 		return nil, ready, fmt.Errorf("the node at %s refused the connection: %w", host, err)
 	}
+	if ready.Version < proto.Oldest {
+		ws.Close(websocket.StatusNormalClosure, "")
+		return nil, ready, &Refused{Host: host, Reason: "it's too old. Whoever runs it has to update it"}
+	}
 	return ws, ready, nil
 }
 

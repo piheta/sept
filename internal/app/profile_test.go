@@ -112,6 +112,7 @@ func TestProfiles(t *testing.T) {
 	// Whoever joins later sees everyone, and connecting again doesn't repeat it.
 	joinBy(t, bob, carol, server)
 	eventually(t, "Carol sees Alice", func() bool { return carol.profileOf(server, alice) == want })
+	eventually(t, "Alice knows Carol", func() bool { return alice.entries(server) == carol.entries(server) })
 	before := alice.entries(server)
 	alice.shutdown()
 	alice.start()

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from "../../lib/app.svelte";
   import { desktop } from "../../lib/desktop.svelte";
   import { autofocus } from "../../lib/focus";
   import { shrink, sizes } from "../../lib/picture";
@@ -123,5 +124,12 @@
     <p class="mt-5 max-w-72 text-[0.84rem] text-pretty text-gray-400 short:hidden">
       Without a picture, you get a landscape drawn from your key. You can change both later.
     </p>
+    <Button
+      class="mt-3 text-gray-300 short:mt-1"
+      small
+      onclick={() => (app.dialog = { kind: "add-device" })}
+    >
+      I already use Sept
+    </Button>
   </form>
 </div>

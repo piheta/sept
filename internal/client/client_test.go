@@ -3,6 +3,7 @@ package client
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -11,9 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/coder/websocket"
+
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/node"
+	"github.com/piheta/sept/internal/proto"
 )
 
 // startNode runs a node with a certificate that nobody vouches for.
@@ -160,6 +164,34 @@ func TestRefusedPiece(t *testing.T) {
 	}
 	if n := requests.Load(); n != 1 {
 		t.Errorf("asked %d times", n)
+	}
+}
+
+// Nodes turn away apps that are too old. An app does the same with a node, which may be
+// newer than itself.
+func TestOlderNode(t *testing.T) {
+	var version int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.CloseNow()
+		_ = writeFrame(r.Context(), ws, proto.THello, proto.Hello{Nonce: make([]byte, proto.NonceSize)})
+		_, _ = readFrame(r.Context(), ws)
+		_ = writeFrame(r.Context(), ws, proto.TReady, proto.Ready{Version: version})
+		_, _ = readFrame(r.Context(), ws)
+	}))
+	defer srv.Close()
+	version = proto.Version + 1
+	if err := Check(t.Context(), srv.Listener.Addr().String(), newIdentity(t)); err != nil {
+		t.Errorf("a newer node: %v", err)
+	}
+	version = proto.Oldest - 1
+	err := Check(t.Context(), srv.Listener.Addr().String(), newIdentity(t))
+	if refused, ok := errors.AsType[*Refused](err); !ok || refused.TooOld || !strings.Contains(refused.Reason, "too old") {
+		t.Errorf("an older node: %v", err)
 	}
 }
 

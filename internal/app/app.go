@@ -4,15 +4,11 @@
 package app
 
 import (
-	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +19,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/piheta/sept/internal/client"
-	"github.com/piheta/sept/internal/direct"
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
@@ -37,6 +32,8 @@ type App struct {
 	// TooOld is called once when a node starts to turn us away because this version of
 	// Sept is too old for it. Only an update helps.
 	TooOld func()
+	// StartOver closes Sept and opens it again.
+	StartOver func()
 
 	store *store.Store
 	files *files
@@ -48,31 +45,17 @@ type App struct {
 	running sync.WaitGroup
 	changed chan struct{}
 
-	mu      sync.Mutex
-	links   map[string]*link   // by node address
-	servers map[string]*server // by id
-	call    string             // id of the server on whose node we are in a call
-	part    part               // the call we are in, on the node or not
-
-	// Direct connections, see direct.go.
-	port   int
-	socket *direct.Socket // nil while they are turned off
-	unplug func()         // closes it
-	peers  map[string]*peer
-	sought chan struct{}
-	moved  chan struct{}    // one of our servers did, see leaveWord
-	seen   []netip.AddrPort // our addresses, as others last saw them
+	mu       sync.Mutex
+	links    map[string]*link   // by node address
+	servers  map[string]*server // by id
+	call     string             // id of the server we are in a call in, also while its node is gone
+	moved    chan struct{}      // one of our servers did, see leaveWord
+	renewing bool               // see renewSoon
+	linking  *linking           // while someone adds a device, see link.go
 
 	// Private chats, see chats.go.
-	pairs    map[string]*paired // by key
-	knocks   map[int64]string   // chats by the Ref of their stored knock
+	knocks   map[int64]string // by the Ref of their stored knock
 	knockRef int64
-}
-
-// part is what we do in a call.
-type part struct {
-	server string // empty if we aren't in one
-	presence
 }
 
 // link is the connection to one node, shared by all servers on it.
@@ -81,11 +64,8 @@ type link struct {
 	cancel  context.CancelFunc
 	refused string // why the node doesn't let us in, or ""
 	// What the node said when we connected.
-	version int      // see proto.Version, 0 for nodes up to 0.7
-	storage string   // its database
-	session string   // us
-	addrs   []string // where it can tell us our own address, see whereabouts
-	cameras bool     // it carries them, which nodes up to 0.3 don't
+	storage string // its database
+	session string // us
 }
 
 // server is the live state of a server, guarded by App.mu.
@@ -99,18 +79,18 @@ type server struct {
 	moving   bool              // while handOver runs
 	handing  *int              // set while the node gets files that come before them
 	fetch    *fetch            // what we are getting from another member, if anything
-	present  map[string]string // keys of who is on the node, by session
-	willing  map[string]bool   // those sessions that can be connected to directly
-	near     map[string]*near  // who we are connected to directly, by key
-	passed   map[string]bool   // our entries that someone near has
+	present  map[string]string // which other devices are on the node, by session. See person
 	calls    []proto.Call
 	fresh    bool            // a chat that we only just heard of
-	told     map[string]bool // where we knocked about this chat since we started
+	told     map[string]bool // what we said about it since we started, see reachOut and shareNews
 }
 
 // New opens the app's data in dir. Events are delivered through emit, possibly
 // from several goroutines.
 func New(dir string, emit func(event string, data any)) (*App, error) {
+	if err := erase(dir); err != nil {
+		return nil, err
+	}
 	id, err := identity.Load(dir)
 	if err != nil {
 		return nil, err
@@ -125,9 +105,8 @@ func New(dir string, emit func(event string, data any)) (*App, error) {
 	}
 	a := &App{
 		store: db, files: kept, id: id, emit: emit, changed: make(chan struct{}, 1),
-		links: map[string]*link{}, servers: map[string]*server{},
-		port: DirectPort, peers: map[string]*peer{}, sought: make(chan struct{}, 1),
-		moved: make(chan struct{}, 1), pairs: map[string]*paired{}, knocks: map[int64]string{},
+		links: map[string]*link{}, servers: map[string]*server{}, moved: make(chan struct{}, 1),
+		knocks: map[int64]string{},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
@@ -138,24 +117,19 @@ func New(dir string, emit func(event string, data any)) (*App, error) {
 //wails:ignore
 func (a *App) Start() error {
 	servers, err := a.store.Servers()
-	if err != nil {
-		return err
+	removed, err2 := a.store.Removed()
+	if err := errors.Join(err, err2); err != nil || removed {
+		return err // see lockOut
 	}
 	a.running.Go(a.publishState)
 	a.running.Go(a.resync)
 	a.running.Go(a.leaveWord)
+	a.running.Go(a.sweep)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	name, err := a.store.Name()
 	if err != nil || name == "" {
 		return err
-	}
-	if on, err := a.store.Direct(); err != nil {
-		return err
-	} else if on {
-		if err := a.openSocket(); err != nil {
-			slog.Error("direct connections", "error", err)
-		}
 	}
 	for _, s := range servers {
 		if err := a.attach(s.ID); err != nil {
@@ -168,14 +142,33 @@ func (a *App) Start() error {
 //wails:ignore
 func (a *App) Close() error {
 	a.stop()
-	a.mu.Lock()
-	a.closeSocket()
-	a.mu.Unlock()
 	a.running.Wait()
 	a.files.close()
-	a.mu.Lock() // someone near may have been in the middle of telling us something
-	defer a.mu.Unlock()
 	return a.store.Close()
+}
+
+// erasing is the file that says that everything is to be deleted.
+const erasing = "delete-everything"
+
+// Erase deletes everything that Sept has on this device, also who we are. That happens at the
+// next start, as nothing uses it then.
+func (a *App) Erase() error {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(a.files.dir), erasing), nil, 0o600); err != nil {
+		return err
+	}
+	a.StartOver()
+	return nil
+}
+
+func erase(dir string) error {
+	mark := filepath.Join(dir, erasing)
+	if _, err := os.Stat(mark); err != nil {
+		return nil
+	}
+	if err := errors.Join(store.Erase(dir), os.RemoveAll(filepath.Join(dir, "files")), identity.Erase(dir)); err != nil {
+		return err
+	}
+	return os.Remove(mark)
 }
 
 // Busy tells whether restarting would interrupt something: a call, or a file on its way.
@@ -183,11 +176,20 @@ func (a *App) Close() error {
 //wails:ignore
 func (a *App) Busy() bool {
 	a.mu.Lock()
-	inCall := a.part.server != ""
+	inCall := a.call != ""
 	a.mu.Unlock()
 	a.files.mu.Lock()
 	defer a.files.mu.Unlock()
 	return inCall || len(a.files.uploads)+len(a.files.fetches) > 0
+}
+
+// Settle is for once this version has shown that it works, see store.Settle.
+//
+//wails:ignore
+func (a *App) Settle() {
+	if err := a.store.Settle(); err != nil {
+		slog.Error("keep the new database", "error", err)
+	}
 }
 
 // KeepsRunning tells whether Sept goes on when its window closes.
@@ -214,11 +216,7 @@ func (a *App) attach(id string) error {
 	if err != nil {
 		return err
 	}
-	v := &server{
-		Server: s, keys: keys, link: a.linkTo(a.addressFor(s)),
-		present: map[string]string{}, willing: map[string]bool{}, near: map[string]*near{}, passed: map[string]bool{},
-		told: map[string]bool{},
-	}
+	v := &server{Server: s, keys: keys, link: a.linkTo(a.addressFor(s)), present: map[string]string{}, told: map[string]bool{}}
 	a.servers[id] = v
 	if s.Removed {
 		a.cleanUp(id) // in case we quit before that was done
@@ -269,7 +267,9 @@ func (a *App) enter(s *server) {
 }
 
 func (a *App) profile(s *server, name string) profile {
-	return profile{Name: name, Sig: a.id.Sign(profileContext, []byte(s.ID), []byte(name)), Direct: a.socket != nil}
+	p := profile{Name: name, Key: a.id.Key()}
+	p.Sig = a.id.Sign(profileContext, p.parts(s.ID, a.id.Key())...)
+	return p
 }
 
 func (a *App) send(s *server, kind string, data any) {
@@ -337,7 +337,14 @@ func (a *App) GetState() (State, error) {
 	if err != nil {
 		return state, err
 	}
-	state.Me = &Me{Key: a.id.Key(), Name: name, Profile: Profile(shown)}
+	me := a.store.Me()
+	state.Me = &Me{Key: me, Device: a.id.Key(), Name: name, Profile: Profile(shown)}
+	if state.Me.Devices, err = a.devices(); err != nil {
+		return state, err
+	}
+	if state.Me.Removed, err = a.store.Removed(); err != nil {
+		return state, err
+	}
 	own, err := a.store.Nodes()
 	if err != nil {
 		return state, err
@@ -348,7 +355,6 @@ func (a *App) GetState() (State, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	state.Direct = a.socket != nil
 	state.OnlyOwn = own.Only
 	for _, address := range own.List {
 		state.Nodes = append(state.Nodes, hostOf(address))
@@ -364,11 +370,10 @@ func (a *App) GetState() (State, error) {
 	}
 	// The other person of a chat is online if we see them anywhere.
 	anywhere := map[string]bool{}
-	for _, s := range a.servers {
-		for _, key := range s.present {
-			anywhere[key] = true
-		}
-		for key := range s.near {
+	present := map[string]map[string][]string{}
+	for id, s := range a.servers {
+		present[id] = a.people(s)
+		for key := range present[id] {
 			anywhere[key] = true
 		}
 	}
@@ -378,9 +383,9 @@ func (a *App) GetState() (State, error) {
 			continue
 		}
 		out := Server{
-			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == a.id.Key(), Online: s.reachable() || a.notes(s),
-			NodeUp: s.caughtUp, Refused: s.link.refused, Cameras: !s.caughtUp || s.link.cameras,
-			Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID], Channels: []Channel{}, Members: []Member{}, Calls: []Call{}, Removed: []Member{},
+			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == me, Online: s.caughtUp || a.alone(s),
+			Refused: s.link.refused, Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID],
+			Channels: []Channel{}, Members: []Member{}, Calls: []Call{}, Removed: []Member{},
 		}
 		if v.Removed {
 			out.Out = "removed"
@@ -404,25 +409,16 @@ func (a *App) GetState() (State, error) {
 				}
 			}
 		}
-		online := map[string]bool{a.id.Key(): s.reachable(), v.Peer: v.Peer != "" && anywhere[v.Peer]}
-		for _, key := range s.present {
+		online := map[string]bool{me: s.caughtUp, v.Peer: v.Peer != "" && anywhere[v.Peer]}
+		for key := range present[v.ID] {
 			online[key] = true
-		}
-		for key, n := range s.near {
-			online[key] = true
-			for _, other := range n.around {
-				online[other] = true
-			}
 		}
 		members, err := a.store.Members(v.ID)
 		if err != nil {
 			return state, err
 		}
 		for _, m := range members {
-			member := Member{
-				Key: m.Key, Name: m.Name, Profile: Profile(m.Profile), Online: online[m.Key], Owner: m.Key == v.Owner,
-				Direct: s.near[m.Key] != nil,
-			}
+			member := Member{Key: m.Key, Name: m.Name, Profile: Profile(m.Profile), Online: online[m.Key], Owner: m.Key == v.Owner}
 			if m.Removed {
 				out.Removed = append(out.Removed, member)
 			} else {
@@ -434,58 +430,57 @@ func (a *App) GetState() (State, error) {
 	return state, nil
 }
 
-// describeCall lists who is in a channel: first those on the node, then those
-// who only people near them know about.
+// describeCall lists who is in a channel, going by what they told us and not by what the node
+// says of them. Expects a.mu.
 func (a *App) describeCall(s *server, channel string) Call {
 	out := Call{Channel: channel, Participants: []Participant{}}
-	listed := map[string]bool{}
 	id := s.keys.Call(channel)
 	for _, c := range s.calls {
 		if c.ID != id {
 			continue
 		}
 		for _, p := range c.Participants {
-			v := Participant{Session: p.Session, Key: p.Key, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Shares: []Share{}}
+			device, key := s.present[p.Session], a.person(s, p.Session)
+			if p.Session == s.link.session {
+				device, key = a.id.Key(), a.store.Me()
+			}
+			if key == "" {
+				continue
+			}
+			v := Participant{Session: p.Session, Key: key, Device: device, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Shares: []Share{}}
 			for _, s := range p.Shares {
 				v.Shares = append(v.Shares, Share(s))
 			}
-			listed[p.Key] = true
 			out.Participants = append(out.Participants, v)
-		}
-	}
-	others := map[string]presence{}
-	for key, n := range s.near {
-		others[key] = n.call
-	}
-	if a.part.server == s.ID && a.call == "" {
-		others[a.id.Key()] = a.part.presence
-	}
-	keys := slices.SortedFunc(maps.Keys(others), func(x, y string) int {
-		return cmp.Or(cmp.Compare(others[x].Since, others[y].Since), cmp.Compare(x, y))
-	})
-	for _, key := range keys {
-		if p := others[key]; p.Channel == channel && !listed[key] {
-			out.Participants = append(out.Participants, Participant{
-				Session: p.Session, Key: key, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Shares: slices.Clone(p.Shares),
-			})
 		}
 	}
 	return out
 }
 
 func (a *App) SetName(name string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.rename(name); err != nil {
+		return err
+	}
+	a.share("name", name)
+	return nil
+}
+
+// rename changes our name on this device. Expects a.mu.
+func (a *App) rename(name string) error {
 	name, err := store.CleanName(name)
 	if err != nil {
+		return err
+	}
+	if before, err := a.store.Name(); err != nil || before == name {
 		return err
 	}
 	if err := a.store.SetName(name); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	for _, s := range a.servers {
 		a.enter(s) // joining again updates our profile
-		a.announce(s)
 	}
 	a.touch()
 	return nil
@@ -500,7 +495,7 @@ func (a *App) CreateServer(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, err := a.add(invite.Invite{Name: name, Node: node, Owner: a.id.Key(), Secret: invite.NewSecret()})
+	id, err := a.take(invite.Invite{Name: name, Node: node, Owner: a.store.Me(), Secret: invite.NewSecret()})
 	if err != nil {
 		return "", err
 	}
@@ -524,16 +519,12 @@ func (a *App) JoinServer(text string) (string, error) {
 	if inv.Name, err = store.CleanName(inv.Name); err != nil {
 		return "", invite.ErrInvalid
 	}
-	move, err := moveOf(inv)
-	if err != nil {
-		return "", err
-	}
 	a.mu.Lock()
-	if s := a.servers[inv.Server()]; s != nil {
-		defer a.mu.Unlock()
-		return s.ID, a.rejoin(s, inv.Key, move)
-	}
+	known := a.servers[inv.Server("")] != nil
 	a.mu.Unlock()
+	if known {
+		return a.take(inv)
+	}
 	if err := client.Check(a.ctx, inv.Node, a.id); err != nil {
 		slog.Info("join server", "node", hostOf(inv.Node), "error", err)
 		if refused, ok := errors.AsType[*client.Refused](err); ok && refused.TooOld {
@@ -541,59 +532,37 @@ func (a *App) JoinServer(text string) (string, error) {
 		}
 		return "", errors.New("this server can't be reached. Check your connection, or ask for a new invite")
 	}
-	id, err := a.add(inv)
-	if err != nil {
-		return "", err
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if s := a.servers[id]; s != nil {
-		a.accept(s, move, false)
-		a.follow(s)
-	}
-	return id, nil
+	return a.take(inv)
 }
 
-// rejoin takes from an invite what we don't know yet about a server that we joined
-// before: its key, and where it moved to.
-func (a *App) rejoin(s *server, key *invite.Key, move []store.Signed) error {
-	var newer bool
-	var err error
-	if key != nil { // before the move, which someone who was removed doesn't take
-		newer, err = a.store.Adopt(s.ID, *key)
-	}
-	_, news := a.accept(s, move, false)
-	if len(news) > 0 {
-		a.spread(s, news, "")
-	}
-	a.follow(s)
-	switch {
-	case err != nil:
-		return err
-	case s.Out():
-		return errors.New("this invite doesn't work any more. Ask for a new one")
-	case len(news) == 0 && !newer:
-		return store.ErrAlreadyJoined
-	}
-	return nil
-}
-
-// add puts us in a server whose node was found to work.
-func (a *App) add(inv invite.Invite) (string, error) {
+// take puts us in the server of an invite. If we are in it, it takes what we don't know yet: its
+// key, and where it moved to.
+func (a *App) take(inv invite.Invite) (string, error) {
 	if name, err := a.store.Name(); err != nil || name == "" {
 		return "", errors.Join(err, errors.New("pick a name first"))
 	}
-	s := store.Server{ID: inv.Server(), Name: inv.Name, Node: inv.Node, Owner: inv.Owner, Secret: inv.Secret}
-	if inv.Key != nil {
-		s.Key = *inv.Key
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.store.AddServer(s); err != nil {
+	id, news, err := a.store.Take(inv, false)
+	if err != nil {
 		return "", err
 	}
-	a.touch()
-	return s.ID, a.attach(s.ID)
+	s := a.servers[id]
+	if s == nil {
+		a.touch()
+		if err := a.attach(id); err != nil {
+			return id, err
+		}
+		a.shareServer(a.servers[id])
+		return id, nil
+	}
+	a.follow(s)
+	if s.Out() {
+		return id, errors.New("this invite doesn't work any more. Ask for a new one")
+	} else if !news {
+		return id, store.ErrAlreadyJoined
+	}
+	return id, nil
 }
 
 func (a *App) LeaveServer(id string) error {
@@ -603,21 +572,26 @@ func (a *App) LeaveServer(id string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.store.RemoveServer(id); err != nil {
+	a.share("server/"+id, left)
+	return a.leave(s)
+}
+
+// leave does that on this device. Expects a.mu.
+func (a *App) leave(s *server) error {
+	if err := a.store.RemoveServer(s.ID); err != nil {
 		return err
 	}
 	a.drop(s)
 	return nil
 }
 
-// drop lets go of a server that is gone from the store: it tells the node and
-// everyone near, and removes its files. Expects a.mu.
+// drop lets go of a server that is gone from the store: it tells the node, and removes
+// its files. Expects a.mu.
 func (a *App) drop(s *server) {
 	a.hangUp(s, "You left the server.")
-	a.quit(s)
+	a.send(s, proto.TLeave, proto.Leave{Room: s.keys.Room()})
 	a.cleanUp(s.ID)
 	delete(a.servers, s.ID)
-	a.partWays()
 	a.touch()
 	a.release(s.link)
 }
@@ -636,22 +610,9 @@ func (a *App) cleanUp(server string) {
 
 // hangUp ends the call we are in, if it is in this server.
 func (a *App) hangUp(s *server, why string) {
-	if a.part.server == s.ID {
-		a.call, a.part = "", part{}
+	if a.call == s.ID {
+		a.call = ""
 		a.emit(EventCall, CallEvent{Type: "ended", Reason: why})
-	}
-}
-
-// quit leaves the room of a server, on the node and with everyone near.
-func (a *App) quit(s *server) {
-	a.send(s, proto.TLeave, proto.Leave{Room: s.keys.Room()})
-	for _, n := range s.near {
-		a.over(s, n.link, packet{Bye: true})
-	}
-	clear(s.near)
-	s.fetch = nil
-	for _, p := range a.peers {
-		delete(p.greeted, s.ID) // in case we come back
 	}
 }
 
@@ -670,29 +631,21 @@ func (a *App) requireOwner(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, err := a.server(id)
-	if err == nil && s.Owner != a.id.Key() {
+	if err == nil && s.Owner != a.store.Me() {
 		err = errors.New("only the owner can change this server")
 	}
 	return err
 }
 
 func (a *App) Invite(id string) (string, error) {
-	s, err := a.store.Server(id) // for the current name
+	inv, err := a.store.Invite(id)
+	if err == nil && inv.Key != nil && len(inv.Key.Secret) == 0 {
+		err = errOut
+	}
 	if err != nil {
 		return "", err
 	}
-	if s.Out() {
-		return "", errOut
-	}
-	inv := invite.Invite{Name: s.Name, Node: s.Node, Owner: s.Owner, Secret: s.Secret}
-	if s.Key.N > 0 {
-		inv.Key = &s.Key
-	}
-	move, err := a.store.Moved(id)
-	if err == nil && move != nil {
-		inv.Move, err = json.Marshal(move)
-	}
-	return inv.String(), err
+	return inv.String(), nil
 }
 
 func (a *App) SaveChannel(server, id, name, kind string) (string, error) {
@@ -730,20 +683,7 @@ const maxPage = 1000
 
 func (a *App) Messages(server, channel, before string, limit int) ([]Message, error) {
 	messages, err := a.store.Messages(server, channel, before, min(max(limit, 1), maxPage))
-	a.notPending(server, messages)
 	return describe(messages), err
-}
-
-// notPending clears the mark of messages that someone has, though the node
-// doesn't.
-func (a *App) notPending(server string, messages []store.Message) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if s := a.servers[server]; s != nil {
-		for i, m := range messages {
-			messages[i].Pending = m.Pending && !s.passed[m.ID]
-		}
-	}
 }
 
 func (a *App) Search(server, query string) ([]Message, error) {
@@ -751,7 +691,6 @@ func (a *App) Search(server, query string) ([]Message, error) {
 		return []Message{}, nil
 	}
 	messages, err := a.store.Search(server, query, 100)
-	a.notPending(server, messages)
 	return describe(messages), err
 }
 
@@ -808,14 +747,14 @@ func (a *App) Remove(server, id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if s := a.servers[server]; s != nil {
-		a.forget(s, id, a.id.Key())
+		a.forget(s, id, a.store.Me())
 	}
 	return nil
 }
 
 func (a *App) ownMessage(server, id string) (channel string, err error) {
 	channel, author, err := a.store.ChannelOf(server, id)
-	if err == nil && author != a.id.Key() {
+	if err == nil && author != a.store.Me() {
 		err = errors.New("you can only change your own messages")
 	}
 	return channel, err
@@ -867,8 +806,7 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 	if err != nil {
 		return err
 	}
-	signed, err := a.store.Append(id, e)
-	if err != nil {
+	if _, err := a.store.Append(id, e); err != nil {
 		return err
 	}
 	if s.Request && e.Kind == store.KindText {
@@ -876,7 +814,6 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 			return err
 		}
 	}
-	a.spread(s, []store.Signed{signed}, "")
 	pass(s)
 	a.reachOut(s)
 	if channel != "" {
@@ -900,44 +837,15 @@ func (a *App) CallJoin(id, channel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !s.reachable() {
+	if !s.caughtUp {
 		return "", errors.New("not connected to this server's node")
 	}
-	if prev := a.servers[a.call]; prev != nil && (prev.link != s.link || !s.caughtUp) {
+	if prev := a.servers[a.call]; prev != nil && prev.link != s.link {
 		a.send(prev, proto.TCallLeave, struct{}{})
 	}
-	before := a.servers[a.part.server]
-	a.part = part{server: id, presence: presence{Channel: channel, Session: rand.Text(), Since: time.Now().UnixMilli(), Shares: []Share{}}}
-	if before != nil && before != s {
-		a.announce(before)
-	}
-	key := base64.StdEncoding.EncodeToString(s.keys.Media(channel))
-	if s.caughtUp {
-		return key, a.joinOnNode(s)
-	}
-	a.call = ""
-	a.announce(s)
-	a.touch()
-	a.emit(EventCall, CallEvent{Type: "joined", Direct: true})
-	return key, nil
-}
-
-// CallReturn joins the call we are in on the node as well, after that was gone.
-func (a *App) CallReturn() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.servers[a.part.server]
-	if s == nil || !s.caughtUp {
-		return errors.New("not connected to this server's node")
-	}
-	return a.joinOnNode(s)
-}
-
-func (a *App) joinOnNode(s *server) error {
-	a.call, a.part.Session = s.ID, s.link.session
-	a.announce(s)
-	a.look() // people in our call come first
-	return s.link.conn.Send(proto.TCallJoin, proto.CallJoin{Room: s.keys.Room(), Call: s.keys.Call(a.part.Channel)})
+	a.call = id
+	return base64.StdEncoding.EncodeToString(s.keys.Media(channel)),
+		s.link.conn.Send(proto.TCallJoin, proto.CallJoin{Room: s.keys.Room(), Call: s.keys.Call(channel)})
 }
 
 // inCall sends a frame about the call we are in.
@@ -955,69 +863,12 @@ func (a *App) sendInCall(kind string, data any) error {
 	return s.link.conn.Send(kind, data)
 }
 
-// inPart changes what others see of us in a call, and tells the node if we are in
-// the call there.
-func (a *App) inPart(kind string, data any, change func(p *presence)) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.servers[a.part.server]
-	if s == nil {
-		return errors.New("not in a call")
-	}
-	change(&a.part.presence)
-	a.announce(s)
-	if a.call == "" {
-		a.touch()
-		return nil
-	}
-	return a.sendInCall(kind, data)
-}
-
 func (a *App) CallLeave() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := a.servers[a.part.server]
-	if s == nil {
-		return errors.New("not in a call")
-	}
-	a.part = part{}
-	a.announce(s)
-	a.touch()
-	if a.call == "" {
-		return nil
-	}
 	err := a.sendInCall(proto.TCallLeave, struct{}{})
 	a.call = ""
 	return err
-}
-
-// CallTell passes something on to the web view of someone near who is in the call.
-// They use it to set up a connection of their own, over the addresses from
-// CallTunnel.
-func (a *App) CallTell(key, data string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.servers[a.part.server]
-	if s == nil || s.near[key] == nil {
-		return errors.New("no direct connection")
-	}
-	a.over(s, s.near[key].link, packet{Tell: &tell{Channel: a.part.Channel, Data: data}})
-	return nil
-}
-
-// CallTunnel returns the addresses where our web view reaches the one of someone
-// near, see direct.Link.OpenTunnel.
-func (a *App) CallTunnel(key string) ([]string, error) {
-	a.mu.Lock()
-	var link *direct.Link
-	if s := a.servers[a.part.server]; s != nil && s.near[key] != nil {
-		link = s.near[key].link
-	}
-	a.mu.Unlock()
-	if link == nil {
-		return nil, errors.New("no direct connection")
-	}
-	return link.OpenTunnel()
 }
 
 func (a *App) CallOffer(sdp string) error {
@@ -1029,24 +880,11 @@ func (a *App) CallAnswer(sdp string) error {
 }
 
 func (a *App) CallPublish(id, kind string) error {
-	a.mu.Lock()
-	s := a.servers[a.call]
-	refused := kind == proto.KindCamera && s != nil && !s.link.cameras
-	a.mu.Unlock()
-	if refused {
-		return errors.New("this server's node is too old for cameras")
-	}
-	return a.inPart(proto.TPublish, proto.Share{ID: id, Kind: kind}, func(p *presence) {
-		if share := (Share{ID: id, Kind: kind}); !slices.Contains(p.Shares, share) {
-			p.Shares = append(slices.Clone(p.Shares), share)
-		}
-	})
+	return a.inCall(proto.TPublish, proto.Share{ID: id, Kind: kind})
 }
 
 func (a *App) CallUnpublish(id string) error {
-	return a.inPart(proto.TUnpublish, proto.Unpublish{ID: id}, func(p *presence) {
-		p.Shares = slices.DeleteFunc(slices.Clone(p.Shares), func(s Share) bool { return s.ID == id })
-	})
+	return a.inCall(proto.TUnpublish, proto.Unpublish{ID: id})
 }
 
 func (a *App) CallWatch(ids []string) error {
@@ -1054,7 +892,5 @@ func (a *App) CallWatch(ids []string) error {
 }
 
 func (a *App) CallStatus(muted, deafened bool, view string) error {
-	return a.inPart(proto.TStatus, proto.Status{Muted: muted, Deafened: deafened, View: view}, func(p *presence) {
-		p.Muted, p.Deafened, p.View = muted, deafened, view
-	})
+	return a.inCall(proto.TStatus, proto.Status{Muted: muted, Deafened: deafened, View: view})
 }

@@ -6,8 +6,8 @@ import (
 )
 
 // setting returns "" for one that nobody has changed.
-func (s *Store) setting(name string) (value string, err error) {
-	err = s.db.QueryRow(`SELECT value FROM settings WHERE name = ?`, name).Scan(&value)
+func setting(db querier, name string) (value string, err error) {
+	err = db.QueryRow(`SELECT value FROM settings WHERE name = ?`, name).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -22,7 +22,7 @@ func (s *Store) set(name, value string) error {
 // KeepsRunning tells whether Sept goes on when its window closes, which it does unless
 // someone turned that off.
 func (s *Store) KeepsRunning() (bool, error) {
-	value, err := s.setting("keep-running")
+	value, err := setting(s.db, "keep-running")
 	return value != "off", err
 }
 

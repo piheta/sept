@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,33 @@ func (a *testApp) upload(server, name, kind string, data []byte) string {
 		}
 	}
 	return id
+}
+
+func (a *testApp) sendFile(server string, data []byte) {
+	a.t.Helper()
+	id := a.upload(server, "data.bin", "application/octet-stream", data)
+	if err := a.Send(server, a.general(server), "a file", "", []string{id}); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// fetched returns the file in the last message that has one.
+func (a *testApp) fetched(server string) []byte {
+	a.t.Helper()
+	messages, err := a.Messages(server, a.general(server), "", 100)
+	messages = slices.DeleteFunc(messages, func(m Message) bool { return len(m.Files) == 0 })
+	if err != nil || len(messages) == 0 {
+		a.t.Fatal("no message with a file", err)
+	}
+	last := messages[len(messages)-1]
+	if err := a.FetchFile(server, last.ID, 0); err != nil {
+		a.t.Fatal(err)
+	}
+	data, err := os.ReadFile(a.files.path(server, last.Files[0].ID))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return data
 }
 
 func (a *testApp) last(server string) Message {
@@ -114,7 +142,7 @@ func TestFiles(t *testing.T) {
 	if got := bob.get(server, m.Files[1].ID, "text/html").Header().Get("Content-Type"); got != "application/octet-stream" {
 		t.Errorf("HTML from someone else is served as %s", got)
 	}
-	for _, path := range []string{"/files/" + server + "/../../sept.db", "/files/" + server + "/" + f.ID + "/..", "/files//" + f.ID} {
+	for _, path := range []string{"/files/" + server + "/../../sept-2.db", "/files/" + server + "/" + f.ID + "/..", "/files//" + f.ID} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.URL.Path = path

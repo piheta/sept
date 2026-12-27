@@ -171,7 +171,7 @@
 <div class="surface flex min-h-0 flex-1 flex-col">
   <Header title={channel.name} {server} {channel} live={screens.length} />
 
-  {#if joined && people.length}
+  {#if joined && (people.length || call.status === "reconnecting")}
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
       bind:this={stage}

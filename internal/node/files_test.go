@@ -117,8 +117,8 @@ func TestEmptyingRoom(t *testing.T) {
 	fill := func(room string) (*app, string) {
 		t.Helper()
 		a, ticket := enter(t, addr, newIdentity(t), room)
-		for _, once := range []bool{false, true} {
-			a.send(proto.TSend, proto.Send{Room: room, Data: []byte("hi"), Keep: true, Once: once})
+		for range 2 {
+			a.send(proto.TSend, proto.Send{Room: room, Data: []byte("hi"), Keep: true})
 		}
 		if status, _ := move(t, "PUT", file(room), ticket, piece); status != http.StatusOK {
 			t.Fatalf("status %d", status)

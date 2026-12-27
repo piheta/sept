@@ -90,6 +90,20 @@
   </main>
 {:else if app.snapshot && !app.me}
   <Setup />
+{:else if app.me?.removed}
+  <div class="drag absolute inset-x-0 top-0 h-10 short:h-7"></div>
+  <main
+    class="m-auto flex h-full max-w-sm flex-col items-center justify-center gap-3 p-4 text-center"
+  >
+    <Icon name="monitor" size="1.8rem" class="text-gray-400" />
+    <h1 class="text-[1.15rem] font-semibold">This device was removed</h1>
+    <p class="text-gray-300">
+      You removed it on another device. What it has stays here until you delete it.
+    </p>
+    <Button look="danger" onclick={() => (app.dialog = { kind: "erase" })}>
+      Delete everything
+    </Button>
+  </main>
 {:else if app.snapshot}
   <!-- Above everything, but ends where the buttons begin. See main.go for the Mac. -->
   <div class="drag absolute inset-x-0 top-0 z-10 h-4.5 short:h-3"></div>

@@ -1,11 +1,14 @@
 package store
 
 import (
+	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 
@@ -33,6 +36,9 @@ const (
 	MaxFiles = 10
 	maxNodes = 8
 	maxBody  = 128 << 10 // fits the longest text and the most files, or a picture
+	// maxKeys is the same for a new key. It has a copy for each device, and still fits into a
+	// payload with what goes along, see Word.
+	maxKeys = 330 << 10
 )
 
 // Entry is one thing a member did. Entries are never changed or removed, and a
@@ -41,8 +47,11 @@ const (
 type Entry struct {
 	// ID is a hash of the entry itself, so nobody can reuse or hijack the id of
 	// someone else's message.
-	ID     string `json:"-"`
-	Author string `json:"author"`
+	ID string `json:"-"`
+	// Device wrote it, and signs it. Author is the person that it belongs to, which can turn
+	// out later. So that isn't signed, see devices.go.
+	Device string `json:"author"`
+	Author string `json:"-"`
 	SentAt int64  `json:"at"`
 	Kind   string `json:"kind"`
 
@@ -52,7 +61,7 @@ type Entry struct {
 	Target  string `json:"target,omitempty"`  // edit, delete, react; the quoted message for text
 	Emote   string `json:"emote,omitempty"`   // react
 	Off     bool   `json:"off,omitempty"`     // react: withdrawn, channel: deleted
-	Type    string `json:"type,omitempty"`    // channel: "text" or "voice"; profile, part: which part
+	Type    string `json:"type,omitempty"`    // channel: "text", "voice" or what later versions have; profile, part: which part
 	Files   []File `json:"files,omitempty"`   // text; profile, part: the moving version of a picture
 	Data    []byte `json:"data,omitempty"`    // profile, part: a picture
 	// Nodes is where the server is from now on, as [token@]host:port. So far it is
@@ -62,6 +71,39 @@ type Entry struct {
 	Order []string `json:"order,omitempty"`
 	// Key is the server's new key, see key.go.
 	Key *KeyChange `json:"key,omitempty"`
+	// Seal is what others seal things for this device with (identity.SealKey), and Devices
+	// whose it is, if they have several. Both are for PartDevice.
+	Seal    []byte         `json:"seal,omitempty"`
+	Devices *identity.List `json:"devices,omitempty"`
+
+	// Sum is the hash of the entry's content, if it has one. Gone means that we don't have
+	// that any more.
+	Sum  []byte `json:"sum,omitempty"`
+	Gone bool   `json:"-"`
+}
+
+// content is what an entry says. Only its hash is signed, so everyone can drop it and still
+// have the entry, see Sweep. Up to 0.8, entries had these fields themselves.
+type content struct {
+	Salt    []byte            `json:"salt,omitempty"` // or a short text could be guessed from the hash
+	Text    string            `json:"text,omitempty"`
+	Files   []File            `json:"files,omitempty"`
+	Data    []byte            `json:"data,omitempty"`
+	Seal    []byte            `json:"seal,omitempty"`
+	Devices *identity.List    `json:"devices,omitempty"`
+	Copies  map[string][]byte `json:"copies,omitempty"`
+}
+
+// swap puts another content into an entry, and returns the one that it had.
+func (e *Entry) swap(c content) content {
+	old := content{Text: e.Text, Files: e.Files, Data: e.Data, Seal: e.Seal, Devices: e.Devices}
+	e.Text, e.Files, e.Data, e.Seal, e.Devices = c.Text, c.Files, c.Data, c.Seal, c.Devices
+	if e.Key != nil {
+		key := *e.Key
+		old.Copies, key.Copies = key.Copies, c.Copies
+		e.Key = &key
+	}
+	return old
 }
 
 // Signed is an entry as it travels: the exact bytes that were signed, so any
@@ -69,19 +111,54 @@ type Entry struct {
 type Signed struct {
 	Body []byte `json:"b"`
 	Sig  []byte `json:"s"`
+	// Content belongs to Entry.Sum. It is missing if nobody needs it any more.
+	Content []byte `json:"c,omitempty"`
 }
+
+func (s Signed) Size() int { return len(s.Body) + len(s.Sig) + len(s.Content) }
 
 const entryContext = "sept-entry-v1"
 
-func sign(id *identity.Identity, server string, e Entry) (Signed, error) {
-	body, err := json.Marshal(e)
-	if err == nil && len(body) > maxBody { // everything else has limits of its own
-		err = errors.New("there are too many people in this server for that")
+func (e Entry) fits(s Signed) bool {
+	size := len(s.Body) + len(s.Content)
+	return size <= maxBody || e.Kind == KindKey && size <= maxKeys
+}
+
+func sign(id *identity.Identity, server string, e Entry) (s Signed, err error) {
+	c := e.swap(content{})
+	if !reflect.DeepEqual(c, content{}) {
+		c.Salt = make([]byte, 16)
+		rand.Read(c.Salt)
+		if s.Content, err = json.Marshal(c); err != nil {
+			return Signed{}, err
+		}
+		sum := sha256.Sum256(s.Content)
+		e.Sum = sum[:]
 	}
-	if err != nil {
+	if s.Body, err = json.Marshal(e); err != nil {
 		return Signed{}, err
 	}
-	return Signed{Body: body, Sig: id.Sign(entryContext, []byte(server), body)}, nil
+	if !e.fits(s) { // everything else has limits of its own
+		return Signed{}, errors.New("there are too many people in this server for that")
+	}
+	s.Sig = id.Sign(entryContext, []byte(server), s.Body)
+	return s, nil
+}
+
+// parse reads an entry without checking who signed it.
+func parse(s Signed) (e Entry, err error) {
+	if err := json.Unmarshal(s.Body, &e); err != nil || len(e.Sum) == 0 {
+		return e, err
+	}
+	var c content
+	if e.Gone = len(s.Content) == 0; !e.Gone {
+		if sum := sha256.Sum256(s.Content); !bytes.Equal(sum[:], e.Sum) {
+			return e, errors.New("that isn't its content")
+		}
+		err = json.Unmarshal(s.Content, &c)
+	}
+	e.swap(c)
+	return e, err
 }
 
 // ID returns the id of the entry without checking anything about it.
@@ -92,14 +169,17 @@ func (s Signed) ID(server string) string {
 
 // open verifies a signed entry and checks that its contents make sense.
 func open(server string, s Signed) (Entry, error) {
-	if len(s.Body) > maxBody {
-		return Entry{}, errors.New("entry too large")
-	}
-	var e Entry
-	if err := json.Unmarshal(s.Body, &e); err != nil {
+	e, err := parse(s)
+	if err != nil {
 		return Entry{}, fmt.Errorf("malformed entry: %w", err)
 	}
-	if !identity.Verify(e.Author, entryContext, s.Sig, []byte(server), s.Body) {
+	if !e.fits(s) {
+		return Entry{}, errors.New("entry too large")
+	}
+	if !bytes.Contains(s.Body, []byte(`"kind":"`+e.Kind+`"`)) { // the database looks for it like that, see whose
+		return Entry{}, errors.New("odd entry")
+	}
+	if !identity.Verify(e.Device, entryContext, s.Sig, []byte(server), s.Body) {
 		return Entry{}, errors.New("bad signature")
 	}
 	e.ID = s.ID(server)
@@ -118,16 +198,11 @@ func (e Entry) validate() error {
 		if e.Channel == "" || len(e.Channel) > 64 || len(e.Target) > 64 {
 			return errors.New("bad channel or quote")
 		}
-		if len(e.Files) == 0 {
+		if len(e.Files) == 0 && !e.Gone {
 			return validText(e.Text)
 		}
-		if len(e.Files) > MaxFiles {
-			return fmt.Errorf("a message can have at most %d files", MaxFiles)
-		}
-		for _, f := range e.Files {
-			if err := f.Check(); err != nil {
-				return err
-			}
+		if err := validFiles(e.Files); err != nil {
+			return err
 		}
 		return validLength(e.Text)
 	case KindEdit:
@@ -143,7 +218,7 @@ func (e Entry) validate() error {
 		}
 		return validTarget(e.Target)
 	case KindChannel:
-		if e.Channel == "" || len(e.Channel) > 64 || (e.Type != "text" && e.Type != "voice") {
+		if e.Channel == "" || len(e.Channel) > 64 || len(e.Type) > 64 {
 			return errors.New("bad channel")
 		}
 		return validName(e.Name)
@@ -160,11 +235,8 @@ func (e Entry) validate() error {
 			}
 		}
 	case KindKey:
-		if e.Key == nil || e.Key.N < 1 {
+		if e.Key == nil || e.Key.N < 1 || int64(e.Key.N) > e.SentAt || e.Key.At != e.SentAt {
 			return errors.New("bad key")
-		}
-		if _, self := e.Key.Removed[e.Author]; self {
-			return errors.New("the owner can't be removed")
 		}
 	case KindProfile:
 		if e.Type == PartPicture || e.Type == PartBackground {
@@ -178,6 +250,9 @@ func (e Entry) validate() error {
 		if len(e.Data) > 0 || len(e.Files) > 0 {
 			return errors.New("only pictures can carry data")
 		}
+		if len(e.Seal) > maxSeal {
+			return errors.New("bad seal")
+		}
 		if e.Type == PartAbout {
 			return validAbout(e.Text)
 		}
@@ -186,6 +261,18 @@ func (e Entry) validate() error {
 	}
 	// Unknown kinds are kept and passed on, so newer versions of the app can
 	// add features without older ones breaking the log.
+	return nil
+}
+
+func validFiles(files []File) error {
+	if len(files) > MaxFiles {
+		return fmt.Errorf("a message can have at most %d files", MaxFiles)
+	}
+	for _, f := range files {
+		if err := f.Check(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

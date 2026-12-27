@@ -27,8 +27,7 @@ import (
 
 // Files are sealed with a key of their own and stored on the node in pieces.
 // The key and the hashes of the pieces are in the message. A file that was sent
-// or looked at stays on this device, under files/{server}/{id}. People who are
-// connected directly get it from there, see askNear.
+// or looked at stays on this device, under files/{server}/{id}.
 
 const (
 	// unfinished marks files that aren't complete yet.
@@ -133,34 +132,30 @@ func (a *App) NewFile(server, name, kind string, size int64, width, height int) 
 	}
 	a.mu.Lock()
 	s, err := a.server(server)
-	var online bool
-	var at room // empty if the node is gone, see catchUp
-	if err == nil && s.waits() {
+	var at room // empty for notes, which keep their files here
+	switch {
+	case err != nil:
+	case s.waits():
 		err = errors.New("accept the request before you send files")
-	}
-	if err == nil {
-		online = s.reachable() || a.notes(s) // notes keep their files here
-		if s.caughtUp {
-			at = s.room()
-		}
+	case s.caughtUp:
+		at = s.room()
+	case !a.alone(s):
+		err = errors.New("files can only be sent while you're connected")
 	}
 	a.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	if !online {
-		return "", errors.New("files can only be sent while you're connected")
-	}
 	return a.newUpload(server, at, name, kind, size, width, height)
 }
 
-// canWait tells whether files don't have to be in a room. Either its node is gone and
-// there is someone near who can get them from us, or the server isn't there any more.
+// canWait tells whether files don't have to be in a room, because the server isn't there
+// any more. They go to the next one, see catchUp.
 func (a *App) canWait(server string, at room) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.servers[server]
-	return s != nil && (s.room() != at || (!s.caughtUp && len(s.near) > 0))
+	return s != nil && s.room() != at
 }
 
 // allIn tells whether a room has all of these uploads.
@@ -329,8 +324,7 @@ func (a *App) FetchFile(server, message string, n int) error {
 	return a.fetch(server, f, path)
 }
 
-// fetch gets a file from someone in a server or its node, unless it is at path
-// already.
+// fetch gets a file from a server's node, unless it is at path already.
 func (a *App) fetch(server string, f store.File, path string) error {
 	if err := f.Check(); err != nil {
 		return err // such as fewer hashes than pieces, which nothing below expects
@@ -375,8 +369,7 @@ func (a *App) fetchFile(server string, f store.File, path string) (err error) {
 	if err != nil {
 		return err
 	}
-	place, sources := filepath.Base(filepath.Dir(path)), a.nearSources(s)
-	out, err := a.files.create(place)
+	out, err := a.files.create(filepath.Base(filepath.Dir(path)))
 	if err != nil {
 		return err
 	}
@@ -398,15 +391,11 @@ func (a *App) fetchFile(server string, f store.File, path string) (err error) {
 				if n >= store.Pieces(f.Size) {
 					return
 				}
-				sealed := askNear(ctx, sources, server, place, f, n)
-				if sealed == nil {
-					var err error
-					if sealed, err = at.conn.Get(ctx, at.id, f.PieceID(n)); err != nil {
-						cancel(err)
-						return
-					}
+				sealed, err := at.conn.Get(ctx, at.id, f.PieceID(n))
+				if err == nil {
+					err = writePiece(sealed, f, n, out)
 				}
-				if err := writePiece(sealed, f, n, out); err != nil {
+				if err != nil {
 					cancel(err)
 					return
 				}
@@ -555,7 +544,7 @@ func (a *App) forget(s *server, message, author string) {
 				slog.Warn("remove file", "error", err)
 			}
 		}
-		if author != a.id.Key() {
+		if author != a.store.Me() {
 			continue
 		}
 		a.running.Go(func() {
@@ -571,7 +560,6 @@ func (a *App) forget(s *server, message, author string) {
 
 var (
 	servable        = regexp.MustCompile(`^/files/(moving|[A-Za-z0-9_-]{16,64})/([A-Za-z0-9_-]{43})$`)
-	fileID          = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 	servablePicture = regexp.MustCompile(`^/pictures/([A-Za-z0-9_-]{43})$`)
 )
 

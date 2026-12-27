@@ -26,7 +26,7 @@ export function cameraQuality(id: string, views: string[], people: number): Qual
   return people > 4 ? "medium" : "large";
 }
 
-/** Our place for a microphone, a screen or a camera, whichever ways it goes to the others. */
+/** Our place for a microphone, a screen or a camera. */
 export interface Slot {
   /** The share's id. */
   readonly id: string;
@@ -38,11 +38,11 @@ export interface Slot {
   video: MediaStreamTrack | null;
   audio: MediaStreamTrack | null;
   quality: Quality | null;
-  /** Where it goes to the node. */
-  node: Line | null;
+  /** Null until something was published in it. */
+  line: Line | null;
 }
 
-/** The part of a connection that carries one share. Microphones have no video. */
+/** The part of the connection that carries one share. Microphones have no video. */
 export interface Line {
   video: RTCRtpTransceiver | null;
   audio: RTCRtpTransceiver;
@@ -59,7 +59,7 @@ export interface Incoming {
 export function newSlot(kind: Slot["kind"]): Slot {
   const stream = new MediaStream();
   const { id } = stream;
-  return { id, kind, stream, busy: false, video: null, audio: null, quality: null, node: null };
+  return { id, kind, stream, busy: false, video: null, audio: null, quality: null, line: null };
 }
 
 /** Sends what is in a slot over a line, or nothing. */
@@ -125,17 +125,13 @@ const SOUND = {
 /**
  * Changes a description so that it asks for better sound. The other side's says how
  * we send, and our own whether we play in stereo. `kindOf` gets the id of a section
- * for sound, and how many come before it.
+ * for sound.
  */
-export function tuneSound(
-  sdp: string,
-  kindOf: (mid: string | undefined, index: number) => keyof typeof SOUND,
-) {
-  let index = 0;
+export function tuneSound(sdp: string, kindOf: (mid?: string) => keyof typeof SOUND) {
   const sections = sdp.split(/^(?=m=)/m).map((section) => {
     const opus = /^a=rtpmap:(\d+) opus\//im.exec(section)?.[1];
     if (!section.startsWith("m=audio") || !opus) return section;
-    const wanted = SOUND[kindOf(/^a=mid:(\S+)/m.exec(section)?.[1], index++)];
+    const wanted = SOUND[kindOf(/^a=mid:(\S+)/m.exec(section)?.[1])];
     return section.replace(new RegExp(`^(a=fmtp:${opus} )(.*)`, "m"), (_, start, now: string) => {
       const rest = now.split(";").filter((p) => !/^\s*(stereo|maxaveragebitrate)=/.test(p));
       return start + [...rest, ...wanted].join(";");

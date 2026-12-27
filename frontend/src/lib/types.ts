@@ -2,7 +2,8 @@
  * The contract between the UI and the rest of the app.
  *
  * Data shapes mirror the JSON produced by internal/app in Go. `key` is always a
- * member's public key and is the only stable identity: names can repeat.
+ * person's: the public key of their first device. It is the only stable identity, as
+ * names can repeat. `device` is the public key of the one they use.
  */
 
 export type ChannelKind = "text" | "voice";
@@ -18,8 +19,20 @@ export interface Profile {
 
 export interface Me {
   key: string;
+  device: string;
   name: string;
   profile: Profile;
+  /** All of ours that are in use, the first one first. */
+  devices: Device[];
+  /** Another one of ours removed this one, which can't do anything any more. */
+  removed: boolean;
+}
+
+export interface Device {
+  key: string;
+  name: string;
+  /** The one that added it, or "" for the first. */
+  by: string;
 }
 
 export interface Channel {
@@ -36,8 +49,6 @@ export interface Member {
   profile: Profile;
   online: boolean;
   owner: boolean;
-  /** True while we are connected to them without the node in between. */
-  direct: boolean;
 }
 
 /** One published microphone, screen or camera. `id` is what you pass to `watch`. */
@@ -52,6 +63,7 @@ export interface Participant {
   /** Unique per connection; `key` identifies the person. */
   session: string;
   key: string;
+  device: string;
   muted: boolean;
   deafened: boolean;
   shares: Share[];
@@ -81,14 +93,10 @@ export interface Server {
   icon: string;
   /** True when we created it, and so may rename it, move it and manage channels. */
   owner: boolean;
-  /** True while connected to the node, or directly to at least one member. */
-  online: boolean;
   /** True while connected to the node. */
-  nodeUp: boolean;
+  online: boolean;
   /** Why the node doesn't let us in, or "". */
   refused: string;
-  /** False while the node is too old to carry cameras. */
-  cameras: boolean;
   /** Why we aren't in it any more: the owner removed us, or gave it a new key that we didn't get. */
   out: "" | "removed" | "key";
   channels: Channel[];
@@ -102,8 +110,6 @@ export interface State {
   /** Null until the user has picked a name. */
   me: Me | null;
   servers: Server[];
-  /** Whether we connect directly to members who allow that too. */
-  direct: boolean;
   /** Addresses of our own nodes, without access tokens. New servers go on the first that works. */
   nodes: string[];
   /** Sept's nodes, for everyone. New servers go there if none of ours works. */
@@ -203,6 +209,11 @@ export interface Events {
     request: boolean;
   };
   typing: { server: string; channel: string; key: string };
+  /**
+   * How adding a device goes on. `asks` is what someone has to agree to: the name of the new
+   * device, or on that one, who it becomes. In the end it's `done`, or there is a `reason`.
+   */
+  link: { asks: string; done: boolean; reason: string };
   /** How many bytes of a file have been fetched so far. */
   file: { id: string; done: number };
   update: UpdateStatus;
@@ -218,14 +229,24 @@ export interface Backend {
   getState(): Promise<State>;
   setName(name: string): Promise<void>;
   setAbout(text: string): Promise<void>;
-  /** Connecting directly shows your IP address to the members of your servers. */
-  setDirect(on: boolean): Promise<void>;
   /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the picture. */
   setPicture(part: "picture" | "background", picture: Blob | null, gif?: File): Promise<void>;
   /** Where to show a picture of a profile from. */
   pictureUrl(id: string): string;
   /** Gets a GIF, which can take a while, and returns an address that stays valid. */
   fetchGif(id: string): Promise<string>;
+
+  /** Returns a code that adds a device to ours. It works for ten minutes. */
+  offerLink(): Promise<string>;
+  /** Makes this device one of those of whoever shows the code. It has to be new. */
+  linkTo(code: string): Promise<void>;
+  /** Agrees to what the other device `asks`. */
+  acceptLink(): Promise<void>;
+  cancelLink(): Promise<void>;
+  /** By their keys. What was written on them stays. */
+  removeDevices(devices: string[]): Promise<void>;
+  /** Deletes everything on this device, and opens Sept again as if it was new. */
+  erase(): Promise<void>;
 
   /** `address` is host[:port] or token@host[:port]. Fails if the node can't be used. */
   addNode(address: string): Promise<void>;
@@ -333,7 +354,7 @@ export interface AudioSettings {
 }
 
 export interface CallStats {
-  /** Round trip in ms, to the node or else to whoever is furthest away. */
+  /** Round trip to the node, in ms. */
   rtt: number;
   /** In kbit/s. */
   up: number;
@@ -368,10 +389,6 @@ export interface CallEngine {
   /** Whether our camera is on, or about to be. */
   readonly camera: boolean;
   readonly stats: CallStats;
-  /** Whether sound and video go straight from person to person, without the node. */
-  readonly direct: boolean;
-  /** Moves the call to the node before direct connections are turned off, so nobody misses a word. */
-  leaveDirect(turnOff: () => Promise<void>): Promise<void>;
 
   join(server: string, channel: string): Promise<void>;
   leave(): Promise<void>;

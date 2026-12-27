@@ -2,6 +2,7 @@ package invite
 
 import (
 	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -90,6 +91,11 @@ func TestInvite(t *testing.T) {
 	if _, err := Parse(strings.TrimPrefix(in.String(), "sept://")); err == nil {
 		t.Error("accepted something that isn't an invite link")
 	}
+	// Someone with a later version may give us one that has something else in it.
+	newer := prefix + base64.RawURLEncoding.EncodeToString([]byte(`{"v":99,"s":{"no":"secret"}}`))
+	if _, err := Parse(newer); err != ErrNewer {
+		t.Errorf("an invite that needs a newer version: %v", err)
+	}
 }
 
 func TestKeys(t *testing.T) {
@@ -121,21 +127,14 @@ func TestKeys(t *testing.T) {
 	}
 }
 
-func TestPair(t *testing.T) {
-	agreed := NewSecret()
-	ab, ba := Pair(agreed, "alice", "bob"), Pair(agreed, "bob", "alice")
-	if !bytes.Equal(ab, ba) || len(ab) != secretSize {
-		t.Fatal("the order of the two changes the secret")
-	}
-	if bytes.Equal(ab, Pair(agreed, "alice", "carol")) || bytes.Equal(ab, Pair(NewSecret(), "alice", "bob")) {
-		t.Error("different people or agreements give the same secret")
-	}
-	keys, err := Derive(ab, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _ := Derive(Pair(agreed, "alice", "carol"), "")
-	if keys.Knock() == other.Knock() || keys.Knock() == keys.Room() {
-		t.Error("knocks don't tell chats apart")
+// Everyone has to take the same of two keys, also if they are from the same moment.
+func TestWhichKeyCounts(t *testing.T) {
+	inOrder := []Key{{N: 1, At: 7, Sig: []byte("b")}, {N: 1, At: 5, Sig: []byte("a")}, {N: 1, At: 5, Sig: []byte("b")}, {N: 2, At: 9}}
+	for i, k := range inOrder {
+		for j, other := range inOrder {
+			if k.Replaces(other) != (i > j) {
+				t.Errorf("%+v replaces %+v: %v", k, other, i <= j)
+			}
+		}
 	}
 }

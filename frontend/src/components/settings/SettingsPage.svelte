@@ -1,20 +1,15 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { keyLabel } from "../../lib/platform";
-  import { backend, call } from "../../lib/services";
   import { settingsPages } from "../../lib/settings";
   import { localShortcuts, shortcuts } from "../../lib/shortcuts";
   import Header from "../Header.svelte";
   import IconButton from "../ui/IconButton.svelte";
-  import Toggle from "../ui/Toggle.svelte";
   import AudioSettings from "./AudioSettings.svelte";
   import NotificationSettings from "./NotificationSettings.svelte";
   import NodeSettings from "./NodeSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
-
-  const setDirect = (on: boolean) =>
-    on ? backend.setDirect(true) : call.leaveDirect(() => backend.setDirect(false));
 
   const close = () => app.showTab("servers");
 
@@ -37,12 +32,6 @@
       {:else if app.section === "audio"}
         <AudioSettings />
       {:else if app.section === "connection"}
-        <Toggle
-          label="Connect directly when possible"
-          hint="People in your servers can see your IP address."
-          checked={app.snapshot?.direct ?? false}
-          onchange={(on) => app.attempt("Couldn't change the setting", () => setDirect(on))}
-        />
         <NodeSettings />
       {:else if app.section === "notifications"}
         <NotificationSettings />

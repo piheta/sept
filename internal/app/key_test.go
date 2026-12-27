@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/piheta/sept/internal/client"
-	"github.com/piheta/sept/internal/direct"
 	"github.com/piheta/sept/internal/invite"
 	"github.com/piheta/sept/internal/proto"
 	"github.com/piheta/sept/internal/sfu"
@@ -25,23 +24,30 @@ import (
 )
 
 // den puts people in a server on a node. It belongs to the first of them, who knows
-// the others.
+// the others and what to seal things for them with.
 func den(t *testing.T, n *testNode, people ...*testApp) string {
 	t.Helper()
 	owner := people[0]
 	server := must(owner.CreateServer("Den", n.addr))(t)
 	for _, a := range people[1:] {
 		joinBy(t, owner, a, server)
-		eventually(t, "the owner knows them", func() bool { return owner.knows(server, a) })
+		eventually(t, "the owner knows them", func() bool {
+			return owner.knows(server, a) && a.state(server).Online && level(server, owner, a)
+		})
 	}
 	return server
+}
+
+// level tells whether two people have the same entries of a server.
+func level(server string, a, b *testApp) bool {
+	return bytes.Equal(must(a.store.Digest(server))(a.t), must(b.store.Digest(server))(b.t))
 }
 
 // newKey gives a server a new key, which someone who was removed before doesn't get
 // either.
 func (a *testApp) newKey(server string, without ...*testApp) {
 	a.t.Helper()
-	eventually(a.t, "connected", func() bool { return a.state(server).NodeUp })
+	eventually(a.t, "connected", func() bool { return a.state(server).Online })
 	var keys []string
 	for _, m := range a.state(server).Removed {
 		keys = append(keys, m.Key)
@@ -62,8 +68,10 @@ func (a *testApp) keyOf(server string) invite.Key {
 // together tells whether people are all connected, with the nth key after the first.
 func together(server string, n int, people ...*testApp) bool {
 	for _, a := range people {
-		key := a.keyOf(server)
-		if key.N != n || !bytes.Equal(key.Secret, people[0].keyOf(server).Secret) || !a.state(server).NodeUp {
+		if !a.state(server).Online {
+			return false
+		}
+		if key := a.keyOf(server); key.N != n || !bytes.Equal(key.Secret, people[0].keyOf(server).Secret) {
 			return false
 		}
 	}
@@ -89,7 +97,7 @@ func (a *testApp) another() *testApp {
 // dated signs an entry with any date, as a changed app could.
 func (a *testApp) dated(server string, at time.Time, e store.Entry) store.Signed {
 	a.t.Helper()
-	e.Author, e.SentAt = a.id.Key(), at.UnixMilli()
+	e.Device, e.SentAt = a.id.Key(), at.UnixMilli()
 	body := must(json.Marshal(e))(a.t)
 	return store.Signed{Body: body, Sig: a.id.Sign("sept-entry-v1", []byte(server), body)}
 }
@@ -110,13 +118,18 @@ type lurker struct {
 func (a *testApp) lurk(node *testNode, inv string) *lurker {
 	a.t.Helper()
 	to := must(invite.Parse(inv))(a.t)
-	secret := to.Secret
+	v := store.Server{ID: to.Server(""), Owner: to.Owner, Key: invite.Key{Secret: to.Secret}}
 	if to.Key != nil {
-		secret = to.Key.Secret
+		v.Key = *to.Key
 	}
-	l := &lurker{keys: must(invite.Derive(secret, to.Owner))(a.t)}
+	return a.lurkIn(node, v)
+}
+
+func (a *testApp) lurkIn(node *testNode, v store.Server) *lurker {
+	a.t.Helper()
+	l := &lurker{keys: must(keysOf(v))(a.t)}
 	l.Conn = &client.Conn{Address: node.addr, ID: a.id, OnOffline: func() {}, OnFrame: l.note, OnOnline: func(proto.Ready) {
-		me, _ := json.Marshal(profile{Name: "Mallory", Sig: a.id.Sign(profileContext, []byte(to.Server()), []byte("Mallory"))})
+		me, _ := json.Marshal(a.profile(&server{Server: v}, "Mallory"))
 		l.Send(proto.TJoin, proto.Join{Room: l.keys.Room(), Profile: l.keys.Seal(me)})
 	}}
 	ctx, cancel := context.WithCancel(a.t.Context())
@@ -167,8 +180,9 @@ func (l *lurker) texts() (out []string) {
 	defer l.mu.Unlock()
 	for _, p := range l.packets {
 		for _, signed := range p.Entries {
-			var e store.Entry
+			var e store.Entry // the text is in one or the other
 			if json.Unmarshal(signed.Body, &e) == nil && e.Kind == store.KindText {
+				json.Unmarshal(signed.Content, &e)
 				out = append(out, e.Text)
 			}
 		}
@@ -187,9 +201,8 @@ func (l *lurker) say(p packet) {
 	l.Send(proto.TSend, proto.Send{Room: l.keys.Room(), Data: seal(l.keys, p), Keep: true})
 }
 
-// ask asks someone for all they have as soon as they come, and offers them a direct
-// connection.
-func (l *lurker) ask(server, key string, offer direct.Signal) {
+// ask asks someone for all they have as soon as they come.
+func (l *lurker) ask(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	asked := map[string]bool{}
@@ -204,8 +217,7 @@ func (l *lurker) ask(server, key string, offer direct.Signal) {
 			for _, m := range d.Members {
 				if m.Key == key && !asked[m.Session] {
 					asked[m.Session] = true
-					signal := offer.Sign(l.ID, server)
-					tell(m.Session, packet{Digest: bytes.Repeat([]byte{1}, store.DigestSize), Signal: &signal})
+					tell(m.Session, packet{Digest: bytes.Repeat([]byte{1}, store.DigestSize)})
 				}
 			}
 		case proto.TMessage:
@@ -217,6 +229,36 @@ func (l *lurker) ask(server, key string, offer direct.Signal) {
 			}
 		}
 	}
+}
+
+// Everyone in a room gets the others' profiles from the node. That doesn't let anyone pass
+// for them.
+func TestSomeoneElsesProfile(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
+	server := den(t, n, alice, bob, mallory)
+	spy, key, taken := mallory.lurk(n, must(alice.Invite(server))(t)), alice.id.Key(), make(chan struct{})
+	spy.mu.Lock()
+	spy.also = func(f proto.Frame) {
+		var d proto.Members
+		json.Unmarshal(f.Data, &d)
+		for _, m := range d.Members {
+			if m.Key == key {
+				spy.also = nil
+				spy.Send(proto.TJoin, proto.Join{Room: spy.keys.Room(), Profile: m.Profile})
+				close(taken)
+				return
+			}
+		}
+	}
+	spy.mu.Unlock()
+	alice.locked(func() { alice.enter(alice.servers[server]) }) // the node tells everyone again
+	<-taken
+	alice.shutdown()
+	online := func(key string) bool {
+		return slices.ContainsFunc(bob.state(server).Members, func(m Member) bool { return m.Key == key && m.Online })
+	}
+	eventually(t, "Bob sees her go", func() bool { return !online(key) && online(mallory.id.Key()) })
 }
 
 // Bob is online when Alice removes Mallory, and Carol comes back later.
@@ -238,7 +280,7 @@ func TestRemovingSomeone(t *testing.T) {
 	mallory.fetched(server)
 	// What Mallory has elsewhere has to stay.
 	other := den(t, n, mallory)
-	eventually(t, "connected", func() bool { return mallory.state(other).NodeUp })
+	eventually(t, "connected", func() bool { return mallory.state(other).Online })
 	mallory.sendFile(other, []byte("nobody else's business"))
 	chat := must(mallory.OpenChat(bob.id.Key()))(t)
 	mallory.write(chat, "between us")
@@ -255,7 +297,7 @@ func TestRemovingSomeone(t *testing.T) {
 	alice.newKey(server, mallory)
 	eventually(t, "Alice and Bob go on with the new key", func() bool { return together(server, 1, alice, bob) })
 	eventually(t, "Mallory's app stops", func() bool { return mallory.state(server).Out == "removed" })
-	if s := mallory.state(server); s.Online || s.NodeUp || s.Asks != "" {
+	if s := mallory.state(server); s.Online || s.Asks != "" {
 		t.Errorf("Mallory is still connected: %+v", s)
 	}
 	if s := mallory.state(server); s.Name != "Den" || len(s.Channels)+len(s.Members) > 0 || mallory.entries(server) > 0 {
@@ -337,17 +379,12 @@ func TestRemovingSomeone(t *testing.T) {
 	if dave.knows(server, mallory) {
 		t.Error("Mallory counts as a member")
 	}
-	var wanted string
-	mallory.locked(func() {
-		keys, _, _ := mallory.pair(dave.id.Key())
-		wanted = keys.Room()
-		spy.say(packet{Knock: &chatKnock{Tag: keys.Knock(), Data: keys.Seal([]byte(`{"node":"` + n.addr + `"}`))}})
-	})
+	spy.say(mallory.knock(dave, n.addr))
 	spy.say(packet{Typing: "general"})
 	eventually(t, "Dave has read both", func() bool {
 		return dave.saw(func(e any) bool { v, ok := e.(TypingEvent); return ok && v.Key == mallory.id.Key() })
 	})
-	if dave.state(wanted).ID != "" {
+	if len(dave.chats()) > 0 {
 		t.Error("Mallory can ask Dave for a chat")
 	}
 }
@@ -390,22 +427,16 @@ func TestLeakedInvite(t *testing.T) {
 }
 
 // The owner has to know about everyone, and about a change by another copy of their
-// app, so making one takes a connection. And nobody may stay behind with an old app.
+// app, so making one takes a connection.
 func TestNewKeyWithoutNode(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
 	server := den(t, n, alice, bob)
-	refuses := func(why string) {
-		t.Helper()
-		if err := alice.NewKey(server, []string{bob.id.Key()}); err == nil || !strings.Contains(err.Error(), why) || alice.keyOf(server).N != 0 {
-			t.Errorf("want an error with %q: %v, %+v", why, err, alice.keyOf(server))
-		}
-	}
-	alice.locked(func() { alice.servers[server].link.version = 0 })
-	refuses("too old")
 	n.stop()
-	eventually(t, "the node is gone", func() bool { return !alice.state(server).NodeUp })
-	refuses("connected")
+	eventually(t, "the node is gone", func() bool { return !alice.state(server).Online })
+	if err := alice.NewKey(server, []string{bob.id.Key()}); err == nil || !strings.Contains(err.Error(), "connected") || alice.keyOf(server).N != 0 {
+		t.Errorf("%v, %+v", err, alice.keyOf(server))
+	}
 }
 
 // Someone who was removed goes on using the old room, with an app that signs any date,
@@ -580,7 +611,7 @@ func TestDeletedWord(t *testing.T) {
 	carol.start()
 	carol.say(server, "anyone here?")
 	eventually(t, "only Mallory reads it", func() bool { return slices.Equal(spy.texts(), []string{"anyone here?"}) })
-	db := must(sql.Open("sqlite3", "file:"+filepath.Join(alice.dir, "sept.db")+"?_pragma=busy_timeout(10000)"))(t)
+	db := must(sql.Open("sqlite3", "file:"+filepath.Join(alice.dir, "sept-2.db")+"?_pragma=busy_timeout(10000)"))(t)
 	defer db.Close()
 	must(db.Exec(`UPDATE left_rooms SET told = told - ?`, 25*time.Hour.Milliseconds()))(t)
 	alice.moved <- struct{}{}
@@ -594,12 +625,8 @@ func TestDeletedWord(t *testing.T) {
 func TestAskingInTheOldRoom(t *testing.T) {
 	n := startNode(t, "")
 	alice, carol, mallory := startApp(t, "Alice"), startApp(t, "Carol"), startApp(t, "Mallory")
-	if mallory.id.Key() > carol.id.Key() {
-		mallory, carol = carol, mallory // because the lower key offers
-	}
 	server := den(t, n, alice, carol)
 	leaked := must(alice.Invite(server))(t)
-	carol.goDirect()
 	carol.say(server, "told in confidence")
 	eventually(t, "Alice has it", func() bool { return len(alice.texts(server)) == 1 && carol.sent(server) })
 	key := carol.id.Key()
@@ -614,19 +641,10 @@ func TestAskingInTheOldRoom(t *testing.T) {
 		must(db.Exec(`INSERT INTO payloads (n, room, at, data) SELECT min(n) - 1, room, at, randomblob(400000) FROM payloads WHERE room = ?`, server))(t)
 	}
 
-	ear := must(net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}))(t)
-	defer ear.Close()
 	spy := mallory.lurk(n, leaked)
-	spy.ask(server, key, direct.Signal{
-		Kind: direct.Offer, ID: "x", To: key, At: time.Now().UnixMilli(),
-		Params: direct.Params{User: "u", Pass: "p", Print: make([]byte, 32), Addrs: []string{ear.LocalAddr().String()}},
-	})
+	spy.ask(key)
 	carol.start()
 	eventually(t, "Carol comes along", func() bool { return carol.keyOf(server).N == 1 })
-	ear.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if _, _, err := ear.ReadFrom(make([]byte, 2000)); err == nil {
-		t.Error("Carol told Mallory where she is")
-	}
 	if got := spy.texts(); len(got) > 0 {
 		t.Errorf("Carol told Mallory %q", got)
 	}
@@ -684,7 +702,7 @@ func TestTwoNewKeysAtOnce(t *testing.T) {
 	alice.start()
 	other.start()
 	t.Cleanup(func() { other.App.Close() })
-	eventually(t, "both copies are there", func() bool { return alice.state(server).NodeUp && other.state(server).NodeUp })
+	eventually(t, "both copies are there", func() bool { return alice.state(server).Online && other.state(server).Online })
 	var both sync.WaitGroup
 	for _, a := range []*testApp{alice, other} {
 		both.Go(func() {
@@ -768,7 +786,7 @@ func TestBacklogOfOldRoom(t *testing.T) {
 	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
 	server := den(t, n, alice, bob)
 	n.stop()
-	eventually(t, "Bob is alone", func() bool { return !bob.state(server).NodeUp })
+	eventually(t, "Bob is alone", func() bool { return !bob.state(server).Online })
 	signed := must(alice.store.Append(server, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{}}))(t)
 	bob.locked(func() {
 		s := bob.servers[server]
@@ -855,9 +873,9 @@ func TestCallDuringNewKey(t *testing.T) {
 	told := func(a *testApp, kind string) bool {
 		return a.saw(func(e any) bool { c, ok := e.(CallEvent); return ok && c.Type == kind })
 	}
-	eventually(t, "Alice and Bob are told to start over", func() bool { return told(alice, "moved") && told(bob, "moved") })
+	eventually(t, "Alice and Bob are told to start over", func() bool { return told(alice, "lost") && told(bob, "lost") })
 	eventually(t, "Mallory's call ends", func() bool { return told(mallory, "ended") })
-	if told(mallory, "moved") || told(bob, "ended") || told(bob, "lost") {
+	if told(mallory, "lost") || told(bob, "ended") {
 		t.Error("the wrong ones were told")
 	}
 	eventually(t, "they go on", func() bool { return together(server, 1, alice, bob) })
@@ -872,78 +890,29 @@ func TestCallDuringNewKey(t *testing.T) {
 	}
 }
 
-// People who are connected directly hear it there too, and go on being connected.
-func TestNewKeyNearby(t *testing.T) {
+// Erin joined while Alice was away, for so long that the node has nothing from then. So
+// there is no copy of the new key for them.
+func TestWithoutCopyOfNewKey(t *testing.T) {
 	n := startNode(t, "")
-	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
-	server := den(t, n, alice, bob, mallory)
-	for _, a := range []*testApp{alice, bob, mallory} {
-		a.goDirect()
-	}
-	meet(t, server, alice, bob)
-	meet(t, server, alice, mallory)
-	meet(t, server, bob, mallory)
-	alice.newKey(server, mallory)
-	eventually(t, "they go on", func() bool { return together(server, 1, alice, bob) })
-	meet(t, server, alice, bob)
-	eventually(t, "Mallory is on their own", func() bool { return mallory.state(server).Out == "removed" && !mallory.state(server).Online })
-	n.stop()
-	eventually(t, "the node is gone", func() bool { return !alice.state(server).NodeUp && !bob.state(server).NodeUp })
-	alice.say(server, "without a node")
-	eventually(t, "Bob gets it", func() bool { return slices.Contains(bob.texts(server), "without a node") })
-
-	// Bob can lose the node and still hear of a new key, straight from Alice.
-	alice.locked(func() {
-		s := alice.servers[server]
-		s.fetch = &fetch{from: nearby + bob.id.Key(), asked: time.Now()}
-		if err := alice.relocate(s, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{}}); err != nil {
-			t.Error(err)
-		}
-		if s.fetch != nil {
-			t.Error("Alice waits for an answer from the old room")
-		}
-	})
-	alice.say(server, "once more")
-	eventually(t, "Bob gets that as well", func() bool { return slices.Contains(bob.texts(server), "once more") && bob.keyOf(server).N == 2 })
-}
-
-// Two people have no way to the node, and are only near Bob. Carol gets the new key
-// from him. Erin joined while Alice was away, so Alice has no copy for them.
-func TestNewKeyThroughSomeoneNear(t *testing.T) {
-	n := startNode(t, "")
-	alice, bob, carol, erin := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol"), startApp(t, "Erin")
-	server := den(t, n, alice, bob, carol)
+	alice, bob, erin := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Erin")
+	server := den(t, n, alice, bob)
 	bob.sendFile(server, []byte("welcome"))
-	eventually(t, "Alice has it", func() bool { return len(alice.texts(server)) == 1 })
+	eventually(t, "Alice has it", func() bool { return len(alice.texts(server)) == 1 && bob.sent(server) })
 	alice.shutdown()
 	joinBy(t, bob, erin, server)
-	for _, a := range []*testApp{bob, carol, erin} {
-		a.goDirect()
-	}
-	for _, a := range []*testApp{carol, erin} {
-		meet(t, server, bob, a)
-		eventually(t, "they have the history", func() bool { return len(a.texts(server)) == 1 })
-		a.locked(func() { // the connection to the node breaks, and doesn't come back
-			s := a.servers[server]
-			s.link.cancel()
-			a.away(s)
-		})
-	}
-	eventually(t, "only Bob is on the node", func() bool {
-		var gone bool
-		bob.locked(func() { gone = len(bob.servers[server].present) == 0 })
-		return gone
-	})
+	eventually(t, "Erin has the history", func() bool { return len(erin.texts(server)) == 1 && erin.sent(server) })
+	erin.shutdown()
+	bob.shutdown()
+	db := must(sql.Open("sqlite3", "file:"+filepath.Join(n.dir, "node.db")+"?_pragma=busy_timeout(10000)"))(t)
+	defer db.Close()
+	must(db.Exec(`DELETE FROM payloads`))(t)
 	alice.start()
 	alice.newKey(server)
+	bob.start()
 	eventually(t, "Bob has it", func() bool { return together(server, 1, alice, bob) })
-	eventually(t, "Carol has it from Bob", func() bool { return carol.keyOf(server).N == 1 && !carol.state(server).NodeUp })
-	meet(t, server, bob, carol)
-	bob.say(server, "hi Carol")
-	eventually(t, "and what Bob writes next", func() bool { return slices.Contains(carol.texts(server), "hi Carol") })
 
+	erin.start()
 	eventually(t, "Erin is out", func() bool { return erin.state(server).Out == "key" && !erin.state(server).Online })
-	eventually(t, "and not connected to anyone", func() bool { return !erin.linkedTo(bob) && !erin.linkedTo(carol) })
 	if got := erin.texts(server); !slices.Equal(got, []string{"a file"}) {
 		t.Errorf("Erin still has %q", got)
 	}
@@ -954,39 +923,5 @@ func TestNewKeyThroughSomeoneNear(t *testing.T) {
 		t.Errorf("Erin could write: %v", err)
 	}
 	must(erin.JoinServer(must(bob.Invite(server))(t)))(t)
-	eventually(t, "a new invite lets Erin in", func() bool { return together(server, 1, alice, bob, erin) && len(erin.texts(server)) == 2 })
-}
-
-// A direct connection tells someone where we are and when.
-func TestRemovedIsDisconnected(t *testing.T) {
-	n := startNode(t, "")
-	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
-	server, pub := den(t, n, alice, bob, mallory), den(t, n, bob, mallory)
-	for _, a := range []*testApp{alice, bob, mallory} {
-		a.goDirect()
-	}
-	meet(t, server, alice, bob)
-	meet(t, server, alice, mallory)
-	meet(t, pub, bob, mallory)
-	// Mallory's app may be changed, and not end anything itself. Here it stands still.
-	mallory.locked(func() {
-		alice.newKey(server, mallory)
-		eventually(t, "Alice has no connection to Mallory", func() bool { return !alice.linkedTo(mallory) })
-	})
-	eventually(t, "nor has Mallory to Alice", func() bool { return !mallory.linkedTo(alice) })
-	time.Sleep(2 * time.Second)
-	if alice.linkedTo(mallory) || mallory.linkedTo(alice) {
-		t.Error("they are connected again")
-	}
-	eventually(t, "Bob has the new key", func() bool { return together(server, 1, alice, bob) })
-	for _, a := range []*testApp{alice, bob} {
-		a.locked(func() {
-			if s := a.servers[server]; a.isMember(s, mallory.id.Key()) || s.near[mallory.id.Key()] != nil {
-				t.Error("Mallory still belongs to the server")
-			}
-		})
-	}
-	if !alice.linkedTo(bob) || !bob.linkedTo(mallory) {
-		t.Error("people who still share a server aren't connected any more")
-	}
+	eventually(t, "a new invite lets Erin in", func() bool { return together(server, 1, alice, bob, erin) })
 }

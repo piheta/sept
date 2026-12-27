@@ -45,27 +45,6 @@ test("a screen's sound arrives in stereo", async ({ world }) => {
   expect(await bob.bitrates()).toEqual([64]);
 });
 
-test("a direct call sounds the same", async ({ world }) => {
-  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
-  await world.server(ann, bob);
-  for (const person of [ann, bob]) await person.allowDirect();
-  await ann.join();
-  await bob.join();
-  // Two for the node, and one for Bob, which can take more than one try.
-  const connected = () =>
-    ann.page.evaluate(
-      () => window.connections.filter((c) => c.connectionState === "connected").length,
-    );
-  await expect.poll(connected).toBe(3);
-  await ann.share({ sound: true });
-  await bob.button("Watch").click();
-  await world.stopNode();
-  const onlyLeft = ([left, right]: [number, number]) => left > 0.05 && right < left / 10;
-  await expect.poll(async () => (await bob.loudness()).filter(onlyLeft).length).toBe(1);
-  await expect.poll(() => ann.hearing()).toBe(1);
-  await bob.sees(bob.page.getByLabel("Ann's screen", { exact: true }));
-});
-
 test("the others close up when someone with a camera leaves", async ({ world }) => {
   const [ann, bob, cat] = [
     await world.person("Ann"),
@@ -160,6 +139,22 @@ test("the app says so when nothing arrives any more", async ({ world }) => {
   await expect(bob.button(/Good connection/).first()).toBeVisible();
   bob.line!.loss = 1;
   await expect(bob.button(/Poor connection/).first()).toBeVisible({ timeout: 12_000 });
+});
+
+test("a call moves to the device where someone joins it last", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  const phone = await world.device(ann, "Ann's phone");
+  await ann.join();
+  await bob.join();
+  await expect.poll(() => bob.hearing()).toBe(1);
+
+  await phone.join();
+  await expect(ann.page.getByText("You're in the call on another device now.")).toBeVisible();
+  await expect(ann.button("Leave call")).toBeHidden();
+  await expect(bob.tile("Ann")).toHaveCount(1);
+  await expect.poll(() => bob.hearing()).toBe(1);
+  await expect.poll(() => phone.hearing()).toBe(1);
 });
 
 test("nobody gets into a call without encryption", async ({ world }) => {

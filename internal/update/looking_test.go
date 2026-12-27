@@ -153,6 +153,7 @@ func look(t *testing.T, latest string) *looking {
 		return quiet
 	}
 	l.Reopen = func() []string { return nil }
+	l.Works = func() {}
 	l.Quit = func() { l.set(func() { l.quits++ }) }
 	l.runs = func(version string) (string, error) { return version, nil }
 	before := runs
@@ -313,6 +314,9 @@ func TestVersionThatFails(t *testing.T) {
 		l.after(5*time.Hour, StageNone, "", "")
 		if l.now().Failed != "1.6.6" || l.files("1.6.6") != 1 {
 			t.Errorf("%+v after %v files", l.now(), l.files("1.6.6"))
+		}
+		if l.Refused(); l.now().Failed != "1.6.6" || l.files("1.6.6") != 1 {
+			t.Errorf("a node that refuses us makes it try again: %+v after %v files", l.now(), l.files("1.6.6"))
 		}
 		if err := l.Check(); err == nil || l.files("1.6.6") != 2 {
 			t.Errorf("a click doesn't try again: %v", err)

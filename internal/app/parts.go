@@ -46,7 +46,7 @@ func (a *App) SetServerIcon(id, data, gif string) error {
 // node has dropped it by now. Members see the still picture until it's there.
 // Expects a.mu.
 func (a *App) shareIcon(s *server) {
-	if s.Owner != a.id.Key() || !s.caughtUp {
+	if s.Owner != a.store.Me() || !s.caughtUp {
 		return
 	}
 	list, err := a.store.Moving()

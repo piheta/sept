@@ -28,7 +28,7 @@ func TestFromCallToCall(t *testing.T) {
 	away := must(alice.CreateServer("Away", other.addr))(t)
 	for _, server := range []string{den, attic, away} {
 		joinBy(t, alice, bob, server)
-		eventually(t, "both are on the node", func() bool { return alice.state(server).NodeUp && bob.state(server).NodeUp })
+		eventually(t, "both are on the node", func() bool { return alice.state(server).Online && bob.state(server).Online })
 	}
 	office := must(alice.SaveChannel(den, "", "Office", "voice"))(t)
 	lounge := func(server string) string {

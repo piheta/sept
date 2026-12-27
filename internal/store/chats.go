@@ -3,53 +3,76 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"time"
+	"math"
+
+	"github.com/piheta/sept/internal/identity"
+	"github.com/piheta/sept/internal/invite"
 )
 
-// A private chat is a server of two, whose secret both compute from their keys
-// (invite.Pair). Nobody owns it, so it has no name and only the one channel that
-// AddChat puts in, and it stays on the node where it started. The other person
-// learns about it from a knock in a server the two share.
+// A private chat is a server of two. Nobody owns it, so it has no name and only the one
+// channel that addPeer puts in, and nobody can be removed. Whoever starts it makes its first
+// key, and either can make the next one. The other person learns about it from a knock in a
+// server the two share.
 //
-// A chat with ourselves holds notes. It has no node, and what we write there
-// never leaves this device: Append doesn't mark it as unsent.
+// Up to 0.8, both computed its secret from the keys that they sign with. Such a chat keeps
+// its id, and gets a key as soon as the other person's app can read that, see Stale.
+//
+// A chat with ourselves holds notes. As long as we have one device, it has no node, and what we
+// write there never leaves that: append doesn't mark it as unsent. For more see own.go.
 
 // ChatChannel is the channel of every private chat.
 const ChatChannel = "chat"
 
-// AddChat stores a private chat with v.Peer, who is called name. Peer, Node,
-// Secret, Request and Knock are taken from v.
-func (s *Store) AddChat(v Server, name string) error {
-	me, err := s.Name()
-	if err != nil {
-		return err
-	}
-	if v.Peer == "" || v.Owner != "" {
-		return errors.New("not a private chat")
-	}
-	return s.tx(func(tx *sql.Tx) error {
-		// Everything in it counts as new, also what came before we knew about it.
-		res, err := tx.Exec(`INSERT OR IGNORE INTO servers (id, name, node, owner, secret, joined_at, peer, request, knock)
-			VALUES (?, '', ?, '', ?, 0, ?, ?, ?)`, v.ID, v.Node, v.Secret, v.Peer, v.Request, v.Knock)
-		if err != nil {
+// AddChat starts a private chat with someone on a node, and returns its id. They will hear
+// of it in the server knock.
+func (s *Store) AddChat(peer, node, knock string) (id string, err error) {
+	id = invite.Chat(s.Me(), peer)
+	return id, s.tx(func(tx *sql.Tx) error {
+		if err := s.addServer(tx, Server{ID: id, Node: node, Peer: peer, Knock: knock}); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrAlreadyJoined
-		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO members (server, key, name) VALUES (?1, ?2, ?3), (?1, ?4, ?5)`,
-			v.ID, s.id.Key(), me, v.Peer, name); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO channels (server, id, ord, name, kind, created) VALUES (?, ?, '', '', 'text', 0)`,
-			v.ID, ChatChannel); err != nil {
-			return err
-		}
-		if !v.Request {
-			_, err = tx.Exec(`DELETE FROM declined WHERE key = ?`, v.Peer)
-		}
+		_, err := s.append(tx, id, Entry{Kind: KindKey, Key: &KeyChange{}})
 		return err
 	})
+}
+
+// addPeer makes a new server the private chat with someone, and returns what others know
+// about their devices.
+func (s *Store) addPeer(tx *sql.Tx, v Server) ([]identity.List, error) {
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO members (server, key, name) VALUES (?1, ?2,
+		coalesce((SELECT name FROM members WHERE key = ?2 AND name <> '' ORDER BY until IS NULL DESC LIMIT 1), ''))`, v.ID, v.Peer); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`INSERT INTO channels (server, id, ord, name, kind, created) VALUES (?, ?, '', '', 'text', 0)`,
+		v.ID, ChatChannel); err != nil {
+		return nil, err
+	}
+	if !v.Request {
+		if _, err := tx.Exec(`DELETE FROM declined WHERE key = ?`, v.Peer); err != nil {
+			return nil, err
+		}
+	}
+	return listsOf(tx, `key = ?`, v.Peer)
+}
+
+// unheard makes room for a chat that someone still had from 0.8. If we started another with
+// them that they don't know of yet, it goes, and what we wrote there is returned. That can be long
+// after 0.8: whoever declined the first message there had no chat any more, but the other did.
+func (s *Store) unheard(tx *sql.Tx, v Server) (again []Entry, err error) {
+	found, err := s.servers(tx, `WHERE peer = ? AND id <> ? AND knock <> ''`, v.Peer, v.ID)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	messages, err := s.Messages(found[0].ID, ChatChannel, "", math.MaxInt)
+	name, err2 := s.Name()
+	if err := errors.Join(err, err2); err != nil {
+		return nil, err
+	}
+	for _, m := range messages {
+		again = append(again, Entry{Kind: KindText, Channel: ChatChannel, Name: name, Text: m.Text, Files: m.Files})
+	}
+	_, err = tx.Exec(`DELETE FROM servers WHERE id = ?`, found[0].ID)
+	return again, err
 }
 
 // Accept answers a request: from now on the chat is like one we started.
@@ -101,12 +124,7 @@ func (s *Store) MoveChat(chat, node string) error {
 			node, chat); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE entries SET unsent = CASE
-				WHEN instr(body, CAST('"kind":"text"' AS BLOB)) AND instr(body, CAST('"files":' AS BLOB)) THEN ?3
-				ELSE ?4 END
-			WHERE server = ?1 AND author = ?2 AND unsent <> ?5 AND at > ?6`,
-			chat, s.id.Key(), parked, again, waiting, time.Now().Add(-KeepFor).UnixMilli())
-		return err
+		return s.bring(tx, chat, false)
 	})
 }
 
@@ -138,11 +156,4 @@ func (s *Store) Latest(server string) (int64, error) {
 		AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
 			AND x.author = m.author AND x.text IS NULL)`, server).Scan(&at)
 	return at, err
-}
-
-// Wrote tells whether we have written any message in a server.
-func (s *Store) Wrote(server string) (bool, error) {
-	var found bool
-	err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM messages WHERE server = ? AND author = ?)`, server, s.id.Key()).Scan(&found)
-	return found, err
 }

@@ -4,6 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
@@ -12,56 +16,22 @@ import (
 )
 
 // A private chat is a server of two, see package store. Whoever writes first puts
-// it on the node of a server the two share, and knocks there: a packet that only
-// the other can recognise, which says where the chat is. The node stores the
-// knock, so it reaches them whenever they come, and while we see them online we
-// knock again, directly to them, until they show up in the chat. People near each
-// other knock over their direct connection, so this works without a node too.
-//
-// The node keeps what we write in a chat only until the other person has it.
+// it on the node of a server the two share, and knocks there: with an invite that only
+// the other can open. The node stores the knock, so it reaches them whenever they come,
+// and while we see them online we knock again, directly to them, until they show up in
+// the chat.
 //
 // A knock names the node, so anyone we share a server with could make our app
 // connect anywhere, and show their node where we are. So a chat that someone
 // else put on a node we don't use waits until we accept it, see addressFor.
 
-// chatKnock tells someone that we started a private chat with them. Tag tells them
-// which, and Data is a knockData sealed with the chat's keys.
+// chatKnock is for the other person of a private chat. Each box has an invite to it, sealed
+// for one of their devices. Nobody else can tell whom it is for.
 type chatKnock struct {
-	Tag  string `json:"tag"`
-	Data []byte `json:"data"`
+	Boxes [][]byte `json:"boxes"`
 }
 
-type knockData struct {
-	// Node is where the chat is, as [token@]host:port.
-	Node string `json:"node"`
-	// From is who knocks. A node also gives us what we left there ourselves. Up to 0.7,
-	// apps didn't say.
-	From string `json:"from,omitempty"`
-}
-
-// pair returns the keys of our private chat with someone, and its secret.
-// Expects a.mu.
-func (a *App) pair(key string) (*invite.Keys, []byte, error) {
-	if v := a.pairs[key]; v != nil {
-		return v.keys, v.secret, nil
-	}
-	agreed, err := a.id.Agree(key)
-	if err != nil {
-		return nil, nil, err
-	}
-	secret := invite.Pair(agreed, a.id.Key(), key)
-	keys, err := invite.Derive(secret, "")
-	if err != nil {
-		return nil, nil, err
-	}
-	a.pairs[key] = &paired{keys, secret}
-	return keys, secret, nil
-}
-
-type paired struct {
-	keys   *invite.Keys
-	secret []byte
-}
+const knockContext = "sept-knock-v2"
 
 // chatWith returns our private chat with someone, if there is one. Expects a.mu.
 func (a *App) chatWith(key string) *server {
@@ -77,11 +47,8 @@ func (a *App) chatWith(key string) *server {
 // none. It goes on the node of a server we share with them, preferably one where
 // they are online. They only hear of it once we write something.
 //
-// Our own key opens our notes, which stay on this device.
+// Our own key opens our notes, which only our devices have.
 func (a *App) OpenChat(key string) (string, error) {
-	if key == a.id.Key() {
-		return a.openNotes()
-	}
 	if !identity.ValidKey(key) {
 		return "", errors.New("that isn't someone's key")
 	}
@@ -94,64 +61,34 @@ func (a *App) OpenChat(key string) (string, error) {
 	if s := a.chatWith(key); s != nil {
 		return s.ID, nil
 	}
-	var via *server
-	for _, id := range shared {
-		if s := a.servers[id]; s != nil && (via == nil || (s.onNode(key) && !via.onNode(key))) {
-			via = s
+	var node, knock string
+	if key != a.store.Me() {
+		var via *server
+		for _, id := range shared {
+			if s := a.servers[id]; s != nil && (via == nil || (a.onNode(s, key) && !a.onNode(via, key))) {
+				via = s
+			}
 		}
+		if via == nil {
+			return "", errors.New("you can only write to people you share a server with")
+		}
+		node, knock = via.Node, via.ID
 	}
-	if via == nil {
-		return "", errors.New("you can only write to people you share a server with")
+	id, err := a.store.AddChat(key, node, knock)
+	if err == nil {
+		err = a.attach(id)
 	}
-	name, err := a.store.NameOf(via.ID, key)
 	if err != nil {
 		return "", err
 	}
-	keys, secret, err := a.pair(key)
-	if err != nil {
-		return "", err
-	}
-	v := store.Server{ID: keys.Room(), Node: via.Node, Secret: secret, Peer: key, Knock: via.ID}
-	if err := a.store.AddChat(v, name); err != nil {
-		return "", err
-	}
-	if err := a.attach(v.ID); err != nil {
-		return "", err
-	}
-	a.reachOut(a.servers[v.ID])
+	a.shareServer(a.servers[id])
 	a.touch()
-	return v.ID, nil
+	return id, nil
 }
 
-// openNotes returns our chat with ourselves, and starts it if there is none.
-func (a *App) openNotes() (string, error) {
-	name, err := a.store.Name()
-	if err != nil {
-		return "", err
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	me := a.id.Key()
-	if s := a.chatWith(me); s != nil {
-		return s.ID, nil
-	}
-	keys, secret, err := a.pair(me)
-	if err != nil {
-		return "", err
-	}
-	v := store.Server{ID: keys.Room(), Secret: secret, Peer: me}
-	if err := a.store.AddChat(v, name); err != nil {
-		return "", err
-	}
-	if err := a.attach(v.ID); err != nil {
-		return "", err
-	}
-	a.touch()
-	return v.ID, nil
-}
-
-// notes tells whether s is our chat with ourselves.
-func (a *App) notes(s *server) bool { return s.Peer == a.id.Key() }
+// notes tells whether s is our chat with ourselves, and alone whether that is only on this device.
+func (a *App) notes(s *server) bool { return s.Peer == a.store.Me() }
+func (a *App) alone(s *server) bool { return a.notes(s) && s.Node == "" }
 
 // AcceptChat answers a chat that someone else started, or agrees to the node that
 // they use for it.
@@ -183,6 +120,7 @@ func (a *App) admit(s *server) error {
 		s.link = a.linkTo(a.addressFor(s.Server))
 		a.enter(s)
 	}
+	a.shareServer(s)
 	return nil
 }
 
@@ -238,6 +176,7 @@ func (a *App) moveChat(chat *server, node string) error {
 		return err
 	}
 	a.follow(chat)
+	a.shareServer(chat)
 	return nil
 }
 
@@ -266,195 +205,203 @@ func (a *App) DeclineChat(id string) error {
 	if s.Peer == "" || !s.Request {
 		return errors.New("that isn't a message request")
 	}
-	if err := a.store.Decline(id); err != nil {
+	a.share("server/"+id, declined)
+	return a.decline(s)
+}
+
+// decline does that on this device. Expects a.mu.
+func (a *App) decline(s *server) error {
+	if err := a.store.Decline(s.ID); err != nil {
 		return err
 	}
 	a.drop(s)
 	return nil
 }
 
-// reachOut knocks wherever the other person of a chat can hear it: stored on the
-// node of the server we chose for that, and directly to them where they are
-// online. Only once there is something to read, and only until they know.
-// Expects a.mu.
+// reachOut knocks wherever the other person of a chat can hear it: stored on the node of the
+// server we chose for that, until they know, and directly to those of their devices that are
+// online, but not in the chat. They may have lost their way to it, too, as may our own devices
+// to our notes. Only once there is something to read. Expects a.mu.
 func (a *App) reachOut(chat *server) {
-	if chat == nil || chat.Knock == "" {
+	if chat.Peer == "" || a.alone(chat) || chat.Key.N == 0 { // or it gets its first key soon, see renew
 		return
 	}
-	if wrote, err := a.store.Wrote(chat.ID); err != nil || !wrote {
+	if latest, err := a.store.Latest(chat.ID); err != nil || latest == 0 && !a.notes(chat) {
 		return
+	}
+	knock := func(s *server, to string, ref int64) {
+		p, err := a.knockFor(chat)
+		if err != nil {
+			slog.Error("knock", "error", err)
+			return
+		}
+		a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), To: to, Data: s.seal(p), Keep: ref != 0, Ref: ref})
 	}
 	if via := a.servers[chat.Knock]; via != nil && !chat.Knocked && via.caughtUp {
 		a.knockRef--
 		a.knocks[a.knockRef] = chat.ID
-		to := via.link.session // nobody else gets it right away, they get it from the backlog
-		for session, key := range via.present {
-			if key == chat.Peer {
-				to = session
-			}
-		}
-		if p, err := a.knockFor(chat); err == nil {
-			a.send(via, proto.TSend, proto.Send{Room: via.keys.Room(), To: to, Data: via.seal(p), Keep: true, Ref: a.knockRef})
-		}
+		knock(via, via.link.session, a.knockRef) // nobody gets it right away, but from the backlog
 	}
+	there := slices.Collect(maps.Values(chat.present))
 	for _, s := range a.servers {
-		if s.Peer == "" {
-			a.knockLive(chat, s)
+		if s.Peer != "" || chat.Knock == "" && !chat.caughtUp {
+			continue
 		}
-	}
-}
-
-// knockLive knocks in a server, to the other person of a chat if they are there.
-// Expects a.mu.
-func (a *App) knockLive(chat, s *server) {
-	if chat.Knock == "" {
-		return
-	}
-	if n := s.near[chat.Peer]; n != nil && !chat.told[nearby+n.link.ID] {
-		if p, err := a.knockFor(chat); err == nil {
-			chat.told[nearby+n.link.ID] = true
-			a.over(s, n.link, p)
-		}
-	}
-	for session, key := range s.present {
-		if key == chat.Peer && !chat.told[session] {
-			if p, err := a.knockFor(chat); err == nil {
-				chat.told[session] = true
-				a.relay(s, session, p)
+		for _, session := range a.people(s)[chat.Peer] {
+			about := s.keys.Room() + session // in a room that they were just leaving, they don't hear it
+			if !chat.told[about] && !slices.Contains(there, s.present[session]) {
+				chat.told[about] = true
+				knock(s, session, 0)
 			}
 		}
 	}
 }
 
 func (a *App) knockFor(chat *server) (packet, error) {
-	data, err := json.Marshal(knockData{Node: chat.Node, From: a.id.Key()})
+	inv, err := a.store.Invite(chat.ID)
 	if err != nil {
 		return packet{}, err
 	}
-	return packet{Knock: &chatKnock{Tag: chat.keys.Knock(), Data: chat.keys.Seal(data)}}, nil
+	inv.Peer = a.store.Me() // for them it's with us
+	data, err := json.Marshal(inv)
+	if err != nil {
+		return packet{}, err
+	}
+	seals, err := a.store.Seals(chat.Server)
+	k := &chatKnock{}
+	for _, seal := range seals {
+		if box, err := identity.SealFor(seal, knockContext, data); err == nil {
+			k.Boxes = append(k.Boxes, box)
+		}
+	}
+	return packet{Knock: k}, err
 }
 
 // knockStored handles the node's confirmation of a knock. Expects a.mu.
 func (a *App) knockStored(ref int64) {
 	chat := a.servers[a.knocks[ref]]
 	delete(a.knocks, ref)
-	if chat == nil || chat.Knock == "" {
-		return
-	}
-	chat.Knocked = true
-	if err := a.store.SetKnock(chat.ID, chat.Knock, true); err != nil {
-		slog.Error("save knock", "error", err)
+	if chat != nil && chat.Knock != "" {
+		a.setKnock(chat, chat.Knock, true)
 	}
 }
 
 // heard records that the other person of a chat knows about it. Expects a.mu.
 func (a *App) heard(chat *server) {
-	if chat.Knock == "" {
-		return
+	if chat.Knock != "" {
+		a.setKnock(chat, "", false)
 	}
-	chat.Knock, chat.Knocked = "", false
-	if err := a.store.SetKnock(chat.ID, "", false); err != nil {
+}
+
+func (a *App) setKnock(chat *server, via string, stored bool) {
+	chat.Knock, chat.Knocked = via, stored
+	if err := a.store.SetKnock(chat.ID, via, stored); err != nil {
 		slog.Error("save knock", "error", err)
 	}
 }
 
-// knockedAt handles a knock in a server. Only the two people of a chat can make or
-// recognise one, so we try the chats with everyone in the server. Expects a.mu.
+// knockedAt handles a knock in a server. Expects a.mu.
 func (a *App) knockedAt(s *server, k chatKnock) {
-	members, err := a.store.Members(s.ID)
-	if err != nil {
-		slog.Error("read members", "error", err)
-		return
-	}
-	for _, m := range members {
-		if m.Key == a.id.Key() || m.Removed {
-			continue
+	for _, box := range k.Boxes {
+		data, err := a.id.Unseal(knockContext, box)
+		if err != nil {
+			continue // it's for someone else
 		}
-		keys, secret, err := a.pair(m.Key)
-		if err != nil || keys.Knock() != k.Tag {
-			continue
-		}
-		var d knockData
-		data, err := keys.Open(k.Data)
-		if err == nil {
-			err = json.Unmarshal(data, &d)
-		}
-		if clean, _ := invite.NormalizeNode(d.Node); err != nil || clean != d.Node {
-			slog.Warn("bad knock", "error", err)
-			return
-		}
-		if d.From == a.id.Key() {
-			return
-		}
-		a.answer(store.Server{ID: keys.Room(), Node: d.Node, Secret: secret, Peer: m.Key, Request: true}, m.Name)
-		return
-	}
-}
-
-// answer joins a chat that someone knocked about. Until we accept that it is on a
-// node that we don't use, we don't get its messages, so the knock is what we hear
-// of. Expects a.mu.
-func (a *App) answer(v store.Server, name string) {
-	ask := func(text string, request bool) {
-		a.emit(EventNotify, NotifyEvent{Server: v.ID, Channel: store.ChatChannel, Name: name, Text: text, Chat: true, Request: request})
-	}
-	if declined, err := a.store.Declined(v.Peer); err != nil || declined {
-		return
-	}
-	if chat := a.servers[v.ID]; chat != nil {
-		a.heard(chat) // they knocked, so they have it
-		_, ours := invite.SplitToken(chat.Node)
-		_, theirs := invite.SplitToken(v.Node)
-		// If we both started one, on different nodes, both keep the one on the node
-		// whose address comes first, and tell the other about it. If we don't use
-		// that node, ours stays as it is until we agree to move it.
-		var err error
-		switch {
-		case ours == theirs:
-			err = a.setOffer(chat, "")
-		case theirs > ours:
-			var shared []string
-			if shared, err = a.store.Shared(v.Peer); err == nil && len(shared) > 0 {
-				chat.Knock, chat.Knocked, chat.told = shared[0], false, map[string]bool{}
-				err = a.store.SetKnock(chat.ID, chat.Knock, false)
-				a.reachOut(chat)
-			}
-		case chat.Request || a.addressFor(v) != "":
-			err = a.moveChat(chat, v.Node)
-		default:
-			if chat.Offer == "" {
-				ask("Uses another node for your chat", false)
-			}
-			err = a.setOffer(chat, v.Node)
+		var inv invite.Invite
+		if err = json.Unmarshal(data, &inv); err == nil {
+			err = a.answer(s, inv)
 		}
 		if err != nil {
-			slog.Error("agree on a chat's node", "error", err)
+			slog.Warn("bad knock", "error", err)
 		}
 		return
 	}
-	if err := a.store.AddChat(v, name); err != nil {
-		slog.Error("add chat", "error", err)
-		return
-	}
-	if err := a.attach(v.ID); err != nil {
-		slog.Error("open chat", "error", err)
-		return
-	}
-	chat := a.servers[v.ID]
-	chat.fresh = true
-	if chat.waits() {
-		ask("On a node you don't use", true)
-	}
-	if p := a.peers[v.Peer]; p != nil {
-		a.greet(chat, p)
-	}
-	a.touch()
 }
 
-// forgetDelivered lets the node delete what the other person of a chat sent us,
-// now that we have it. Expects a.mu.
-func (a *App) forgetDelivered(s *server) {
-	if s.Peer != "" && s.Cursor > 0 {
-		a.send(s, proto.TForget, proto.Forget{Room: s.keys.Room(), Upto: s.Cursor})
+// answer takes the invite to a chat that someone in a server knocked with. Until we accept a
+// chat on a node that we don't use, we don't get its messages, so the knock is what we hear
+// of. Expects a.mu.
+func (a *App) answer(s *server, inv invite.Invite) error {
+	name, err := a.store.NameOf(s.ID, inv.Peer)
+	if err != nil {
+		return err
 	}
+	inv.Name, inv.Owner = "", "" // that's only for servers
+	id := inv.Server(a.store.Me())
+	if node, err := invite.NormalizeNode(inv.Node); err != nil || node != inv.Node || name == "" || id == "" || inv.Key == nil {
+		return invite.ErrInvalid
+	}
+	if notes := a.shared(); inv.Peer == a.store.Me() { // another device of ours, which signed all that counts here
+		if notes == nil {
+			return invite.ErrInvalid
+		}
+		_, _, err := a.store.Take(inv, false)
+		a.follow(notes)
+		return err
+	}
+	turnedDown, err := a.store.Declined(inv.Peer)
+	_, said, err2 := a.store.Said()
+	if err := errors.Join(err, err2); err != nil || turnedDown || said["server/"+id] == declined {
+		return err
+	}
+	ask := func(text string, request bool) {
+		a.emit(EventNotify, NotifyEvent{Server: id, Channel: store.ChatChannel, Name: name, Text: text, Chat: true, Request: request})
+	}
+	chat := a.chatWith(inv.Peer)
+	other := chat != nil && chat.ID != id // up to 0.8, chats had other ids, and such a one stays
+	if other && (len(chat.Secret) > 0 || chat.Knock == "") {
+		a.tell(s, chat, inv)
+		return nil
+	}
+	if _, _, err := a.store.Take(inv, true); err != nil {
+		return err
+	}
+	if other { // what we wrote in ours is in theirs now
+		_ = os.Rename(filepath.Join(a.files.dir, chat.ID), filepath.Join(a.files.dir, id)) // if there were files
+		a.share("server/"+chat.ID, left)
+		a.drop(chat)
+	}
+	if other || chat == nil {
+		if err := a.attach(id); err != nil {
+			return err
+		}
+		if chat = a.servers[id]; chat.waits() {
+			ask("On a node you don't use", true)
+		}
+		chat.fresh = true
+		a.touch()
+		return nil
+	}
+	a.follow(chat)
+	// If we both started one, both keep the key that counts, and the node whose address comes
+	// first. Whoever has something else hears of it. If we don't use that node, ours stays as
+	// it is until we agree to move it.
+	ours, theirs := hostOf(chat.Node), hostOf(inv.Node)
+	if !chat.Key.Same(*inv.Key) || theirs > ours {
+		a.tell(s, chat, inv)
+		return nil
+	}
+	a.heard(chat) // they knocked, so they have it
+	switch {
+	case ours == theirs:
+		return a.setOffer(chat, "")
+	case chat.Request || a.addressFor(store.Server{Node: inv.Node, Peer: inv.Peer, Request: true}) != "":
+		return a.moveChat(chat, inv.Node)
+	case chat.Offer == "":
+		ask("Uses another node for your chat", false)
+	}
+	return a.setOffer(chat, inv.Node)
+}
+
+// tell has the other person hear about a chat again, after they knocked in a server with
+// something else. Once for each such thing, or two who don't agree would never stop.
+func (a *App) tell(s, chat *server, inv invite.Invite) {
+	about := string(inv.Key.Sig) + inv.Node
+	if chat.told[about] {
+		return
+	}
+	chat.told = map[string]bool{about: true}
+	a.setKnock(chat, s.ID, false)
+	a.reachOut(chat)
+	a.renewSoon() // it may have no key to tell them yet
 }

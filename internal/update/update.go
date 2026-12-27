@@ -68,6 +68,9 @@ type Updates struct {
 	Reopen func() []string
 	// Quit closes the app, which has to call Close and Finish then.
 	Quit func()
+	// Works is called once this version has shown that it works. The one before doesn't
+	// come back by itself after that.
+	Works func()
 
 	emit   func(event string, data any)
 	source source
@@ -176,6 +179,7 @@ func (u *Updates) works() {
 		u.trial = false
 		u.place.settle()
 	}
+	u.Works()
 	os.Remove(u.place.file(startsFile))
 }
 
@@ -188,8 +192,14 @@ func (u *Updates) change(f func(s *Status)) {
 	}
 }
 
+// Refused looks for a newer release because a node turned this one away for its age. Not
+// for one that didn't work here, or each start would try that again.
+//
+//wails:ignore
+func (u *Updates) Refused() { _ = u.check() }
+
 // Check looks for a newer release at once and gets it, also one that didn't work here
-// before. An app that a node refuses for its age can call this too.
+// before.
 func (u *Updates) Check() error {
 	u.change(func(s *Status) {
 		if s.Failed != "" {
@@ -332,6 +342,15 @@ func (u *Updates) Restart() error {
 	u.unpacked, u.version = dir, version
 	u.restart()
 	return nil
+}
+
+// Again does the same without a new version.
+//
+//wails:ignore
+func (u *Updates) Again() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.restart()
 }
 
 // restart closes the app, for Finish to open it again. Expects u.mu.
