@@ -34,10 +34,11 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 
 ## How it works
 
-- **Servers** have text and voice channels. You join one with an invite link,
-  which contains the server's secret key. There are no accounts to register:
-  you are a key pair that is created on your device. The owner can give a server
-  an icon and drag its channels into the order everyone sees.
+- **Servers** have text and voice channels. You join one with an invite link, which
+  works for a week. The link only has a code in it. The server's secret key waits on
+  the node until then, sealed in a way that takes the code to open it. There are no
+  accounts to register: you are a key pair that is created on your device. The owner
+  can give a server an icon and drag its channels into the order everyone sees.
 - **Removing someone** gives the server a new key. Everyone else gets it, sealed for
   each of them, and moves along by themselves, even if they were offline for up to
   180 days. Whoever was removed can't read what comes after, and their Sept deletes its
@@ -97,8 +98,9 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 
 ### What to know before relying on it
 
-- Whoever has an invite can read the server, including its history, until the owner
-  resets the invites.
+- Whoever opens an invite in time can read the server, including its history, until the
+  owner resets the invites. Those from Sept 0.8 and older have the server's key itself in
+  them, so reset them once everyone in the server has a newer version.
 - Someone who was removed keeps what they saved, and with a changed Sept their whole
   copy. With one they can also keep a member who was offline from hearing of the new
   key, and read what that member writes meanwhile. The owner's Sept tells them again

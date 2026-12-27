@@ -83,6 +83,7 @@ type Node struct {
 	mux     *http.ServeMux
 	backlog *backlog
 	files   *files
+	boxes   *shelf
 	stop    context.CancelFunc
 	done    chan struct{}
 
@@ -137,9 +138,13 @@ func New(cfg Config) (*Node, error) {
 		b.db.Close()
 		return nil, err
 	}
+	boxes, err := openBoxes(cfg.Dir)
+	if err != nil {
+		return nil, errors.Join(err, b.db.Close(), f.db.Close())
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	n := &Node{
-		cfg: cfg, mux: http.NewServeMux(), backlog: b, files: f, stop: stop, done: make(chan struct{}),
+		cfg: cfg, mux: http.NewServeMux(), backlog: b, files: f, boxes: boxes, stop: stop, done: make(chan struct{}),
 		rooms: map[string]*room{}, sessions: map[string]*session{}, tickets: map[string]*session{}, sources: map[string]*source{},
 	}
 	n.mux.HandleFunc("/ws", n.connect)
@@ -159,7 +164,7 @@ func (n *Node) Close() error {
 		s.kick(errors.New("node is shutting down"))
 	}
 	n.mu.Unlock()
-	return errors.Join(n.backlog.db.Close(), n.files.db.Close())
+	return errors.Join(n.backlog.db.Close(), n.files.db.Close(), n.boxes.db.Close())
 }
 
 func (n *Node) prune(ctx context.Context) {
@@ -167,8 +172,8 @@ func (n *Node) prune(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
-		if err := errors.Join(n.backlog.prune(time.Now()), n.files.prune(time.Now())); err != nil {
-			slog.Error("remove old payloads and files", "error", err)
+		if err := errors.Join(n.backlog.prune(time.Now()), n.files.prune(time.Now()), n.boxes.prune(time.Now().Add(keepFor-keepBox))); err != nil {
+			slog.Error("remove what is old", "error", err)
 		}
 		n.forgetSources(time.Now())
 		select {
@@ -430,6 +435,18 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 				// Not while holding n.mu, as it can take a while.
 				err = errors.Join(n.backlog.empty(d.Room, at), n.files.empty(d.Room, math.MaxInt64))
 			}
+			return err
+		})
+	case proto.TBox:
+		return with(f, func(d proto.Box) error {
+			out, err := n.box(s, d)
+			if err != nil {
+				out.Error = err.Error()
+			}
+			s.send(proto.TBox, out)
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			s.owed += len(out.Data)
 			return err
 		})
 	case proto.TCallJoin:

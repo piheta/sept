@@ -63,7 +63,7 @@ func (l Link) ID(person string) string {
 // valid tells whether a link says one thing, and is from who it says. The first device can't be
 // added again, or it would count as a new one.
 func (l Link) valid(person string) bool {
-	return (l.Add == "") != (l.Remove == "") && len(l.body) <= maxLink &&
+	return (l.Add == "") != (l.Remove == "") && l.At >= 0 && len(l.body) <= maxLink &&
 		Verify(l.By, linkContext, l.Sig, []byte(person), l.body) &&
 		(l.Add == "" || l.Add != person && Verify(l.Add, joinContext, l.Yes, []byte(person)))
 }
@@ -72,7 +72,7 @@ func (l Link) valid(person string) bool {
 // another device, see Settled.
 func (l Link) settled(joined map[string]Link) bool {
 	by, known := joined[l.By]
-	return known && (l.Remove == "" || l.Remove == l.By || min(l.At, now()) >= by.At+Settled.Milliseconds())
+	return known && (l.Remove == "" || l.Remove == l.By || min(l.At, now())-by.At >= Settled.Milliseconds())
 }
 
 // Join signs that this device wants to belong to a person. Nobody can add it otherwise.
@@ -131,17 +131,14 @@ func now() int64 { return time.Now().Add(10 * time.Minute).UnixMilli() }
 // those that ids names come first, in that order, and nothing can undo a removal among them.
 // Whoever goes by the same ids ends up with the same list, whatever else they heard and when.
 func Settle(person string, ids []string, links []Link) List {
-	known := map[string]Link{}
+	known := map[string][]Link{} // more than one if we heard it often, or if someone spoiled it
 	for _, link := range links {
-		if id := link.ID(person); known[id].Sig == nil {
-			known[id] = link
-		}
+		id := link.ID(person)
+		known[id] = append(known[id], link)
 	}
 	var first []Link
 	for _, id := range ids {
-		if link, ok := known[id]; ok {
-			first = append(first, link)
-		}
+		first = append(first, known[id]...)
 	}
 	// Whoever chose the ids can't name what a stranger said: it takes someone who was there once.
 	list, ever := List{Person: person}, List{Person: person}

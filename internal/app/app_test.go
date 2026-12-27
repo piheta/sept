@@ -227,10 +227,20 @@ func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
 	t.Fatalf("timed out: %s", what)
 }
 
+// inviteTo returns a link to a server, and pass one to an invite that someone may have changed.
+func (a *testApp) inviteTo(server string) string {
+	a.t.Helper()
+	return must(a.Invite(server, false))(a.t).Link
+}
+
+func (a *testApp) pass(inv invite.Invite) string {
+	a.t.Helper()
+	return must(a.leaveInvite(inv, false))(a.t).Link
+}
+
 func joinBy(t *testing.T, host, guest *testApp, server string) {
 	t.Helper()
-	inv := must(host.Invite(server))(t)
-	if id := must(guest.JoinServer(inv))(t); id != server {
+	if id := must(guest.JoinServer(host.inviteTo(server)))(t); id != server {
 		t.Fatalf("joined %s, want %s", id, server)
 	}
 	eventually(t, "the new member sees the channels", func() bool { return guest.general(server) != "" })
@@ -393,7 +403,7 @@ func TestHistoryFromOtherMembers(t *testing.T) {
 	if bob.onDisk("password") > 0 || alice.onDisk("password") == 0 {
 		t.Error("it's gone at Bob's only")
 	}
-	inv := must(alice.Invite(server))(t)
+	inv := must(alice.openInvite(alice.inviteTo(server)))(t)
 
 	n.stop()
 	alice.shutdown()
@@ -407,7 +417,7 @@ func TestHistoryFromOtherMembers(t *testing.T) {
 
 	eventually(t, "Bob reconnects", func() bool { return bob.state(server).Online })
 	carol := startApp(t, "Carol")
-	must(carol.JoinServer(inv))(t)
+	must(carol.JoinServer(carol.pass(inv)))(t)
 	eventually(t, "Carol gets Alice's history from Bob", func() bool { return slices.Equal(carol.texts(server), want) && level(server, bob, carol) })
 	if carol.onDisk("password") > 0 {
 		t.Error("Carol gets what was deleted before")
@@ -460,7 +470,7 @@ func TestAddresses(t *testing.T) {
 		t.Errorf("node shown as %q, want it without the token", shown)
 	}
 	joinBy(t, alice, bob, server) // invites carry the token
-	if _, err := bob.JoinServer(must(alice.Invite(server))(t)); err == nil {
+	if _, err := bob.JoinServer(alice.inviteTo(server)); err == nil {
 		t.Error("joined the same server twice")
 	}
 	for _, bad := range []string{"", "http://x", "localhost:0", "localhost:99999"} {
@@ -491,7 +501,7 @@ func TestLeavingAndComingBack(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
 	server := must(alice.CreateServer("Den", n.addr))(t)
-	inv := must(alice.Invite(server))(t)
+	inv := must(alice.openInvite(alice.inviteTo(server)))(t)
 	joinBy(t, alice, bob, server)
 	bob.say(server, "before")
 	eventually(t, "Alice has it", func() bool { return len(alice.texts(server)) == 1 })
@@ -506,7 +516,7 @@ func TestLeavingAndComingBack(t *testing.T) {
 	}
 	n.start()
 
-	must(bob.JoinServer(inv))(t)
+	must(bob.JoinServer(bob.pass(inv)))(t)
 	eventually(t, "Bob is connected", func() bool { return bob.state(server).Online })
 	channel := newID() // Bob knows no channels yet: nobody else is online
 	if _, err := bob.store.Append(server, store.Entry{Kind: store.KindText, Channel: channel, Text: "after"}); err != nil {
@@ -702,14 +712,18 @@ func TestForgedInvite(t *testing.T) {
 	alice, mallory, bob := startApp(t, "Alice"), startApp(t, "Mallory"), startApp(t, "Bob")
 	server := must(alice.CreateServer("Den", n.addr))(t)
 	joinBy(t, alice, mallory, server)
-	inv := must(invite.Parse(must(mallory.Invite(server))(t)))(t)
+	inv := must(mallory.openInvite(mallory.inviteTo(server)))(t)
 	inv.Owner = mallory.id.Key()
-	if id := must(bob.JoinServer(inv.String()))(t); id == server {
+	if id := must(bob.JoinServer(mallory.pass(inv)))(t); id == server {
 		t.Error("Bob is in Alice's server, with Mallory as its owner")
 	}
-	inv.Owner += "\n"
-	if _, err := bob.JoinServer(inv.String()); err == nil {
-		t.Error("accepted a misspelt owner")
+	inv.Name = "\n"
+	if _, err := bob.JoinServer(mallory.pass(inv)); !errors.Is(err, invite.ErrInvalid) {
+		t.Errorf("a server without a name: %v", err)
+	}
+	inv.Name, inv.Owner = "Den", inv.Owner+"\n"
+	if _, err := bob.JoinServer(mallory.pass(inv)); !errors.Is(err, invite.ErrInvalid) {
+		t.Errorf("a misspelt owner: %v", err)
 	}
 }
 

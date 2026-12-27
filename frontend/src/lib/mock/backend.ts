@@ -26,6 +26,7 @@ const handlers: Handlers = {
 };
 
 const uploads = new Map<string, { file: File; width: number; height: number }>();
+const invites = new Map<string, number>();
 
 function emit<K extends keyof Events>(event: K, data: Events[K]) {
   for (const handler of handlers[event]) handler(data);
@@ -274,9 +275,16 @@ export const backend: Backend = {
     server(id).channels.sort((a, b) => place(a) - place(b));
     changed();
   },
-  async invite(id) {
+  async invite(id, alone) {
     await wait();
-    return `sept:${btoa(JSON.stringify({ v: 1, n: server(id).name, u: server(id).node, k: "mZ3w9sV1xQ7rT5bN8kJ2hL6pD4fG0cYa" })).replace(/=+$/, "")}`;
+    const { node } = server(id);
+    const others = alone ? 0 : (invites.get(id) ?? 0);
+    invites.set(id, others + 1);
+    const code = `KX4QZ7MBW2TR6HDNP3VYLC5F${20 + others}`;
+    return {
+      link: `sept://join/${code}${state.official.includes(node) ? "" : `@${node}`}`,
+      others: others > 0,
+    };
   },
   async openChat(key) {
     await wait();

@@ -83,30 +83,46 @@ func Check(ctx context.Context, address string, id *identity.Identity) error {
 // Leave stores a payload in a room on a node that we don't stay connected to, and with
 // alone in the place of everything that is stored there.
 func Leave(ctx context.Context, address string, id *identity.Identity, room string, data []byte, alone bool) error {
+	_, err := visit(ctx, address, id, proto.TAck,
+		// What is stored there already doesn't matter, and nobody has to know that we came.
+		outgoing{proto.TJoin, proto.Join{Room: room, Since: math.MaxInt64}},
+		outgoing{proto.TSend, proto.Send{Room: room, Data: data, Keep: true, Alone: alone}})
+	return err
+}
+
+// Box puts something into a box on a node or looks into it, and returns what the node says.
+func Box(ctx context.Context, address string, id *identity.Identity, b proto.Box) (answer proto.Box, err error) {
+	f, err := visit(ctx, address, id, proto.TBox, outgoing{proto.TBox, b})
+	if err == nil {
+		err = json.Unmarshal(f.Data, &answer)
+	}
+	if answer.Error != "" {
+		err = errors.New(answer.Error)
+	}
+	return answer, err
+}
+
+// visit sends frames to a node that we don't stay connected to, and waits for one of this type.
+func visit(ctx context.Context, address string, id *identity.Identity, answer string, frames ...outgoing) (f proto.Frame, err error) {
 	ws, _, err := dial(ctx, address, id, rand.Text())
 	if err != nil {
-		return err
+		return f, err
 	}
 	defer ws.CloseNow()
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	// What is stored there already doesn't matter, and nobody has to know that we came.
-	join := proto.Join{Room: room, Since: math.MaxInt64}
-	if err := writeFrame(ctx, ws, proto.TJoin, join); err != nil {
-		return err
-	}
-	if err := writeFrame(ctx, ws, proto.TSend, proto.Send{Room: room, Data: data, Keep: true, Alone: alone}); err != nil {
-		return err
-	}
-	for {
-		f, err := readFrame(ctx, ws)
-		if err != nil {
-			return err
-		}
-		if f.Type == proto.TAck {
-			return ws.Close(websocket.StatusNormalClosure, "")
+	for _, v := range frames {
+		if err := writeFrame(ctx, ws, v.kind, v.data); err != nil {
+			return f, err
 		}
 	}
+	for f.Type != answer {
+		if f, err = readFrame(ctx, ws); err != nil {
+			return f, err
+		}
+	}
+	_ = ws.Close(websocket.StatusNormalClosure, "") // we have what we came for
+	return f, nil
 }
 
 // Run blocks until ctx ends.

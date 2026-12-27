@@ -11,7 +11,7 @@ import (
 // their address on the internet, as making another key or room costs nothing.
 type source struct {
 	// How much they added to what the node stores.
-	messages, files allowance
+	messages, files, boxes allowance
 	// turns are for the pieces of files on their way.
 	turns chan struct{}
 	// queued is how many bytes wait to be sent there, in all sessions.
@@ -58,7 +58,7 @@ func (n *Node) forgetSources(now time.Time) {
 		connected[s.source] = true
 	}
 	for name, s := range n.sources {
-		if !connected[s] && s.messages.unused(now) && s.files.unused(now) {
+		if !connected[s] && s.messages.unused(now) && s.files.unused(now) && s.boxes.unused(now) {
 			delete(n.sources, name)
 		}
 	}

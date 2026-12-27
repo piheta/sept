@@ -3,10 +3,10 @@ package invite
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/piheta/sept/internal/identity"
@@ -44,22 +44,25 @@ func TestKeyVector(t *testing.T) {
 
 	const start = `{"n":"Den","a":"203.0.113.7:7378","o":"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",` +
 		`"s":"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="`
-	for _, want := range []string{
-		start + `}`,
-		start + `,"k":{"n":1,"t":1800000000000,"k":"BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",` +
+	for _, want := range []struct{ data, code, box string }{
+		{start + `}`, "GBCNSBDSD5P7TCS2BHBI2M3D4Q", "h_Id9Ie6Asf_ksvjTb4Wv3Hd5F6Hcsvq"},
+		{start + `,"k":{"n":1,"t":1800000000000,"k":"BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",` +
 			`"s":"J/SZMTMbD5meMggj3eqZ9l5Q2sCUf6Tga5T5E1b5rw7d76IIurBPjf3i41bVeDaK/MqrqkCIqqaht/KtMROMDA=="}}`,
+			"EHLS5Z3L7KI4MRLTU6WS57XZ6U", "DcuJoWKzJQNWaPdAKl37Ss0qO0ksKG2K"},
 	} {
-		text := inv.String()
-		if data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(text, prefix)); err != nil || string(data) != want {
-			t.Errorf("the invite is %s, want %s", data, want)
+		if data, err := json.Marshal(inv); err != nil || string(data) != want.data {
+			t.Errorf("the invite is %s, want %s", data, want.data)
 		}
-		if back, err := Parse(text); err != nil || back.Server("") != server || !bytes.Equal(back.Secret, inv.Secret) || (back.Key == nil) != (inv.Key == nil) {
+		if code := codeOf([]byte(want.data)); code != want.code || Box(code).Room() != want.box {
+			t.Errorf("its code is %s, and leads to the box %s", code, Box(code).Room())
+		}
+		if back, err := Unpack(inv.Pack()); err != nil || back.Server("") != server || !bytes.Equal(back.Secret, inv.Secret) || (back.Key == nil) != (inv.Key == nil) {
 			t.Errorf("read back: %+v, %v", back, err)
 		}
 		inv.Key = &key
 	}
 	key.At--
-	if _, err := Parse(inv.String()); err == nil {
+	if _, err := Unpack(inv.Pack()); err == nil {
 		t.Error("an invite with a key that the owner didn't sign")
 	}
 	// Another device of theirs says that it was the one.

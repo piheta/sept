@@ -84,13 +84,11 @@ func (a *App) OfferLink() (string, error) {
 	if err := errors.Join(err, err2); err != nil {
 		return "", err
 	}
-	node, spelled := "", ""
+	node := ""
 	if public := others(own); len(public) > 0 && client.Check(a.ctx, public[0], a.id) == nil {
 		node = public[0]
 	} else if node, err = a.pick(); err != nil {
 		return "", err
-	} else {
-		spelled = "@" + node // the new device can't know that
 	}
 	code := rand.Text()[:codeSize]
 	keys, err := linkKeys(code)
@@ -104,7 +102,7 @@ func (a *App) OfferLink() (string, error) {
 			a.ask(l, p)
 		}
 	})
-	return code[:5] + "-" + code[5:] + spelled, nil
+	return spell(code[:5]+"-"+code[5:], node), nil
 }
 
 // LinkTo makes this device one of those of whoever shows the code on another. It has to be new.
@@ -112,14 +110,12 @@ func (a *App) LinkTo(code string) error {
 	if name, err := a.store.Name(); err != nil || name != "" {
 		return cmp.Or(err, errors.New("delete everything on this device first"))
 	}
-	code, node, spelled := strings.Cut(strings.TrimSpace(code), "@")
-	keys, err := linkKeys(code)
+	code, node, err := unspell(code)
 	if err != nil {
 		return err
 	}
-	if !spelled && len(publicNodes) > 0 {
-		node = publicNodes[0]
-	} else if node, err = invite.NormalizeNode(node); err != nil {
+	keys, err := linkKeys(code)
+	if err != nil {
 		return err
 	}
 	if err := client.Check(a.ctx, node, a.id); err != nil {

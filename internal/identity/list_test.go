@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -289,8 +290,13 @@ func TestSettle(t *testing.T) {
 		}
 		var ids []string
 		hear := func() List {
-			r.Shuffle(len(links), func(i, j int) { links[i], links[j] = links[j], links[i] })
-			return Settle(person, ids, links)
+			heard := slices.Clone(links)
+			for _, link := range links { // someone may spoil what others say
+				link.Sig = []byte("not theirs")
+				heard = append(heard, link)
+			}
+			r.Shuffle(len(heard), func(i, j int) { heard[i], heard[j] = heard[j], heard[i] })
+			return Settle(person, ids, heard)
 		}
 		// The owner of a server goes by what they heard, and makes a new key for every removal.
 		settle := func(owner List) List {
@@ -375,7 +381,7 @@ func TestNewDeviceWaits(t *testing.T) {
 	now := time.Now().UnixMilli()
 	desk := newDevice(1, "")
 	person := desk.Key()
-	phone, his, other := newDevice(2, person), newDevice(3, person), newDevice(4, person)
+	phone, his, other, last := newDevice(2, person), newDevice(3, person), newDevice(4, person), newDevice(5, person)
 	desk.add(phone, now-100*hour)
 	desk.add(his, now-23*hour)
 	phone.hears(desk)
@@ -395,6 +401,9 @@ func TestNewDeviceWaits(t *testing.T) {
 	added := his.Change(his.list, Link{At: now - 90*hour, Add: other.Key(), Yes: other.Join(person)})
 	friend.Merge([]Link{added, other.Change(his.list, Link{At: now, Remove: desk.Key()})})
 	expect(t, "a second device doesn't help", friend, desk, phone, his, other)
+	added = his.Change(his.list, Link{At: math.MaxInt64, Add: last.Key(), Yes: last.Join(person)})
+	friend.Merge([]Link{added, last.Change(his.list, Link{At: now, Remove: desk.Key()}), his.Change(his.list, Link{At: math.MinInt64, Remove: desk.Key()})})
+	expect(t, "nor do the first and the last date that there are", friend, desk, phone, his, other, last)
 
 	if friend.Merge([]Link{his.Change(his.list, Link{At: now, Add: person, Yes: desk.Join(person)})}) {
 		t.Error("he can make the first device a new one")

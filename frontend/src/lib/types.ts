@@ -35,6 +35,12 @@ export interface Device {
   by: string;
 }
 
+/** `others` tells whether some links to the server that this device made before still work. */
+export interface Invite {
+  link: string;
+  others: boolean;
+}
+
 export interface Channel {
   id: string;
   name: string;
@@ -269,7 +275,8 @@ export interface Backend {
   setServerIcon(server: string, picture: Blob | null, gif?: File): Promise<void>;
   /** Puts the server's channels in this order, for everyone. Owner only. */
   arrangeChannels(server: string, order: string[]): Promise<void>;
-  invite(server: string): Promise<string>;
+  /** Returns a link that works for a week. With `alone`, those that this device made before end. */
+  invite(server: string, alone: boolean): Promise<Invite>;
 
   /**
    * Returns the id of the private chat with someone, starting one if needed. Only

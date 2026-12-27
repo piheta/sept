@@ -92,6 +92,12 @@ type Server struct {
 	Out     string   `json:"out"`
 }
 
+// Invite is a link into a server. Others tells whether some that this device made before still work.
+type Invite struct {
+	Link   string `json:"link"`
+	Others bool   `json:"others"`
+}
+
 type State struct {
 	Me      *Me      `json:"me"`
 	Servers []Server `json:"servers"`

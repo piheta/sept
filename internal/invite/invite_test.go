@@ -2,8 +2,7 @@ package invite
 
 import (
 	"bytes"
-	"encoding/base64"
-	"strings"
+	"encoding/json"
 	"testing"
 
 	"github.com/piheta/sept/internal/identity"
@@ -72,9 +71,21 @@ func TestInvite(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := Invite{Name: "The Den", Node: "node.example.com:443", Owner: owner.Key(), Secret: NewSecret()}
-	out, err := Parse("  " + in.String() + "\n")
+	code, box := in.Pack()
+	out, err := Unpack(code, box)
 	if err != nil || out.Name != in.Name || out.Node != in.Node || out.Owner != in.Owner || !bytes.Equal(out.Secret, in.Secret) {
 		t.Fatalf("got %+v (%v), want %+v", out, err, in)
+	}
+	// Someone who has the code can seal for its box, but nothing that opens with it.
+	other, another := in.Pack()
+	his, _ := json.Marshal(Invite{Name: "The Den", Node: "elsewhere.example.com:443", Owner: owner.Key(), Secret: in.Secret})
+	if len(code) != 26 || other == code || Box(other).Room() == Box(code).Room() {
+		t.Errorf("two links have the codes %s and %s", code, other)
+	}
+	for name, sealed := range map[string][]byte{"nothing": nil, "what another link leads to": another, "something else": Box(code).Seal(his)} {
+		if _, err := Unpack(code, sealed); err != ErrEnded {
+			t.Errorf("%s in the box: %v", name, err)
+		}
 	}
 	for name, change := range map[string]func(*Invite){
 		"a short secret": func(i *Invite) { i.Secret = i.Secret[1:] },
@@ -84,16 +95,13 @@ func TestInvite(t *testing.T) {
 	} {
 		bad := in
 		change(&bad)
-		if _, err := Parse(bad.String()); err == nil {
-			t.Errorf("accepted an invite with %s", name)
+		if _, err := Unpack(bad.Pack()); err != ErrInvalid {
+			t.Errorf("an invite with %s: %v", name, err)
 		}
 	}
-	if _, err := Parse(strings.TrimPrefix(in.String(), "sept://")); err == nil {
-		t.Error("accepted something that isn't an invite link")
-	}
 	// Someone with a later version may give us one that has something else in it.
-	newer := prefix + base64.RawURLEncoding.EncodeToString([]byte(`{"v":99,"s":{"no":"secret"}}`))
-	if _, err := Parse(newer); err != ErrNewer {
+	newer := []byte(`{"v":99,"s":{"no":"secret"}}`)
+	if _, err := Unpack(codeOf(newer), Box(codeOf(newer)).Seal(newer)); err != ErrNewer {
 		t.Errorf("an invite that needs a newer version: %v", err)
 	}
 }

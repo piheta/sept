@@ -73,7 +73,7 @@ released, and what to keep in mind while doing it.
 | `internal/node`, `cmd/node` | The node: relays sealed frames, keeps a backlog for people who are offline, forwards calls |
 | `internal/sfu` | Call forwarding on the node |
 | `internal/identity` | This device's keys, to sign with and to open what was sealed for it, and lists of someone's devices |
-| `internal/invite` | Invites, and every key derived from a server's secret |
+| `internal/invite` | Invites, the codes that lead to them, and every key derived from a server's secret |
 | `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
 | `frontend/e2e` | Tests that play whole calls, see below |
 | `frontend/src` | Svelte 5 page. `lib/types.ts` mirrors the Go types, `lib/backend.ts` maps the bindings, `lib/mock` is the demo backend |
@@ -139,6 +139,16 @@ released, and what to keep in mind while doing it.
     nobody, because a stranger may be waiting.
   - Invites, and everything else that brings a server along, go through `Store.Take`, which
     checks the key.
+- **Invites** (`internal/app/invites.go`):
+  - A link only has a code, and the address of a node unless that is the official one. The
+    invite waits there for a week, sealed, in a box (`proto.Box`) that the code leads to and
+    opens. What an invite needs goes into the box, so that links stay short.
+  - The code is a hash of the invite. So nobody can put another one behind a link, not even
+    the node together with someone who has the link.
+  - A box is filled once, and only the login that did can end it. Each device has one of its own
+    for each server (`Identity.For`), and so finds the links that it made.
+  - After a new key, a link only gets someone as far as the note that they need a new one.
+    After a move, it leads to the old room, and from there to the new one.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
   are offline. They can't read them. When the node is missing something,
   members fill the gap from each other by comparing digests. A node uses one

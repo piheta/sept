@@ -312,6 +312,48 @@ func TestStorage(t *testing.T) {
 	}
 }
 
+// Whoever knows a box can look into it. Only the login that filled one can have it emptied.
+func TestBoxes(t *testing.T) {
+	_, addr := start(t, Config{})
+	ann, bob := connect(t, addr, newIdentity(t), ""), connect(t, addr, newIdentity(t), "")
+	ask := func(a *app, b proto.Box) proto.Box {
+		t.Helper()
+		a.send(proto.TBox, b)
+		return next[proto.Box](a, proto.TBox)
+	}
+	expect := func(what string, inside map[string]string) {
+		t.Helper()
+		for id, want := range inside {
+			if got := ask(bob, proto.Box{ID: id}); string(got.Data) != want || got.Error != "" {
+				t.Errorf("%s: %q has %q (%s), want %q", what, id, got.Data, got.Error, want)
+			}
+		}
+	}
+	for i, id := range []string{"one", "two"} {
+		if got := ask(ann, proto.Box{ID: id, Data: []byte(id)}); got.Others != (i > 0) || got.Error != "" {
+			t.Errorf("hers: %+v", got)
+		}
+	}
+	if got := ask(bob, proto.Box{ID: "his", Data: []byte("his")}); got.Others || got.Error != "" {
+		t.Errorf("his: %+v", got)
+	}
+	for what, b := range map[string]proto.Box{"no id": {}, "a long one": {ID: strings.Repeat("x", 65)}, "too much": {ID: "big", Data: make([]byte, proto.MaxPayload+1)}} {
+		if got := ask(bob, b); got.Error == "" {
+			t.Errorf("it takes a box with %s", what)
+		}
+	}
+	for _, a := range []*app{ann, bob} {
+		if got := ask(a, proto.Box{ID: "one", Data: []byte("other")}); got.Error == "" {
+			t.Error("something else is in the box")
+		}
+	}
+	expect("now", map[string]string{"one": "one", "two": "two", "his": "his", "nothing": ""})
+	if got := ask(ann, proto.Box{ID: "three", Data: []byte("three"), Alone: true}); got.Others || got.Error != "" {
+		t.Errorf("only one was to stay: %+v", got)
+	}
+	expect("only the last of hers", map[string]string{"one": "", "two": "", "three": "three", "his": "his"})
+}
+
 func TestOnlyOnePath(t *testing.T) {
 	_, addr := start(t, Config{})
 	res, err := http.Get("http://" + addr + "/")

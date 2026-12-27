@@ -67,6 +67,9 @@ func fromSeed(seed []byte) *Identity {
 	}
 }
 
+// For returns another identity, for one purpose, that only this device can have.
+func (i *Identity) For(purpose string) *Identity { return fromSeed(derive(i.private.Seed(), purpose)) }
+
 // Key is the public key in the text form used everywhere in the app.
 func (i *Identity) Key() string { return i.key }
 

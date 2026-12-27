@@ -511,30 +511,6 @@ func (a *App) CreateServer(name string) (string, error) {
 	return id, nil
 }
 
-func (a *App) JoinServer(text string) (string, error) {
-	inv, err := invite.Parse(text)
-	if err != nil {
-		return "", err
-	}
-	if inv.Name, err = store.CleanName(inv.Name); err != nil {
-		return "", invite.ErrInvalid
-	}
-	a.mu.Lock()
-	known := a.servers[inv.Server("")] != nil
-	a.mu.Unlock()
-	if known {
-		return a.take(inv)
-	}
-	if err := client.Check(a.ctx, inv.Node, a.id); err != nil {
-		slog.Info("join server", "node", hostOf(inv.Node), "error", err)
-		if refused, ok := errors.AsType[*client.Refused](err); ok && refused.TooOld {
-			return "", err
-		}
-		return "", errors.New("this server can't be reached. Check your connection, or ask for a new invite")
-	}
-	return a.take(inv)
-}
-
 // take puts us in the server of an invite. If we are in it, it takes what we don't know yet: its
 // key, and where it moved to.
 func (a *App) take(inv invite.Invite) (string, error) {
@@ -558,7 +534,7 @@ func (a *App) take(inv invite.Invite) (string, error) {
 	}
 	a.follow(s)
 	if s.Out() {
-		return id, errors.New("this invite doesn't work any more. Ask for a new one")
+		return id, invite.ErrEnded
 	} else if !news {
 		return id, store.ErrAlreadyJoined
 	}
@@ -635,17 +611,6 @@ func (a *App) requireOwner(id string) error {
 		err = errors.New("only the owner can change this server")
 	}
 	return err
-}
-
-func (a *App) Invite(id string) (string, error) {
-	inv, err := a.store.Invite(id)
-	if err == nil && inv.Key != nil && len(inv.Key.Secret) == 0 {
-		err = errOut
-	}
-	if err != nil {
-		return "", err
-	}
-	return inv.String(), nil
 }
 
 func (a *App) SaveChannel(server, id, name, kind string) (string, error) {

@@ -643,7 +643,7 @@ func TestKnockMovesAlong(t *testing.T) {
 	alice.move(server, next)
 	eventually(t, "both moved", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
 	eventually(t, "the knock is on the new node", knocked)
-	fresh := must(alice.Invite(server))(t)
+	fresh := alice.inviteTo(server)
 	old.stop()
 	bob.shutdown()
 	carol.start()

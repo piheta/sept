@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,13 +28,11 @@ import (
 	"github.com/piheta/sept/internal/proto"
 )
 
-const (
-	prefix     = "sept://join/"
-	secretSize = 32
-)
+const secretSize = 32
 
 var (
 	ErrInvalid = errors.New("this invite is not valid")
+	ErrEnded   = errors.New("this invite doesn't work any more. Ask for a new one")
 	ErrNewer   = errors.New("this invite needs a newer version of Sept")
 )
 
@@ -53,8 +52,10 @@ type Invite struct {
 	// Needs is the lowest proto.Version that can use the invite, if not all can.
 	Needs int `json:"v,omitempty"`
 	// Peer is the other person of a private chat. Such an invite is only ever sealed for a
-	// device, and never a link.
+	// device, and never for a link.
 	Peer string `json:"p,omitempty"`
+	// Salt makes the code of every link another one.
+	Salt []byte `json:"r,omitempty"`
 }
 
 func NewSecret() []byte {
@@ -63,12 +64,36 @@ func NewSecret() []byte {
 	return secret
 }
 
-func (i Invite) String() string {
+// A link that lets someone in doesn't have the invite, but a code. That leads to a box on a node,
+// where the invite waits for a while, see proto.Box. The code is a hash of what is in the box, and
+// the box's id and key come from the code. So not even someone with the link can put something else
+// behind it.
+
+// Pack seals an invite for a box, and returns the code that leads there.
+func (i Invite) Pack() (code string, sealed []byte) {
+	i.Salt = NewSecret()
 	data, err := json.Marshal(i)
 	if err != nil {
 		panic(err) // strings and bytes always marshal
 	}
-	return prefix + base64.RawURLEncoding.EncodeToString(data)
+	code = codeOf(data)
+	return code, Box(code).Seal(data)
+}
+
+// Box returns the keys of the box that a code leads to. The node knows it as their Room.
+func Box(code string) *Keys {
+	secret := sha256.Sum256([]byte("sept-box-v1 " + code))
+	keys, err := Derive(secret[:], "")
+	if err != nil {
+		panic(err) // only fails for secrets of another size
+	}
+	return keys
+}
+
+// codeOf has 26 letters and digits, which no other app takes for formatting.
+func codeOf(data []byte) string {
+	sum := sha256.Sum256(append([]byte("sept-invite-v1 "), data...))
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16])
 }
 
 // Server is the id of the server that a valid invite is for, if we are me.
@@ -90,14 +115,11 @@ func Chat(a, b string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:24])
 }
 
-func Parse(text string) (Invite, error) {
-	encoded, ok := strings.CutPrefix(strings.TrimSpace(text), prefix)
-	if !ok {
-		return Invite{}, ErrInvalid
-	}
-	data, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil {
-		return Invite{}, ErrInvalid
+// Unpack opens what was in the box of a code.
+func Unpack(code string, sealed []byte) (Invite, error) {
+	data, err := Box(code).Open(sealed)
+	if err != nil || codeOf(data) != code {
+		return Invite{}, ErrEnded
 	}
 	var inv Invite
 	err = json.Unmarshal(data, &inv)

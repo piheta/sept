@@ -84,15 +84,14 @@ func TestTwoDevicesOfTheOwner(t *testing.T) {
 	}
 
 	// Someone new only has the invite.
-	inv := must(bob.Invite(server))(t)
-	t.Logf("with a key that another device made, it has %d characters", len(inv))
+	inv := bob.inviteTo(server)
 	carol := startApp(t, "Carol")
 	phone.start()
 	must(carol.JoinServer(inv))(t)
 	eventually(t, "Carol gets in", func() bool { return len(carol.texts(server)) == 2 && carol.state(server).Name == "The Lair" })
-	untrue := must(invite.Parse(inv))(t)
+	untrue := must(carol.openInvite(inv))(t)
 	untrue.List = nil
-	if _, err := startApp(t, "Dave").JoinServer(untrue.String()); !errors.Is(err, invite.ErrInvalid) {
+	if _, err := startApp(t, "Dave").JoinServer(carol.pass(untrue)); !errors.Is(err, invite.ErrInvalid) {
 		t.Errorf("an invite that doesn't show whose device made the key: %v", err)
 	}
 }
@@ -154,7 +153,7 @@ func TestRemovedDeviceIsLockedOut(t *testing.T) {
 	server := den(t, n, alice, bob)
 	bob.linksTo(tablet, n)
 	eventually(t, "Alice knows both", func() bool { return alice.knowsDevice(server, tablet) && tablet.general(server) != "" })
-	before := must(alice.Invite(server))(t)
+	before := alice.inviteTo(server)
 	alice.shutdown()
 
 	bob.removes(tablet)
@@ -178,7 +177,7 @@ func TestRemovedDeviceIsLockedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "an old invite only says to ask for a new one", func() bool { return carol.state(server).Out == "key" })
-	must(carol.JoinServer(must(bob.Invite(server))(t)))(t)
+	must(carol.JoinServer(bob.inviteTo(server)))(t)
 	eventually(t, "Carol is in", func() bool { return same(server, alice, bob, carol) && alice.knows(server, carol) })
 	time.Sleep(5 * renewWithin)
 	if stale := must(alice.store.Stale())(t); len(stale) > 0 || alice.keyOf(server).N != 1 {

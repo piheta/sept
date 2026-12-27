@@ -10,28 +10,41 @@
 
   let copied = $state(false);
   const name = $derived(app.servers.find((s) => s.id === server)?.name ?? "");
-  const invite = $derived(backend.invite(server));
+  let invite = $derived(backend.invite(server, false));
 
-  async function copyInvite(text: string) {
-    copied = await app.attempt("Couldn't copy the invite", () => copyText(text));
+  async function copyInvite(link: string) {
+    copied = await app.attempt("Couldn't copy the invite", () => copyText(link));
     setTimeout(() => (copied = false), 2000);
+  }
+
+  async function stopEarlier() {
+    const next = backend.invite(server, true);
+    if (await app.attempt("Couldn't stop them", () => next)) {
+      invite = next;
+      app.toast(
+        "info",
+        "Earlier invites stopped",
+        "Those you made on this device don't work any more.",
+      );
+    }
   }
 </script>
 
 <Modal title="Invite people to {name}" {onclose}>
   {#await invite}
     <p class="text-gray-400">Loading</p>
-  {:then text}
+  {:then { link, others }}
     <p
-      class="selectable scroll-thin max-h-28 overflow-y-auto rounded-md bg-field p-2.5 font-mono text-[0.78rem] break-all text-gray-200"
+      class="selectable rounded-md bg-field p-2.5 font-mono text-[0.78rem] break-all text-gray-200"
     >
-      {text}
+      {link}
     </p>
-    <p class="mt-2.5 text-[0.84rem] text-gray-400">
-      Send this privately. Anyone who has it can join, until the owner resets invites.
+    <p class="mt-2.5 text-[0.84rem] text-balance text-gray-400">
+      Send this privately. Anyone who has it can join within a week.
     </p>
-    <div class="mt-4 flex justify-end">
-      <Button look="main" icon={copied ? "check" : "copy"} onclick={() => copyInvite(text)}>
+    <div class="mt-4 flex flex-wrap justify-end gap-2">
+      {#if others}<Button onclick={stopEarlier}>Stop earlier invites</Button>{/if}
+      <Button look="main" icon={copied ? "check" : "copy"} onclick={() => copyInvite(link)}>
         {copied ? "Copied" : "Copy invite"}
       </Button>
     </div>

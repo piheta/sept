@@ -175,7 +175,7 @@ func TestMovingServer(t *testing.T) {
 	old, next := startNode(t, ""), startNode(t, "s3cret")
 	alice, bob, carol := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol")
 	server := must(alice.CreateServer("Den", old.addr))(t)
-	inv := must(alice.Invite(server))(t)
+	inv := alice.inviteTo(server)
 	joinBy(t, alice, bob, server)
 	joinBy(t, alice, carol, server)
 	if err := bob.MoveServer(server, old.addr); err == nil {
@@ -213,7 +213,7 @@ func TestMovingServer(t *testing.T) {
 	eventually(t, "the new node has it all", func() bool { return alice.sent(server) && bob.sent(server) && carol.sent(server) })
 
 	// Dave joins when nobody else is there, so everything has to come from the node.
-	fresh := must(alice.Invite(server))(t)
+	fresh := alice.inviteTo(server)
 	alice.shutdown()
 	bob.shutdown()
 	carol.shutdown()
@@ -236,7 +236,7 @@ func TestMovingFromDeadNode(t *testing.T) {
 	old, next, evil := startNode(t, ""), startNode(t, ""), startNode(t, "")
 	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
 	server := must(alice.CreateServer("Den", old.addr))(t)
-	before := must(alice.Invite(server))(t)
+	before := alice.inviteTo(server)
 	joinBy(t, alice, bob, server)
 	alice.say(server, "before")
 	eventually(t, "Bob has it", func() bool { return len(bob.texts(server)) == 1 })
@@ -246,12 +246,12 @@ func TestMovingFromDeadNode(t *testing.T) {
 
 	alice.move(server, next)
 	eventually(t, "Alice is on the new node", func() bool { return alice.isOn(server, next) })
-	fresh := must(alice.Invite(server))(t)
+	fresh := alice.inviteTo(server)
 
 	// Mallory is a member too, and would like everyone to come to a node of theirs.
-	forged := must(invite.Parse(fresh))(t)
+	forged := must(bob.openInvite(fresh))(t)
 	forged.Node = evil.addr
-	if _, err := bob.JoinServer(forged.String()); err != nil {
+	if _, err := bob.JoinServer(bob.pass(forged)); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "Bob goes where Alice says", func() bool { return bob.isOn(server, next) })
@@ -259,16 +259,16 @@ func TestMovingFromDeadNode(t *testing.T) {
 
 	for name, text := range map[string]string{"old": before, "same": fresh, "stripped": func() string {
 		forged.Move = nil
-		return forged.String()
+		return bob.pass(forged)
 	}()} {
 		if _, err := bob.JoinServer(text); err == nil {
 			t.Errorf("the %s invite did something", name)
 		}
 	}
-	for name, move := range map[string]string{"nonsense": `{"b":1}`, "a bad signature": strings.Replace(string(must(invite.Parse(fresh))(t).Move), `"s":"`, `"s":"AAAA`, 1)} {
+	for name, move := range map[string]string{"nonsense": `{"b":1}`, "a bad signature": strings.Replace(string(must(bob.openInvite(fresh))(t).Move), `"s":"`, `"s":"AAAA`, 1)} {
 		forged.Move = []byte(move)
 		carol := startApp(t, "Carol")
-		id, err := carol.JoinServer(forged.String())
+		id, err := carol.JoinServer(bob.pass(forged))
 		if err == nil && carol.state(id).Node != evil.addr {
 			t.Errorf("%s was believed", name)
 		}
@@ -419,7 +419,7 @@ func TestNewToken(t *testing.T) {
 	eventually(t, "Bob sees why", func() bool { return strings.Contains(bob.state(server).Refused, "access token") })
 	alice.move(server, n)
 	eventually(t, "Alice is back", func() bool { return alice.isOn(server, n) })
-	must(bob.JoinServer(must(alice.Invite(server))(t)))(t)
+	must(bob.JoinServer(alice.inviteTo(server)))(t)
 	eventually(t, "Bob is back", func() bool { return bob.isOn(server, n) && bob.state(server).Refused == "" })
 	if left := must(alice.store.Uninformed())(t); len(left) > 0 {
 		t.Errorf("looks for members in %v", left)
@@ -433,7 +433,7 @@ func TestTooOldForNode(t *testing.T) {
 	var visits, called atomic.Int32
 	alice.TooOld = func() { called.Add(1) }
 	server := must(alice.CreateServer("Den", n.addr))(t)
-	inv := must(alice.Invite(server))(t)
+	inv := alice.inviteTo(server)
 	n.stop()
 	newer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ws, err := websocket.Accept(w, r, nil); err == nil {

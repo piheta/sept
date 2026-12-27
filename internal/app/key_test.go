@@ -117,7 +117,7 @@ type lurker struct {
 
 func (a *testApp) lurk(node *testNode, inv string) *lurker {
 	a.t.Helper()
-	to := must(invite.Parse(inv))(a.t)
+	to := must(a.openInvite(inv))(a.t)
 	v := store.Server{ID: to.Server(""), Owner: to.Owner, Key: invite.Key{Secret: to.Secret}}
 	if to.Key != nil {
 		v.Key = *to.Key
@@ -237,7 +237,7 @@ func TestSomeoneElsesProfile(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
 	server := den(t, n, alice, bob, mallory)
-	spy, key, taken := mallory.lurk(n, must(alice.Invite(server))(t)), alice.id.Key(), make(chan struct{})
+	spy, key, taken := mallory.lurk(n, alice.inviteTo(server)), alice.id.Key(), make(chan struct{})
 	spy.mu.Lock()
 	spy.also = func(f proto.Frame) {
 		var d proto.Members
@@ -266,7 +266,7 @@ func TestRemovingSomeone(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob, carol, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol"), startApp(t, "Mallory")
 	server := den(t, n, alice, bob, carol, mallory)
-	before := must(alice.Invite(server))(t)
+	before := alice.inviteTo(server)
 	alice.say(server, "from Alice")
 	bob.say(server, "from Bob")
 	mallory.say(server, "from Mallory")
@@ -312,7 +312,7 @@ func TestRemovingSomeone(t *testing.T) {
 	if err := mallory.Send(server, "general", "hello?", "", nil); !errors.Is(err, errOut) {
 		t.Errorf("Mallory could write: %v", err)
 	}
-	if _, err := mallory.Invite(server); !errors.Is(err, errOut) {
+	if _, err := mallory.Invite(server, false); !errors.Is(err, errOut) {
 		t.Errorf("Mallory could invite: %v", err)
 	}
 	for _, a := range []*testApp{alice, bob} {
@@ -343,7 +343,7 @@ func TestRemovingSomeone(t *testing.T) {
 
 	// Dave joins when nobody else is there, so everything has to be on the node: the
 	// history, the file, and that Mallory isn't in it any more.
-	fresh := must(bob.Invite(server))(t)
+	fresh := bob.inviteTo(server)
 	alice.shutdown()
 	bob.shutdown()
 	carol.shutdown()
@@ -395,7 +395,7 @@ func TestLeakedInvite(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
 	server := den(t, n, alice, bob)
-	leaked := must(alice.Invite(server))(t)
+	leaked := alice.inviteTo(server)
 	alice.newKey(server)
 	alice.newKey(server)
 	eventually(t, "both have it", func() bool { return together(server, 2, alice, bob) })
@@ -411,10 +411,10 @@ func TestLeakedInvite(t *testing.T) {
 	}
 
 	// A key that Alice didn't make doesn't lead anywhere, and hers does.
-	fresh := must(bob.Invite(server))(t)
-	forged := must(invite.Parse(fresh))(t)
+	fresh := bob.inviteTo(server)
+	forged := must(mallory.openInvite(fresh))(t)
 	forged.Key.Secret = invite.NewSecret()
-	if _, err := mallory.JoinServer(forged.String()); !errors.Is(err, invite.ErrInvalid) {
+	if _, err := mallory.JoinServer(mallory.pass(forged)); !errors.Is(err, invite.ErrInvalid) {
 		t.Errorf("a forged key: %v", err)
 	}
 	must(mallory.JoinServer(fresh))(t)
@@ -445,7 +445,7 @@ func TestWritingAfterRemoval(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Mallory")
 	server := den(t, n, alice, bob, mallory)
-	before := must(alice.Invite(server))(t)
+	before := alice.inviteTo(server)
 	mallory.say(server, "as a member")
 	eventually(t, "both have it", func() bool { return len(alice.texts(server)) == 1 && len(bob.texts(server)) == 1 })
 	bob.shutdown()
@@ -516,7 +516,7 @@ func TestLettingBackIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "a new key", func() bool { return together(server, 2, alice, bob) })
-	must(mallory.JoinServer(must(alice.Invite(server))(t)))(t)
+	must(mallory.JoinServer(alice.inviteTo(server)))(t)
 	eventually(t, "Mallory is back", func() bool { return together(server, 2, alice, bob, mallory) && mallory.isOn(server, next) })
 	mallory.say(server, "after")
 	want := []string{"before", "a file", "without you", "after"} // also what Mallory wrote and their app deleted
@@ -542,7 +542,7 @@ func TestHistoryAfterRemoval(t *testing.T) {
 	n := startNode(t, "")
 	alice, bob, carol, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol"), startApp(t, "Mallory")
 	server := den(t, n, alice, bob, carol, mallory)
-	before := must(alice.Invite(server))(t)
+	before := alice.inviteTo(server)
 	bob.sendFile(server, []byte("a picture"))
 	eventually(t, "everyone has it", func() bool {
 		return !slices.ContainsFunc([]*testApp{alice, carol, mallory}, func(a *testApp) bool { return len(a.texts(server)) != 1 })
@@ -599,7 +599,7 @@ func TestDeletedWord(t *testing.T) {
 	n := startNode(t, "")
 	alice, carol, mallory := startApp(t, "Alice"), startApp(t, "Carol"), startApp(t, "Mallory")
 	server := den(t, n, alice, carol, mallory)
-	before := must(alice.Invite(server))(t)
+	before := alice.inviteTo(server)
 	carol.shutdown()
 	alice.newKey(server, mallory)
 	eventually(t, "the word is there", alice.informed)
@@ -626,7 +626,7 @@ func TestAskingInTheOldRoom(t *testing.T) {
 	n := startNode(t, "")
 	alice, carol, mallory := startApp(t, "Alice"), startApp(t, "Carol"), startApp(t, "Mallory")
 	server := den(t, n, alice, carol)
-	leaked := must(alice.Invite(server))(t)
+	leaked := alice.inviteTo(server)
 	carol.say(server, "told in confidence")
 	eventually(t, "Alice has it", func() bool { return len(alice.texts(server)) == 1 && carol.sent(server) })
 	key := carol.id.Key()
@@ -726,7 +726,7 @@ func TestTwoNewKeysAtOnce(t *testing.T) {
 	}
 	// The copy that is on its own gets back with an invite after one more change.
 	with.newKey(server)
-	must(without.JoinServer(must(with.Invite(server))(t)))(t)
+	must(without.JoinServer(with.inviteTo(server)))(t)
 	eventually(t, "all are together", func() bool { return together(server, 2, alice, other, bob, carol) })
 }
 
@@ -773,7 +773,7 @@ func TestRemovingWhoRunsTheNode(t *testing.T) {
 	if carol.state(server).Online {
 		t.Error("Carol found someone")
 	}
-	must(carol.JoinServer(must(bob.Invite(server))(t)))(t)
+	must(carol.JoinServer(bob.inviteTo(server)))(t)
 	eventually(t, "a new invite brings Carol there", func() bool { return carol.isOn(server, ours) && together(server, 1, alice, bob, carol) })
 	want := []string{"back in a month", "I'm back"}
 	eventually(t, "with what she wrote", func() bool { return slices.Equal(alice.texts(server), want) && slices.Equal(bob.texts(server), want) })
@@ -922,6 +922,6 @@ func TestWithoutCopyOfNewKey(t *testing.T) {
 	if err := erin.Send(server, erin.general(server), "hello?", "", nil); !errors.Is(err, errOut) {
 		t.Errorf("Erin could write: %v", err)
 	}
-	must(erin.JoinServer(must(bob.Invite(server))(t)))(t)
+	must(erin.JoinServer(bob.inviteTo(server)))(t)
 	eventually(t, "a new invite lets Erin in", func() bool { return together(server, 1, alice, bob, erin) })
 }

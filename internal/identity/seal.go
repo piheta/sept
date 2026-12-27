@@ -16,11 +16,16 @@ import (
 const sealContext = "sept-seal-v1"
 
 func (i *Identity) sealing() (hpke.PrivateKey, error) {
-	seed, err := hkdf.Key(sha256.New, i.private.Seed(), nil, sealContext, sha256.Size)
+	return hpke.MLKEM768X25519().DeriveKeyPair(derive(i.private.Seed(), sealContext))
+}
+
+// derive returns another secret from one, for one purpose.
+func derive(secret []byte, purpose string) []byte {
+	out, err := hkdf.Key(sha256.New, secret, nil, purpose, sha256.Size)
 	if err != nil {
-		return nil, err
+		panic(err) // only fails for absurd sizes
 	}
-	return hpke.MLKEM768X25519().DeriveKeyPair(seed)
+	return out
 }
 
 // SealKey is what others seal things for us with. It starts with the kind of key, so that

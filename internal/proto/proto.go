@@ -81,8 +81,11 @@ const (
 	TStatus    = "status"
 )
 
-// TRTC carries SDP in both directions.
-const TRTC = "rtc"
+// TRTC carries SDP in both directions, and TBox what is in a box.
+const (
+	TRTC = "rtc"
+	TBox = "box"
+)
 
 type Hello struct {
 	Nonce []byte `json:"nonce"`
@@ -165,6 +168,18 @@ type Send struct {
 	Keep  bool   `json:"keep,omitempty"`
 	Alone bool   `json:"alone,omitempty"`
 	Ref   int64  `json:"ref,omitempty"`
+}
+
+// Box is something sealed that waits on a node for a week, for whoever knows its ID: an invite.
+// With Data, an app puts that into a new box, and without, it asks what is in one. The node
+// answers both.
+type Box struct {
+	ID    string `json:"id"`
+	Data  []byte `json:"data,omitempty"`
+	Alone bool   `json:"alone,omitempty"` // the same login wants nothing else to stay
+	// From the node: whether the same login has others there, and why it didn't work.
+	Others bool   `json:"others,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 type Ack struct {

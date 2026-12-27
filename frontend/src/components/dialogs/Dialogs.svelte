@@ -54,7 +54,7 @@
         }}
         {onclose}
       >
-        Old invites stop working. Everyone here stays.
+        All invites so far stop working, whoever made them. Everyone here stays.
       </Confirm>
     {:else if dialog.kind === "channel"}
       <NameDialog

@@ -88,7 +88,19 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   await ann.button("Add a server").click();
   await ann.page.getByRole("textbox", { name: "Name" }).fill("Shed");
   await ann.button("Create").click();
-  const invite = (await ann.page.getByText(/^sept:/).textContent())!.trim();
+  const link = ann.page.getByText(/^sept:/);
+  const first = (await link.textContent())!.trim();
+  await ann.page.keyboard.press("Escape");
+  await ann.button("Shed options").click();
+  await ann.page.getByRole("menuitem", { name: "Invite people" }).click();
+  await ann.button("Stop earlier invites").click();
+  await expect(ann.page.getByText("Earlier invites stopped")).toBeVisible();
+  await expect(ann.button("Stop earlier invites")).toBeHidden();
+  const invite = (await link.textContent())!.trim();
+  await accept(bob, first);
+  await expect(bob.page.getByRole("alert")).toHaveText(/^This invite doesn't work any more/);
+  await bob.page.keyboard.press("Escape");
+
   await ann.page.keyboard.press("Escape");
   await ann.button("Shed options").click();
   await ann.page.getByRole("menuitem", { name: "Reset invites" }).click();
