@@ -200,41 +200,65 @@ func TestDecliningChat(t *testing.T) {
 	}
 }
 
-// Alice and Bob share two servers on two nodes, and each picks another for the
-// chat that both start at the same time. They end up on the same one.
+// Alice and Bob share two servers on two nodes, and each picks another for the chat that both
+// start. They end up on the same one: that of whoever wrote first, or the one whose address comes
+// first if both had written before they heard of each other.
 func TestBothStartingChat(t *testing.T) {
-	n1, n2 := startNode(t, ""), startNode(t, "")
-	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
-	first := must(alice.CreateServer("First", n1.addr))(t)
-	second := must(alice.CreateServer("Second", n2.addr))(t)
-	joinBy(t, alice, bob, second)
-	joinBy(t, alice, bob, first)
-	eventually(t, "both see each other", func() bool {
-		var ok bool
-		alice.locked(func() {
-			ok = alice.onNode(alice.servers[first], bob.id.Key()) && alice.onNode(alice.servers[second], bob.id.Key())
+	for _, test := range []struct{ hers, apart bool }{{true, true}, {false, true}, {true, false}, {false, false}} {
+		n1, n2 := startNode(t, ""), startNode(t, "")
+		if (n1.addr < n2.addr) != test.hers { // Alice picks the first, see OpenChat
+			n1, n2 = n2, n1
+		}
+		alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+		first := must(alice.CreateServer("First", n1.addr))(t)
+		second := must(alice.CreateServer("Second", n2.addr))(t)
+		joinBy(t, alice, bob, second)
+		joinBy(t, alice, bob, first)
+		eventually(t, "both see each other", func() bool {
+			seen := 0
+			for _, pair := range [][2]*testApp{{alice, bob}, {bob, alice}} {
+				pair[0].locked(func() {
+					for _, id := range []string{first, second} {
+						if pair[0].onNode(pair[0].servers[id], pair[1].id.Key()) {
+							seen++
+						}
+					}
+				})
+			}
+			return seen == 4
 		})
-		return ok
-	})
 
-	ours := must(alice.OpenChat(bob.id.Key()))(t)
-	theirs := must(bob.OpenChat(alice.id.Key()))(t)
-	if ours != theirs {
-		t.Fatal("two ids for one chat")
-	}
-	alice.write(ours, "hi Bob")
-	bob.write(theirs, "hi Alice")
-	eventually(t, "both have both messages", func() bool {
-		return len(alice.chatTexts(ours)) == 2 && len(bob.chatTexts(ours)) == 2
-	})
-	a, _ := alice.chatWith(bob)
-	b, _ := bob.chatWith(alice)
-	want := min(n1.addr, n2.addr)
-	if a.Node != want || b.Node != want {
-		t.Errorf("the chat is on %s and %s, want %s", a.Node, b.Node, want)
-	}
-	if a.Request || b.Request {
-		t.Error("a request after writing")
+		ours := must(alice.OpenChat(bob.id.Key()))(t)
+		theirs := must(bob.OpenChat(alice.id.Key()))(t)
+		if ours != theirs {
+			t.Fatal("two ids for one chat")
+		}
+		want := n1.addr
+		if test.apart {
+			want = min(n1.addr, n2.addr)
+			n1.stop()
+			n2.stop()
+		}
+		alice.write(ours, "hi Bob")
+		if !test.apart {
+			eventually(t, "Bob has it before he writes", func() bool { return len(bob.chatTexts(ours)) == 1 })
+		}
+		bob.write(theirs, "hi Alice")
+		if test.apart {
+			n1.start()
+			n2.start()
+		}
+		eventually(t, "both have both messages", func() bool {
+			return len(alice.chatTexts(ours)) == 2 && len(bob.chatTexts(ours)) == 2
+		})
+		a, _ := alice.chatWith(bob)
+		b, _ := bob.chatWith(alice)
+		if a.Node != want || b.Node != want {
+			t.Errorf("%+v: the chat is on %s and %s, want %s", test, a.Node, b.Node, want)
+		}
+		if a.Request || b.Request {
+			t.Error("a request after writing")
+		}
 	}
 }
 
