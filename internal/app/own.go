@@ -59,6 +59,9 @@ func (a *App) shareServer(s *server) {
 		return
 	}
 	inv, err2 := a.store.Invite(s.ID)
+	if inv.List != nil && inv.List.Person == a.store.Me() { // they have it already, and it can be long
+		inv.List = nil
+	}
 	data, err3 := json.Marshal(inv)
 	if err := errors.Join(err, err2, err3); err != nil {
 		slog.Error("tell our other devices", "error", err)
@@ -201,17 +204,14 @@ func (a *App) devices() ([]Device, error) {
 	list, err := a.store.Own()
 	_, said, err2 := a.store.Said()
 	on, _ := list.Devices()
-	by := map[string]string{}
-	for _, link := range list.Proof(on...).Links {
-		by[link.Add] = link.By
-	}
+	slices.SortStableFunc(on, func(a, b string) int { return cmp.Compare(list.Added(a).At, list.Added(b).At) })
 	out := []Device{}
 	for _, key := range on {
 		name := "Another device"
 		if key == a.id.Key() {
 			name = deviceName()
 		}
-		out = append(out, Device{Key: key, Name: cmp.Or(said["device/"+key], name), By: by[key]})
+		out = append(out, Device{Key: key, Name: cmp.Or(said["device/"+key], name), By: list.Added(key).By})
 	}
 	return out, errors.Join(err, err2)
 }
@@ -248,7 +248,7 @@ func (a *App) RemoveDevices(keys []string) error {
 		}
 	}
 	var keep []string // everything, so what they wrote stays
-	if len(keys) > identity.MaxDevices || added > 40 || len(data) > 64<<10 {
+	if len(keys) > identity.MaxDevices || added > 40 || len(data) > 96<<10 {
 		// Only someone who means harm added that many, left no room for new ones, or made the
 		// list so long that it hardly fits into an entry. We can't remove them one by one. But
 		// if we don't keep that the first one added them, they never belonged to us.
@@ -260,7 +260,11 @@ func (a *App) RemoveDevices(keys []string) error {
 	var failed error
 	for _, key := range keys {
 		if counts, err := a.relist(identity.Link{Remove: key, Keep: keep}); err != nil || !counts {
-			failed = cmp.Or(err, errors.New("this device is new. It can remove others from tomorrow on"))
+			why := "this device is new. It can remove others from tomorrow on"
+			if slices.ContainsFunc(list.Links, func(link identity.Link) bool { return link.Add == key && link.Words != nil }) {
+				why = "your 12 words added that one after this one. Only one that they add later can remove it"
+			}
+			failed = cmp.Or(err, errors.New(why))
 			break
 		}
 	}
@@ -295,9 +299,13 @@ func (a *App) relist(link identity.Link) (counts bool, err error) {
 	return true, a.store.Learn(list)
 }
 
-// relisted is for when another device of ours may have made one.
-func (a *App) relisted() {
+// relisted is for when another device of ours may have made one. We go by our notes, which hear of it
+// last, once there are new keys everywhere. But our words can have brought us back without those.
+func (a *App) relisted(heard identity.List) {
 	list, err := a.store.Own()
+	if a.shared() == nil {
+		list.Merge(heard.Links)
+	}
 	if err == nil {
 		err = a.store.Learn(list)
 	}

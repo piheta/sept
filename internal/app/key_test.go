@@ -53,7 +53,7 @@ func (a *testApp) newKey(server string, without ...*testApp) {
 		keys = append(keys, m.Key)
 	}
 	for _, b := range without {
-		keys = append(keys, b.id.Key())
+		keys = append(keys, b.store.Me())
 	}
 	if err := a.NewKey(server, keys); err != nil {
 		a.t.Fatal(err)

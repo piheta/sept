@@ -47,15 +47,13 @@
 >
   What may Sept use?
 </h1>
-<p class="mt-1.5 text-gray-300 short:hidden">All of it is optional, and you can change it later.</p>
+<p class="mt-1.5 text-gray-300 short:hidden">All optional. You can change it later.</p>
 <ul class="card mt-4 w-full max-w-[27rem] divide-y divide-line bg-white/5 px-3.5 short:mt-2">
   <Allow
     icon="mic"
     label="Microphone"
     state={mic.state}
-    hint={mic.live
-      ? "Say something, and watch the hills."
-      : hint(mic, "So that others can hear you in calls.")}
+    hint={mic.live ? "Say something, and watch the hills." : hint(mic, "For calls.")}
     onask={() => void mic.ask()}
   />
   <Allow
@@ -64,9 +62,7 @@
     state={camera.state}
     hint={hint(
       camera,
-      camera.state === "yes"
-        ? "It's off again until you turn it on."
-        : "Only when you turn it on in a call.",
+      camera.state === "yes" ? "It's off again until you turn it on." : "Only when you turn it on.",
     )}
     onask={() => void camera.ask()}
   />
@@ -76,7 +72,7 @@
     state={asking ? "asking" : desktop.status?.notifies ? "yes" : denied ? "no" : "new"}
     hint={denied && !asking && !desktop.status?.notifies
       ? refused("Notifications")
-      : "For messages when you're away."}
+      : "When you're away."}
     onask={() => void askToNotify()}
   />
 </ul>

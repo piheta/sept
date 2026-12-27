@@ -38,7 +38,7 @@ func (a *testApp) chats() []Server {
 
 func (a *testApp) chatWith(b *testApp) (Server, bool) {
 	for _, s := range a.chats() {
-		if s.Peer == b.id.Key() {
+		if s.Peer == b.store.Me() {
 			return s, true
 		}
 	}
@@ -363,7 +363,7 @@ func (a *testApp) knock(b *testApp, node string) packet {
 	}
 	inv.Node, inv.Peer, inv.Owner = node, a.id.Key(), a.id.Key()
 	data, _ := json.Marshal(inv)
-	return packet{Knock: &chatKnock{Boxes: [][]byte{must(identity.SealFor(b.id.SealKey(), knockContext, data))(a.t)}}}
+	return packet{Knock: sealKnock(data, [][]byte{b.id.SealKey()})}
 }
 
 // connectedTo tells whether an app has a connection to a node, and whether it is
@@ -494,8 +494,8 @@ func TestKnockAsSomeoneElse(t *testing.T) {
 	for _, by := range []*testApp{mallory, bob} {
 		key.By = by.id.Key()
 		data := must(json.Marshal(invite.Invite{Node: n.addr, Peer: bob.id.Key(), Key: &key}))(t)
-		box := must(identity.SealFor(alice.id.SealKey(), knockContext, data))(t)
-		alice.locked(func() { alice.knockedAt(alice.servers[server], chatKnock{Boxes: [][]byte{box}}) })
+		knock := sealKnock(data, [][]byte{alice.id.SealKey()})
+		alice.locked(func() { alice.knockedAt(alice.servers[server], *knock) })
 		if len(alice.chats()) > 0 {
 			t.Error("Alice has a chat that Bob didn't start")
 		}
@@ -784,9 +784,6 @@ func TestChatWithTwoDevices(t *testing.T) {
 // way to tell her in the chat. But they still meet in a server.
 func TestLosingEachOther(t *testing.T) {
 	quickly(t)
-	every := resyncEvery
-	resyncEvery = 500 * time.Millisecond
-	t.Cleanup(func() { resyncEvery = every })
 	n := startNode(t, "")
 	alice, desk, phone := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
 	server := den(t, n, alice, desk)

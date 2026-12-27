@@ -1,8 +1,10 @@
 package app
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -14,20 +16,20 @@ import (
 
 // quickly has apps do without waiting what would take a test too long.
 func quickly(t *testing.T) {
-	settled, renew, tell := identity.Settled, renewWithin, tellEvery
-	identity.Settled, renewWithin, tellEvery = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}
-	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery = settled, renew, tell })
+	settled, renew, tell, resync := identity.Settled, renewWithin, tellEvery, resyncEvery
+	identity.Settled, renewWithin, tellEvery, resyncEvery = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}, 500*time.Millisecond
+	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery, resyncEvery = settled, renew, tell, resync })
 }
 
 // removes takes b off the list of a's devices. The app that b has is a thief's, and goes on as if
-// nothing happened: it doesn't read there.
+// nothing happened: nothing changes its own list any more.
 func (a *testApp) removes(b *testApp) {
 	a.t.Helper()
-	b.locked(func() {
-		if err := b.leave(b.App.chatWith(b.store.Me())); err != nil {
-			a.t.Fatal(err)
-		}
-	})
+	db := must(sql.Open("sqlite3", "file:"+filepath.Join(b.dir, "sept-2.db")+"?_pragma=busy_timeout(10000)"))(a.t)
+	defer db.Close()
+	for _, column := range []string{"links ON members WHEN old.key", "until ON devices WHEN old.person"} {
+		must(db.Exec(fmt.Sprintf(`CREATE TRIGGER %.5s BEFORE UPDATE OF %s = '%s' BEGIN SELECT RAISE(IGNORE); END`, column, column, b.store.Me())))(a.t)
+	}
 	if err := a.RemoveDevices([]string{b.id.Key()}); err != nil {
 		a.t.Fatal(err)
 	}

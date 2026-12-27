@@ -37,7 +37,7 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - **Servers** have text and voice channels. You join one with an invite link, which
   works for a week. The link only has a code in it. The server's secret key waits on
   the node until then, sealed in a way that takes the code to open it. There are no
-  accounts to register: you are a key pair that is created on your device. The owner
+  accounts to register: you are a key that is created on your device. The owner
   can give a server an icon and drag its channels into the order everyone sees.
 - **Removing someone** gives the server a new key. Everyone else gets it, sealed for
   each of them, and moves along by themselves, even if they were offline for up to
@@ -72,6 +72,11 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   gave away. It can't read what comes after, and invites to your servers from before stop
   working. A new device can remove others after a day. Someone who set up Sept twice is two
   people. To become one, delete everything on one of the two, and add it.
+- **12 words** show your friends that it's still you if you lose all your devices. The setup
+  shows them once, and you can't get any later. Enter them on a new device, under
+  **I already use Sept**, and ask for new invites. The servers that you own are yours again,
+  and private chats come back by themselves once you share a server with the other person.
+  Then remove the devices you lost.
 - **A node** connects the members of a server. New servers go on Sept's own node in
   Sweden, which is open to everyone. It is one small program that anyone can host:
   add yours once, under Settings → Connection, and new servers go there instead.
@@ -121,7 +126,11 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   someone who changes their Sept to keep it.
 - The messages and files on your device are not encrypted. Use disk encryption.
 - A file nobody else opened within 30 days is only on the device it came from.
-- If you lose all your devices, you lose your identity. There is no recovery yet.
+- If you lose all your devices, what only they had is gone: your notes, and messages and
+  files that nobody else has. The 12 words only bring back who you are. If you skipped them,
+  or already used Sept before 0.9, not even that comes back. A second device keeps everything.
+- Whoever has your words can become you, and you can't get others. So keep them secret. Each
+  time you use them, they add a device to those you have. That works nine times.
 - Whoever has one of your devices, unlocked, is you until you remove it on another one.
   They can also add devices, and remove yours.
 - A malicious node could cut off messages or calls, and replay sound or video
@@ -218,7 +227,7 @@ when it makes its key. After that, `sept-node -address` prints it.
 
 ## Build the app
 
-You need Go 1.26+, [Bun](https://bun.sh) and the
+You need Go 1.27+, [Bun](https://bun.sh) and the
 [Wails](https://v3.wails.io) command line tool:
 
 ```bash

@@ -91,6 +91,8 @@ const fetchFile: Backend["fetchFile"] = async (server, message, index, file) => 
 export const backend: Backend = {
   getState: () => App.GetState() as Promise<State>,
   setName: App.SetName,
+  newWords: App.NewWords,
+  setUp: App.SetUp,
   setAbout: App.SetAbout,
   setPicture,
   pictureUrl: (id) => `/pictures/${id}`,

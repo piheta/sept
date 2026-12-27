@@ -10,17 +10,19 @@ import (
 )
 
 // A person is a list of devices, each with a key of its own. Their id is the key of the
-// first, and stays that for good, also when that device is gone.
+// first, and stays that for good, also when that device is gone. If they have words, see
+// words.go, it comes from those, and the first device is like any other.
 //
 // Any device on the list can add others and remove them, and there is nobody else to ask
 // who belongs to a person. So the changes prove themselves: each is signed by a device
-// that was on the list. They can come in any order and from anyone. Everyone has to come
-// to the same list, so changing what counts here takes an update for all apps at once.
+// that was on the list, or by the words. They can come in any order and from anyone. Everyone
+// has to come to the same list, so changing what counts here takes an update for all apps at
+// once.
 
-// Link is one change to a person's list. All of it but Sig is signed, as JSON, and that is
-// kept as it came. So later versions can add something to it.
+// Link is one change to a person's list. All of it but Sig and Words is signed, as JSON, and
+// that is kept as it came. So later versions can add something to it.
 type Link struct {
-	By  string `json:"by"` // the device that made it
+	By  string `json:"by"` // the device that made it, or the person if their words did
 	At  int64  `json:"at"`
 	Add string `json:"add,omitempty"` // a device that joins
 	Yes []byte `json:"yes,omitempty"` // from that one, see Join
@@ -29,15 +31,17 @@ type Link struct {
 	Remove string   `json:"remove,omitempty"`
 	Keep   []string `json:"keep,omitempty"`
 	Sig    []byte   `json:"-"`
+	Words  []byte   `json:"-"` // the key of the words, if they signed. They only add devices
 	body   []byte
 }
 
 type signedLink struct {
-	Body []byte `json:"b"`
-	Sig  []byte `json:"s"`
+	Body  []byte `json:"b"`
+	Sig   []byte `json:"s"`
+	Words []byte `json:"w,omitempty"`
 }
 
-func (l Link) MarshalJSON() ([]byte, error) { return json.Marshal(signedLink{l.body, l.Sig}) }
+func (l Link) MarshalJSON() ([]byte, error) { return json.Marshal(signedLink{l.body, l.Sig, l.Words}) }
 
 func (l *Link) UnmarshalJSON(data []byte) error {
 	type plain Link // without these methods
@@ -45,8 +49,17 @@ func (l *Link) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return err
 	}
-	l.body, l.Sig = s.Body, s.Sig
+	l.body, l.Sig, l.Words = s.Body, s.Sig, s.Words
 	return json.Unmarshal(s.Body, (*plain)(l))
+}
+
+func (l *Link) write() {
+	type plain Link
+	l.body, _ = json.Marshal((*plain)(l)) // strings and numbers always marshal
+}
+
+func (l Link) signed(person string) []byte {
+	return frame(linkContext, [][]byte{[]byte(person), l.body})
 }
 
 const (
@@ -56,7 +69,7 @@ const (
 
 // ID names a link by what was signed.
 func (l Link) ID(person string) string {
-	sum := sha256.Sum256(frame(linkContext, [][]byte{[]byte(person), l.body}))
+	sum := sha256.Sum256(l.signed(person))
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
@@ -64,15 +77,18 @@ func (l Link) ID(person string) string {
 // added again, or it would count as a new one.
 func (l Link) valid(person string) bool {
 	return (l.Add == "") != (l.Remove == "") && l.At >= 0 && len(l.body) <= maxLink &&
-		Verify(l.By, linkContext, l.Sig, []byte(person), l.body) &&
+		(l.Words == nil && VerifyRaw(l.By, l.signed(person), l.Sig) || l.By == person && l.Add != "" && l.signedByWords(person)) &&
 		(l.Add == "" || l.Add != person && Verify(l.Add, joinContext, l.Yes, []byte(person)))
 }
 
 // settled tells whether who made a link was on the list, and for long enough if it removes
-// another device, see Settled.
-func (l Link) settled(joined map[string]Link) bool {
+// another device, see Settled. One that the words added doesn't have to wait, and can't be removed
+// by those from before. The words only add devices, and nobody has checked yet who signed this.
+func (l Link) settled(joined map[string]place) bool {
 	by, known := joined[l.By]
-	return known && (l.Remove == "" || l.Remove == l.By || min(l.At, now())-by.At >= Settled.Milliseconds())
+	other := joined[l.Remove]
+	return l.Words != nil && l.Add != "" || known && (l.Remove == "" || l.Remove == l.By ||
+		(other.Words == nil || by.since >= other.At) && (by.Words != nil || min(l.At, now())-by.At >= Settled.Milliseconds()))
 }
 
 // Join signs that this device wants to belong to a person. Nobody can add it otherwise.
@@ -88,9 +104,8 @@ func (i *Identity) Change(l List, link Link) Link {
 			link.Keep = append(link.Keep, other.ID(l.Person))
 		}
 	}
-	type plain Link
-	link.body, _ = json.Marshal(plain(link)) // strings and numbers always marshal
-	link.Sig = i.Sign(linkContext, []byte(l.Person), link.body)
+	link.write()
+	link.Sig = i.SignRaw(link.signed(l.Person))
 	return link
 }
 
@@ -110,11 +125,13 @@ type List struct {
 // other apps the first ones count, where it matters.
 const MaxDevices = 10
 
-// maxAdded is how many devices a person can ever have, maxRemoved how many of them each can
-// remove, and maxLink how long a link can be. So nobody can fill up everyone else's app. A
-// device doesn't share the second with others, or a thief could stay by using it up.
+// maxAdded is how many devices a person can ever have, maxWords how often they can use their
+// words, maxRemoved how many devices each can remove, and maxLink how long a link can be. So
+// nobody can fill up everyone else's app. The words and a device don't share theirs with others,
+// or a thief could stay by using it up.
 const (
 	maxAdded   = 50
+	maxWords   = 10
 	maxRemoved = 20
 	maxLink    = 2 << 10
 )
@@ -192,45 +209,78 @@ func (l *List) Merge(more []Link) (news bool) {
 
 // fits tells whether a link is a new one, and there is room for it.
 func (l List) fits(link Link) bool {
-	added, removed := 0, 0
+	added, words, removed := 0, 0, 0
 	for _, other := range l.Links {
 		if bytes.Equal(other.body, link.body) {
 			return false
 		}
-		if other.Add != "" {
+		if other.Words != nil {
+			words++
+		} else if other.Add != "" {
 			added++
 		} else if other.By == link.By {
 			removed++
 		}
 	}
+	if link.Words != nil {
+		return words < maxWords
+	}
 	return link.Add != "" && added < maxAdded || link.Remove != "" && removed < maxRemoved
 }
 
-// joined has how each device got on the list, and when. That isn't before the one that added
-// it. There has to be a way from the first one, as devices could also add each other.
-func (l List) joined() map[string]Link {
-	out := map[string]Link{l.Person: {}}
+// place is how a device got on the list, and when: with what the words said last about it, or
+// else with the first link that added it. since is when the words were last used that it goes
+// back to.
+type place struct {
+	Link
+	since int64
+}
+
+// joined has the places of all devices. None joined before the one that added it. There has to be a
+// way from the words or from the first one, as devices could also add each other. An id that comes
+// from words is no device, even if someone could sign with it one day: that takes a quantum computer.
+func (l List) joined() map[string]place {
+	out := map[string]place{}
+	for _, link := range l.Links {
+		if link.Words != nil && link.At >= out[link.Add].At {
+			out[link.Add] = place{link, link.At}
+		}
+	}
+	if len(out) == 0 {
+		out[l.Person] = place{}
+	}
 	for again := true; again; {
 		again = false
 		for _, link := range l.Links {
 			by, known := out[link.By]
-			if link.Add == "" || !known {
+			if link.Add == "" || link.Words != nil || !known {
 				continue
 			}
 			link.At = max(link.At, by.At)
-			if before, twice := out[link.Add]; !twice || link.At < before.At {
-				out[link.Add], again = link, true
+			before, twice := out[link.Add]
+			after := place{before.Link, max(before.since, by.since)}
+			if !twice || before.Words == nil && link.At < before.At {
+				after.Link = link
+			} else if after.since == before.since {
+				continue
 			}
+			out[link.Add], again = after, true
 		}
 	}
 	return out
 }
 
+// Added is how a device got on the list, see place. So nobody can say that two added each other.
+func (l List) Added(device string) Link { return l.joined()[device].Link }
+
 // counts tells whether a link was made by a device on the list, before that was removed. A
 // removal that Settle goes by stands even if its maker is gone since, as long as nobody else
 // removed the same one. Otherwise devices could undo each other's links in a ring, and every
 // new key would call for the next.
-func (l List) counts(link Link, joined map[string]Link) bool {
+func (l List) counts(link Link, joined map[string]place) bool {
+	if link.Words != nil {
+		return true
+	}
 	id := link.ID(l.Person)
 	_, known := joined[link.By]
 	_, stands := joined[link.Remove]
@@ -249,7 +299,7 @@ func (l List) counts(link Link, joined map[string]Link) bool {
 // voids tells whether a link takes away others. Most don't, and to look at all of them again
 // takes long.
 func (l List) voids(link Link) bool {
-	return link.Remove != "" && slices.ContainsFunc(l.Links, func(other Link) bool {
+	return link.Words != nil || link.Remove != "" && slices.ContainsFunc(l.Links, func(other Link) bool {
 		return other.By == link.Remove && !slices.Contains(link.Keep, other.ID(l.Person))
 	})
 }
@@ -275,7 +325,10 @@ func (l List) Early(heard List) bool {
 // aren't on it any more with the date until which they count. Removing one that was never there
 // says nothing about it: it may be someone else's.
 func (l List) Devices() (on []string, out map[string]int64) {
-	on, out = []string{l.Person}, map[string]int64{}
+	out = map[string]int64{}
+	if !slices.ContainsFunc(l.Links, func(link Link) bool { return link.Words != nil }) {
+		on = append(on, l.Person)
+	}
 	for _, link := range l.Links {
 		if link.Add != "" && !slices.Contains(on, link.Add) {
 			on = append(on, link.Add)
@@ -298,11 +351,15 @@ func (l List) Sure(device string) bool {
 
 // Proof is the part of a list that shows that devices belong to the person.
 func (l List) Proof(devices ...string) List {
-	out, joined := List{Person: l.Person}, l.joined()
-	for _, device := range devices {
-		for link := joined[device]; link.Add != ""; link = joined[link.By] {
-			out.Links = append(out.Links, link)
-			delete(joined, link.Add)
+	out := List{Person: l.Person}
+	for i := 0; i < len(devices); i++ {
+		if slices.Contains(devices[:i], devices[i]) {
+			continue
+		}
+		for _, link := range l.Links {
+			if link.Add == devices[i] {
+				out.Links, devices = append(out.Links, link), append(devices, link.By)
+			}
 		}
 	}
 	return out

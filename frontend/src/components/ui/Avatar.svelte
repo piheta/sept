@@ -4,7 +4,7 @@
   import ProfilePicture from "./ProfilePicture.svelte";
 
   type Props = {
-    /** The member's public key. */
+    /** The member's id. */
     id: string;
     size?: string;
     speaking?: boolean;

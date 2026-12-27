@@ -203,14 +203,129 @@ func TestThiefIsFast(t *testing.T) {
 	expect(t, "who comes first", early, desk, laptop)
 }
 
+// Someone lost all their devices, and comes back with their words. A thief has the devices.
+func TestWordsComeFirst(t *testing.T) {
+	Settled = 24 * time.Hour
+	defer func() { Settled = 0 }()
+	const day = int64(24 * time.Hour / time.Millisecond)
+	now := time.Now().UnixMilli()
+	hers, his := openWords(t, herWords), openWords(t, NewWords())
+	person := hers.Person
+	desk, phone := newDevice(1, person), newDevice(2, person)
+	desk.list.Merge([]Link{hers.Add(desk.Identity, 1)}) // as in the setup
+	expect(t, "the first device", desk.list, desk)
+	if _, known := desk.list.joined()[person]; known {
+		t.Error("whoever finds a key that fits her id is a device of hers")
+	}
+	desk.add(phone, now-6*day)
+	phone.hears(desk)
+
+	// Nobody else can say something in the name of the words.
+	friend := desk.list
+	other := newDevice(5, person)
+	link := func(person string, sign *Words, change func(l *Link)) Link {
+		l := Link{By: person, At: now, Add: other.Key(), Yes: other.Join(person), Words: hers.key()}
+		change(&l)
+		l.write()
+		l.Sig, _ = sign.signer.Sign(nil, l.signed(person), nil)
+		return l
+	}
+	device := link(person, hers, func(*Link) {})
+	device.Sig = desk.SignRaw(device.signed(person))
+	for what, l := range map[string]Link{
+		"signed by a device":      device,
+		"with other words":        link(person, his, func(l *Link) { l.Words = his.key() }),
+		"signed by other words":   link(person, his, func(*Link) {}),
+		"without the keys":        link(person, hers, func(l *Link) { l.Words = nil }),
+		"with a piece of them":    link(person, hers, func(l *Link) { l.Words = l.Words[:1] }),
+		"by a device":             link(person, hers, func(l *Link) { l.By = desk.Key() }),
+		"without the other's yes": link(person, hers, func(l *Link) { l.Yes = nil }),
+		"removing a device":       link(person, hers, func(l *Link) { l.Add, l.Yes, l.Remove = "", nil, desk.Key() }),
+	} {
+		if friend.Merge([]Link{l}) {
+			t.Errorf("it counts %s", what)
+		}
+	}
+	old := newDevice(6, "")
+	if old.list.Merge([]Link{link(old.Key(), his, func(l *Link) { l.Words = his.key() })}) {
+		t.Error("someone gave words to a person who has none")
+	}
+	later := append([]byte{10}, hers.key()[1:]...)
+	if l := (List{Person: personOf(later)}); l.Merge([]Link{link(l.Person, hers, func(l *Link) { l.Words = later })}) {
+		t.Error("it took a kind of key that it doesn't know for another one")
+	}
+
+	// She comes back without knowing what was there, now, or on a computer whose clock is years behind.
+	// What the lost ones say about hers doesn't count, whatever the order, and hers doesn't have to wait.
+	for _, at := range []int64{now, now - 3000*day} {
+		friend, laptop := friend, newDevice(3, person)
+		laptop.list.Merge([]Link{hers.Add(laptop.Identity, at)})
+		laptop.hears(desk)
+		claims := []Link{
+			phone.Change(phone.list, Link{At: now, Remove: laptop.Key()}),
+			desk.Change(desk.list, Link{At: now, Remove: laptop.Key()}),
+			desk.Change(desk.list, Link{At: now, Remove: person}),
+			desk.Change(desk.list, Link{At: 1, Add: laptop.Key(), Yes: laptop.Join(person)}), // as if it had been there for long
+		}
+		thief := desk.list
+		thief.Merge(claims)
+		for what, l := range map[string]List{
+			"she is heard first": Settle(person, nil, slices.Concat(laptop.list.Links, claims)),
+			"he is heard first":  Settle(person, nil, slices.Concat(claims, laptop.list.Links)),
+			"by a key of his":    Settle(person, thief.IDs(), slices.Concat(claims, laptop.list.Links)),
+			"by two of his":      Settle(person, append(laptop.list.IDs(), claims[1].ID(person), claims[3].ID(person)), slices.Concat(claims, laptop.list.Links)),
+		} {
+			expect(t, what, l, desk, phone, laptop)
+		}
+		if !Settle(person, laptop.list.IDs(), laptop.list.Links).Sure(laptop.Key()) {
+			t.Error("whoever claims the laptop has it, although a key says that her words added it")
+		}
+		laptop.remove(desk, now)
+		laptop.remove(phone, now)
+		friend.Merge(claims)
+		friend.Merge(laptop.list.Links)
+		friend.Merge([]Link{desk.Change(desk.list, Link{At: 2, Add: other.Key(), Yes: other.Join(person)})})
+		expect(t, "she threw them out", friend, laptop)
+	}
+
+	// What the new one added can do that, too, once it was there for a day.
+	laptop := newDevice(3, person)
+	laptop.list.Merge([]Link{hers.Add(desk.Identity, now-9*day), hers.Add(laptop.Identity, now-3*day)})
+	tablet := newDevice(7, person)
+	laptop.add(tablet, now-2*day)
+	tablet.hears(laptop)
+	tablet.remove(desk, now)
+	expect(t, "her tablet threw it out", tablet.list, laptop, tablet)
+	tablet.list.Merge([]Link{hers.Add(desk.Identity, now-day)})
+	expect(t, "she had added it again since", tablet.list, desk, laptop, tablet)
+
+	// The words work again and again, but not without end.
+	list := List{Person: person}
+	for i := range maxWords + 1 {
+		list.Merge([]Link{hers.Add(newDevice(10+i, person).Identity, now)})
+	}
+	if on, _ := list.Devices(); len(on) != maxWords {
+		t.Errorf("%d devices", len(on))
+	}
+}
+
 // What people end up with doesn't depend on the order in which they hear of things, unless
-// devices remove each other. Here none removes one that came before it.
+// devices remove each other. Here none removes one that came before it, unless the words were used
+// since then.
 func TestAnyOrder(t *testing.T) {
+	hers := openWords(t, herWords)
 	for seed := range seeds(100) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		first := newDevice(0, "")
-		all := []*device{first}
+		all, since := []*device{first}, []int{0} // which device they go back to
 		var links []Link
+		words := seed%2 == 1
+		if words {
+			first.list.Person = hers.Person
+			links = append(links, hers.Add(first.Identity, 0))
+			first.list.Merge(links)
+		}
+		person := first.list.Person
 		for at := range int64(4 + r.IntN(14)) {
 			i := r.IntN(len(all))
 			d := all[i]
@@ -220,13 +335,22 @@ func TestAnyOrder(t *testing.T) {
 			}
 			switch n := r.IntN(10); {
 			case n < 4 && len(all) < 9:
-				next := newDevice(len(all), first.Key())
-				links = append(links, d.add(next, at))
+				next := newDevice(len(all), person)
+				if words && n == 0 {
+					links, since = append(links, hers.Add(next.Identity, at+1)), append(since, len(all))
+					next.list.Merge(links[len(links)-1:])
+				} else {
+					links, since = append(links, d.add(next, at)), append(since, since[i])
+				}
 				next.hears(d)
 				all = append(all, next)
+			case n < 6 && since[i] > 0:
+				if j := r.IntN(since[i]); since[j] < since[i] && slices.Contains(on, all[j].Key()) {
+					links = append(links, d.remove(all[j], at))
+				}
 			case n < 6 && i+1 < len(all):
-				if other := all[i+1+r.IntN(len(all)-i-1)]; slices.Contains(on, other.Key()) {
-					links = append(links, d.remove(other, at))
+				if j := i + 1 + r.IntN(len(all)-i-1); since[j] == since[i] && slices.Contains(on, all[j].Key()) {
+					links = append(links, d.remove(all[j], at))
 				}
 			default:
 				d.hears(all[r.IntN(len(all))])
@@ -234,7 +358,7 @@ func TestAnyOrder(t *testing.T) {
 		}
 		var want string
 		for range 8 {
-			l := List{Person: first.Key()}
+			l := List{Person: person}
 			inPieces(r, links, func(some []Link) { l.Merge(some) })
 			l.Merge(links) // what the sender knew
 			got := fmt.Sprint(says(l), len(l.Links))
@@ -260,19 +384,28 @@ func inPieces(r *rand.Rand, links []Link, hear func(some []Link)) {
 
 // Devices with changed apps add and remove each other at will, also twice and in rings. Friends
 // hear of that in any order, and see different devices until they go by the same ids. Then one
-// of the devices removes another. That has no say any more, whatever its app claims to know.
+// of the devices removes another. That has no say any more, whatever its app claims to know. Half of
+// the people have words, and use them now and then.
 func TestSettle(t *testing.T) {
-	disputes := 0
+	disputes, hers := 0, openWords(t, herWords)
 	for seed := range seeds(100) {
 		r := rand.New(rand.NewPCG(seed, 3))
-		first := newDevice(0, "")
+		first, words := newDevice(0, ""), seed%2 == 1
 		person, all := first.Key(), []*device{first}
+		var links []Link
+		if words {
+			person = hers.Person
+			links = append(links, hers.Add(first.Identity, 0))
+		}
 		for i := range 2 + r.IntN(6) {
 			all = append(all, newDevice(i+1, person))
 		}
-		var links []Link
 		say := func(by *device) {
 			link, other := Link{At: r.Int64N(1000), Keep: []string{}}, all[r.IntN(len(all))]
+			if words && r.IntN(12) == 0 {
+				links = append(links, hers.Add(other.Identity, link.At))
+				return
+			}
 			if r.IntN(5) < 3 {
 				link.Add, link.Yes = other.Key(), other.Join(person)
 			} else {
@@ -328,12 +461,17 @@ func TestSettle(t *testing.T) {
 			return all[slices.IndexFunc(all, func(d *device) bool { return d.Key() == key })]
 		}
 		mine, stolen, his := find(on[1]), find(on[0]), newDevice(100, person)
+		if words {
+			mine = newDevice(101, person)
+			links = append(links, hers.Add(mine.Identity, 1000))
+			list = settle(hear())
+		}
 		links = append(links, mine.Change(list, Link{At: 1000, Remove: stolen.Key(), Keep: list.Proof(mine.Key()).IDs()}))
 		list = settle(hear())
 		if on, _ := list.Devices(); slices.Contains(on, stolen.Key()) {
 			t.Fatalf("seed %d: it's still there", seed)
 		}
-		all = append(all, his)
+		all, words = append(all, his), false
 		links = append(links, stolen.Change(list, Link{At: r.Int64N(2000), Add: his.Key(), Yes: his.Join(person)}))
 		for range 10 {
 			say(stolen)
@@ -396,7 +534,9 @@ func TestNewDeviceWaits(t *testing.T) {
 	if friend.Early(List{Links: []Link{soon}}) || !friend.Early(List{Links: []Link{late}}) {
 		t.Error("only the later one can count tomorrow")
 	}
-	named := append(slices.Clone(friend.Links), soon)
+	posing := soon
+	posing.Words = []byte("as if hers had signed it")
+	named := append(slices.Clone(friend.Links), soon, posing)
 	expect(t, "a key that he made doesn't help", Settle(person, List{Person: person, Links: named}.IDs(), named), desk, phone, his)
 	added := his.Change(his.list, Link{At: now - 90*hour, Add: other.Key(), Yes: other.Join(person)})
 	friend.Merge([]Link{added, other.Change(his.list, Link{At: now, Remove: desk.Key()})})

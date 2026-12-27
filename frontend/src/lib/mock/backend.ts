@@ -84,6 +84,12 @@ function filming(who: string, on = true) {
   changed();
 }
 
+/** Has a device turn up that someone had before their words brought them back. */
+function lost() {
+  state.me!.devices.unshift({ key: newId(), name: "Another device", by: me.key });
+  changed();
+}
+
 /** Has the other device ask, while someone adds one. */
 const asking = (asks: string) => emit("link", { asks, done: false, reason: "" });
 
@@ -127,6 +133,16 @@ export const backend: Backend = {
     for (const s of state.servers)
       for (const m of s.members) if (m.key === me.key) m.name = trimmed;
     changed();
+  },
+  async newWords() {
+    return "river autumn puzzle lemon orbit velvet harbor clock maple rocket silver tiger";
+  },
+  async setUp(name, words, back) {
+    const count = words.trim().split(/[\s,;]+/).length;
+    if (count !== 12) throw new Error(`it takes 12 words, and these are ${count}`);
+    me.device = me.devices[0].key = newId();
+    await backend.setName(name);
+    if (back) setTimeout(lost, 3000); // as if a friend had let them in
   },
   async setAbout(text) {
     await wait();

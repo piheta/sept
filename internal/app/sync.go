@@ -286,7 +286,6 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 		}
 		if a.notes(s) {
 			a.inStep()
-			a.shareNews()
 		}
 		a.touch()
 	}
@@ -637,6 +636,7 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 		}
 	}
 	whose, moves, ours := false, false, false
+	heard := identity.List{Person: a.store.Me()}
 	for _, signed := range entries {
 		e, fresh, err := a.store.Receive(s.ID, signed)
 		if err != nil {
@@ -644,6 +644,9 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 			continue
 		}
 		whose = whose || e.Devices != nil
+		if e.Devices != nil && e.Devices.Person == heard.Person {
+			heard.Links = append(heard.Links, e.Devices.Links...)
+		}
 		if e.Devices != nil || e.Seal != nil { // someone removed a device, or a chat can have its first key now
 			a.renewSoon()
 		}
@@ -673,8 +676,8 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 			ours = ours || e.Kind == store.KindPart && a.notes(s)
 		}
 	}
-	if whose && a.notes(s) {
-		a.relisted()
+	if len(heard.Links) > 0 {
+		a.relisted(heard)
 		if a.servers[s.ID] != s {
 			return // they removed this one
 		}

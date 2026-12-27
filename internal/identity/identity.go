@@ -89,7 +89,7 @@ func decode(key string) (ed25519.PublicKey, bool) {
 	return public, ok
 }
 
-// ValidKey tells whether key has the form of a public key.
+// ValidKey tells whether key has the form of a public key, which is also that of all ids of people.
 func ValidKey(key string) bool {
 	_, ok := decode(key)
 	return ok

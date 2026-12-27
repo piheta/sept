@@ -23,7 +23,8 @@ type Me struct {
 	Removed bool     `json:"removed"`
 }
 
-// Device is one of ours. By is the one that added it, if it isn't the first.
+// Device is one of ours. By is the one that added it, or our id if our words did, or "" for the
+// first one.
 type Device struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`

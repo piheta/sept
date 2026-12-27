@@ -154,7 +154,7 @@ func (a *testApp) state(server string) Server {
 }
 
 func (a *testApp) knows(server string, b *testApp) bool {
-	return slices.ContainsFunc(a.state(server).Members, func(m Member) bool { return m.Key == b.id.Key() })
+	return slices.ContainsFunc(a.state(server).Members, func(m Member) bool { return m.Key == b.store.Me() })
 }
 
 // onDisk counts how often a text is in the files of an app.

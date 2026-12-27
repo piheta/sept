@@ -53,7 +53,7 @@ export type Dialog =
   | { kind: "delete-channel"; server: string; id: string; name: string }
   | { kind: "delete-message"; server: string; message: Message }
   | { kind: "add-device" }
-  | { kind: "remove-device"; device: Device }
+  | { kind: "remove-device"; device: Device | null }
   | { kind: "erase" };
 
 export interface Toast {
@@ -61,8 +61,10 @@ export interface Toast {
   tone: "error" | "info";
   title: string;
   text: string;
-  /** A new device of ours, if it's about that. Then it stays until someone answers it. */
+  /** A device of ours, if it's about that. Then it stays until someone answers it. */
   device?: Device;
+  /** Whether that was there before our words brought us back. */
+  lost?: boolean;
 }
 
 /** Whether someone is at our window. A closed one may still claim to have the focus. */
@@ -207,7 +209,7 @@ class App {
     const notes = this.chats.find((c) => c.peer === me.key) ?? null;
     return [{ key: me.key, name: me.name, online: true, chat: notes, me: true }, ...others];
   });
-  /** By public key. People look the same in every server. */
+  /** By their id. People look the same in every server. */
   profiles = $derived.by(() => {
     const all: Record<string, Profile> = {};
     for (const s of this.#all) for (const m of everyoneIn(s)) all[m.key] = m.profile;
@@ -362,15 +364,26 @@ class App {
   }
 
   /**
-   * Says so when another device added one, as a thief could do that. After a restart it says so
-   * again, until someone has answered.
+   * Says so when another device added one, as a thief could do that. One that we only hear of now,
+   * but that was there before this one, is from before our words brought us back. It asks once
+   * about all of those. After a restart it says so again, until someone has answered.
    */
   #meetDevices({ device: ours, devices }: Me) {
     const isNew = !this.#devices.includes(ours);
+    let lost = true;
     for (const device of devices) {
       const { key, name, by } = device;
+      if (key === ours) lost = false;
       if (this.#devices.includes(key) || this.toasts.some((t) => t.device?.key === key)) continue;
-      if (isNew || by === ours) this.#know(device);
+      if (isNew || by === ours || (lost && this.toasts.some((t) => t.lost))) this.#know(device);
+      else if (lost)
+        this.toast(
+          "info",
+          "Lost your other devices?",
+          "Whoever has them can read and write as you.",
+          device,
+          lost,
+        );
       else this.toast("info", "New device", `${name} was added to your devices.`, device);
     }
   }
@@ -597,9 +610,9 @@ class App {
     void desktop.tell(place, title, plain(n.text));
   }
 
-  toast(tone: Toast["tone"], title: string, text: string, device?: Device) {
+  toast(tone: Toast["tone"], title: string, text: string, device?: Device, lost = false) {
     const id = nextToast++;
-    this.toasts = [...this.toasts.slice(-3), { id, tone, title, text, device }];
+    this.toasts = [...this.toasts.slice(-3), { id, tone, title, text, device, lost }];
     if (!device) setTimeout(() => this.dismiss(id), tone === "error" ? 8000 : 5000);
   }
 

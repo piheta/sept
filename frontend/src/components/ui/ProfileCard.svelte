@@ -6,7 +6,7 @@
   import ProfilePicture from "./ProfilePicture.svelte";
 
   type Props = {
-    /** The member's public key. */
+    /** The member's id. */
     id: string;
     name: string;
     /** Shown instead of what is saved, while it's being written. */

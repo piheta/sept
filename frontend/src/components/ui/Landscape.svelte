@@ -1,7 +1,7 @@
 <script lang="ts">
   import { avatarArt } from "../../lib/avatar";
 
-  /** The picture everyone has from the start, drawn from their public key. */
+  /** The picture everyone has from the start, drawn from their id. */
   let { id, class: className = "" }: { id: string; class?: string } = $props();
 
   const art = $derived(avatarArt(id));

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -25,10 +26,11 @@ import (
 // connect anywhere, and show their node where we are. So a chat that someone
 // else put on a node we don't use waits until we accept it, see addressFor.
 
-// chatKnock is for the other person of a private chat. Each box has an invite to it, sealed
-// for one of their devices. Nobody else can tell whom it is for.
+// chatKnock is for the other person of a private chat. It has an invite to that, and a box for
+// each of their devices with the code to open it. Nobody else can tell whom it is for.
 type chatKnock struct {
-	Boxes [][]byte `json:"boxes"`
+	Invite []byte   `json:"invite"`
+	Boxes  [][]byte `json:"boxes"`
 }
 
 const knockContext = "sept-knock-v2"
@@ -259,22 +261,21 @@ func (a *App) reachOut(chat *server) {
 
 func (a *App) knockFor(chat *server) (packet, error) {
 	inv, err := a.store.Invite(chat.ID)
-	if err != nil {
-		return packet{}, err
-	}
 	inv.Peer = a.store.Me() // for them it's with us
-	data, err := json.Marshal(inv)
-	if err != nil {
-		return packet{}, err
-	}
-	seals, err := a.store.Seals(chat.Server)
-	k := &chatKnock{}
+	data, err2 := json.Marshal(inv)
+	seals, err3 := a.store.Seals(chat.Server)
+	return packet{Knock: sealKnock(data, seals)}, errors.Join(err, err2, err3)
+}
+
+func sealKnock(inv []byte, seals [][]byte) *chatKnock {
+	code := rand.Text()
+	k := &chatKnock{Invite: invite.Box(code).Seal(inv)}
 	for _, seal := range seals {
-		if box, err := identity.SealFor(seal, knockContext, data); err == nil {
+		if box, err := identity.SealFor(seal, knockContext, []byte(code)); err == nil {
 			k.Boxes = append(k.Boxes, box)
 		}
 	}
-	return packet{Knock: k}, err
+	return k
 }
 
 // knockStored handles the node's confirmation of a knock. Expects a.mu.
@@ -303,12 +304,16 @@ func (a *App) setKnock(chat *server, via string, stored bool) {
 // knockedAt handles a knock in a server. Expects a.mu.
 func (a *App) knockedAt(s *server, k chatKnock) {
 	for _, box := range k.Boxes {
-		data, err := a.id.Unseal(knockContext, box)
+		code, err := a.id.Unseal(knockContext, box)
 		if err != nil {
 			continue // it's for someone else
 		}
 		var inv invite.Invite
-		if err = json.Unmarshal(data, &inv); err == nil {
+		data, err := invite.Box(string(code)).Open(k.Invite)
+		if err == nil {
+			err = json.Unmarshal(data, &inv)
+		}
+		if err == nil {
 			err = a.answer(s, inv)
 		}
 		if err != nil {
@@ -331,13 +336,21 @@ func (a *App) answer(s *server, inv invite.Invite) error {
 	if node, err := invite.NormalizeNode(inv.Node); err != nil || node != inv.Node || name == "" || id == "" || inv.Key == nil {
 		return invite.ErrInvalid
 	}
-	if notes := a.shared(); inv.Peer == a.store.Me() { // another device of ours, which signed all that counts here
-		if notes == nil {
+	chat := a.chatWith(inv.Peer)
+	if inv.Peer == a.store.Me() { // another device of ours, which signed all that counts here
+		if chat == nil {
 			return invite.ErrInvalid
 		}
-		_, _, err := a.store.Take(inv, false)
-		a.follow(notes)
-		return err
+		if _, _, err := a.store.Take(inv, false); err != nil {
+			return err
+		}
+		// Our words may have brought us back, and then nobody knew where our notes are. But this
+		// can also come from a device that we lost, and a node sees where we are.
+		if a.alone(chat) && a.addressFor(store.Server{Node: inv.Node, Peer: inv.Peer, Request: true}) != "" {
+			return a.moveChat(chat, inv.Node)
+		}
+		a.follow(chat)
+		return nil
 	}
 	turnedDown, err := a.store.Declined(inv.Peer)
 	_, said, err2 := a.store.Said()
@@ -347,7 +360,6 @@ func (a *App) answer(s *server, inv invite.Invite) error {
 	ask := func(text string, request bool) {
 		a.emit(EventNotify, NotifyEvent{Server: id, Channel: store.ChatChannel, Name: name, Text: text, Chat: true, Request: request})
 	}
-	chat := a.chatWith(inv.Peer)
 	other := chat != nil && chat.ID != id // up to 0.8, chats had other ids, and such a one stays
 	if other && (len(chat.Secret) > 0 || chat.Knock == "") {
 		a.tell(s, chat, inv)

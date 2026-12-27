@@ -132,7 +132,8 @@
           Your other devices keep what they have. Remove this one there as well.
         {:else}
           <p class="text-amber-200">
-            This is your only device. Nobody can bring back your messages, or who you are.
+            This is your only device. Nobody can bring back your messages or, without your 12 words,
+            who you are.
           </p>
         {/if}
       </Confirm>

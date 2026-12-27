@@ -35,10 +35,10 @@
             small
             onclick={() => {
               app.dismiss(toast.id);
-              app.dialog = { kind: "remove-device", device };
+              app.dialog = { kind: "remove-device", device: toast.lost ? null : device };
             }}
           >
-            Not me
+            {toast.lost ? "Remove them" : "Not me"}
           </Button>
         {/if}
       </div>

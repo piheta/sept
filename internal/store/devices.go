@@ -30,11 +30,9 @@ const maxSeal = 4 << 10
 // Me is who we are: the person that this device belongs to.
 func (s *Store) Me() string { return *s.me.Load() }
 
-// Become makes this device one of someone's. That is only for one that has nothing yet, except
-// that a picture may have been chosen.
+// Become makes this device one of someone's. That is only for one that has nothing yet.
 func (s *Store) Become(person string) error {
-	_, err := s.db.Exec(`DELETE FROM own_profile`)
-	if err := errors.Join(err, s.set("person", person)); err != nil {
+	if err := s.set("person", person); err != nil {
 		return err
 	}
 	s.me.Store(&person)
@@ -83,7 +81,8 @@ func listOf(db querier, server, person string) (identity.List, error) {
 }
 
 // learn takes over what a list says about someone's devices in a server. That goes for no
-// other server: whoever owns one could have his way everywhere.
+// other server: whoever owns one could have his way everywhere. Only what their words say is true
+// everywhere. So our chat with them hears it, which may know none of the devices they still have.
 func (s *Store) learn(tx *sql.Tx, server string, heard identity.List) error {
 	before, err := listOf(tx, server, heard.Person)
 	if err != nil {
@@ -96,7 +95,13 @@ func (s *Store) learn(tx *sql.Tx, server string, heard identity.List) error {
 	if before.Early(heard) {
 		return errEarly // others have it too, and it comes again
 	}
-	return s.settle(tx, server, heard)
+	err = s.settle(tx, server, heard)
+	chats, err2 := s.servers(tx, `WHERE peer = ? AND id <> ?`, heard.Person, server) // one at most, or none if this is it
+	heard.Links = slices.DeleteFunc(slices.Clone(heard.Links), func(link identity.Link) bool { return link.Words == nil })
+	for _, chat := range chats {
+		err = errors.Join(err, s.learn(tx, chat.ID, heard))
+	}
+	return errors.Join(err, err2)
 }
 
 // Learn takes over a list of our own devices, in everything we have.

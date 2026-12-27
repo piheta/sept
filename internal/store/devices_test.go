@@ -41,16 +41,22 @@ func link(t *testing.T, by, device *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := device.Become(by.Me()); err != nil {
+	become(t, device, list)
+}
+
+// become makes a device one of someone's.
+func become(t *testing.T, device *Store, list identity.List) {
+	t.Helper()
+	if err := device.Become(list.Person); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := device.AddChat(by.Me(), "", ""); err != nil {
+	if _, err := device.AddChat(list.Person, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := device.Learn(list); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := device.db.Exec(`UPDATE members SET key = ? WHERE key = ?`, by.Me(), device.id.Key()); err != nil { // it was there before
+	if _, err := device.db.Exec(`UPDATE members SET key = ? WHERE key = ?`, list.Person, device.id.Key()); err != nil { // it was there before
 		t.Fatal(err)
 	}
 }
@@ -533,6 +539,51 @@ func TestKeysOfThief(t *testing.T) {
 		for _, s := range []*Store{hers, bob} {
 			if got := must(s.Person(server, his.id.Key()))(t); got == ann {
 				t.Errorf("hidden %v: his device is still hers", hidden)
+			}
+		}
+	}
+}
+
+// A thief with Ann's phone fills her list with devices of his. She comes back with her words, and
+// still gets every new key.
+func TestWordsOnFullList(t *testing.T) {
+	bob := newStore(t, "Bob", "")
+	phone, laptop := newStore(t, "Ann", bob.Me()), newStore(t, "Ann", bob.Me())
+	hers, now := must(identity.OpenWords(identity.NewWords()))(t), time.Now().UnixMilli()
+	list := identity.List{Person: hers.Person, Links: []identity.Link{hers.Add(phone.id, 1)}}
+	for range identity.MaxDevices {
+		his := must(identity.Load(t.TempDir()))(t)
+		list.Links = append(list.Links, phone.id.Change(list, identity.Link{At: now, Add: his.Key(), Yes: his.Join(hers.Person)}))
+		receive(t, bob, signedAt(t, his, time.Now(), Entry{Kind: KindProfile, Type: PartDevice, Name: "Ann", Seal: his.SealKey(), Devices: &list}))
+	}
+	list.Links = append(list.Links, hers.Add(laptop.id, now))
+	become(t, laptop, list)
+	receive(t, bob, show(t, laptop))
+	copies := must(parse(add(t, bob, Entry{Kind: KindKey, Key: &KeyChange{}})))(t).Key.Copies
+	if len(copies) != 1+identity.MaxDevices+1 || copies[laptop.id.Key()] == nil {
+		t.Errorf("there are %d copies, and hers is %x", len(copies), copies[laptop.id.Key()])
+	}
+}
+
+// What Ann's words say in a server goes for Bob's chat with her as well. What only claims to be from
+// them doesn't count in either.
+func TestWordsInChat(t *testing.T) {
+	bob, hers := newStore(t, "Bob", "x"), must(identity.OpenWords(identity.NewWords()))(t)
+	desk, laptop, mallory := must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t)
+	hears := func(id *identity.Identity, link identity.Link) {
+		list := identity.List{Person: hers.Person, Links: []identity.Link{link}}
+		receive(t, bob, signedBy(t, id, Entry{Kind: KindProfile, Type: PartDevice, Name: "Ann", Seal: id.SealKey(), Devices: &list}))
+	}
+	hears(desk, hers.Add(desk, 1))
+	chat := must(bob.AddChat(hers.Person, "localhost:7378", server))(t)
+	hears(laptop, hers.Add(laptop, 2))
+	claim := mallory.Change(identity.List{Person: hers.Person}, identity.Link{At: 3, Add: mallory.Key(), Yes: mallory.Join(hers.Person)})
+	claim.Words = []byte("x")
+	hears(mallory, claim)
+	for _, where := range []string{server, chat} {
+		for id, want := range map[*identity.Identity]bool{desk: true, laptop: true, mallory: false} {
+			if person := must(bob.Person(where, id.Key()))(t); (person == hers.Person) != want {
+				t.Errorf("in %s, it's %v that a device is hers", where, !want)
 			}
 		}
 	}

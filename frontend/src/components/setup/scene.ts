@@ -1,7 +1,7 @@
 // The picture behind the first setup, on one canvas. Stars draw a speech bubble, dusk
 // falls in it as on Sept's icon, and the view goes in. In that land, stars draw what each
-// step is about. For the name it all gathers in the bubble again, which becomes the
-// person's own picture in the app.
+// step is about. For the name it all gathers in the bubble again, and stays there for the
+// words. Then that becomes the person's own picture in the app.
 import type { AvatarArt } from "../../lib/avatar";
 import { bubble, figures, trace, type Pen } from "./figures";
 import { clamp, mix, random, ramp, Spring } from "./motion";
@@ -15,7 +15,7 @@ export interface Box {
 
 type Rgb = readonly [number, number, number];
 
-/** The last step: who they are. Above it, the bubble holds their picture. */
+/** The step for who they are. Above that, the bubble holds their picture. */
 export const NAME = 5;
 
 /** When things happen, in seconds. */
@@ -102,7 +102,7 @@ function outline(round: number, square: number) {
 }
 
 export class Scene {
-  /** What the bubble holds in the last step, in place of the hills. */
+  /** What the bubble holds from their name on, in place of the hills. */
   picture: CanvasImageSource | AvatarArt | null = null;
 
   #canvas: HTMLCanvasElement;
@@ -170,6 +170,19 @@ export class Scene {
     this.#wake();
   }
 
+  /** An attachment for an element in a form, which keeps the bubble there. */
+  holder = (node: HTMLElement) => {
+    const place = () => this.hold(node.getBoundingClientRect());
+    const size = new ResizeObserver(place);
+    size.observe(node);
+    size.observe(node.closest("form")!); // it moves when an error appears
+    addEventListener("resize", place);
+    return () => {
+      size.disconnect();
+      removeEventListener("resize", place);
+    };
+  };
+
   /** Plays the beginning at once. */
   hurry() {
     if (this.#time < READY) this.#rate = 9;
@@ -188,8 +201,8 @@ export class Scene {
     this.#frame = -1;
   }
 
-  /** Also draws again when only the picture changed. */
-  refresh() {
+  paint(picture: ImageBitmap | null) {
+    this.picture = picture;
     this.#wake();
   }
 

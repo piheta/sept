@@ -221,7 +221,7 @@ export function personMenu(
       }),
     );
   }
-  items.push(action("Copy public key", "copy", () => void copy("public key", key)));
+  items.push(action("Copy ID", "copy", () => void copy("ID", key)));
   if (!mine && server?.owner) {
     const remove = () => (app.dialog = { kind: "remove-member", server: server.id, person: key });
     if (member) {

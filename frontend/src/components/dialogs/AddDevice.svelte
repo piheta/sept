@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { desktop } from "../../lib/desktop.svelte";
+  import { autofocus } from "../../lib/focus";
   import { isMac } from "../../lib/platform";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
@@ -10,13 +11,16 @@
 
   /**
    * One of someone's devices shows a code, and they enter it on the new one. Then each asks
-   * whether the other is right.
+   * whether the other is right. Without any device left, they enter their words instead.
    */
   let { onclose }: { onclose: () => void } = $props();
 
   /** Whether this is the new one, where nobody has a name yet. */
   const fresh = !app.me;
+  /** Also what they entered, which may be their words. */
   let code = $state("");
+  const words = $derived(code.trim().split(/[\s,;]+/).length > 2);
+  let name = $state("");
   /** What the other device is called, or on the new one, who it belongs to. */
   let other = $state("");
   /** When we heard of it. A click right after that is meant for what was there before. */
@@ -70,8 +74,18 @@
 
   function agree() {
     if (performance.now() - heard < 500) return;
-    if (fresh && isMac) desktop.settle(); // as with someone who is new
     void ask(backend.acceptLink);
+  }
+
+  function enter() {
+    if (busy || !code.trim() || (words && !name.trim())) return;
+    if (isMac) desktop.settle(); // as with someone who is new
+    void ask(async () => {
+      if (!words) return backend.linkTo(code);
+      await backend.setUp(name.trim(), code, true);
+      onclose();
+      app.toast("info", "Welcome back", "Ask your friends for new invites.");
+    });
   }
 </script>
 
@@ -92,16 +106,41 @@
       id="code"
       onsubmit={(e) => {
         e.preventDefault();
-        if (code.trim() && !busy) void ask(() => backend.linkTo(code));
+        enter();
       }}
     >
-      <Field
-        label="Code"
-        bind:value={code}
-        placeholder="XXXXX-XXXXX"
-        hint="On your other device, open Settings, then Profile, and click Add a device."
-        focus
-      />
+      <label class="block">
+        <span class="mb-1 block text-[0.85rem] text-gray-300">Code, or your 12 words</span>
+        <span class="field block">
+          <textarea
+            bind:value={code}
+            rows="3"
+            class="scroll-thin block w-full resize-none bg-transparent px-2.5 py-1.5 text-[0.95rem]"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            onkeydown={(e) => {
+              if (e.key !== "Enter" || words) return;
+              e.preventDefault();
+              enter();
+            }}
+            {@attach autofocus}></textarea>
+        </span>
+      </label>
+      {#if words}
+        <div class="mt-3">
+          <Field
+            label="Name"
+            bind:value={name}
+            maxlength={32}
+            hint="If friends see someone new, a word was wrong."
+          />
+        </div>
+      {:else}
+        <p class="mt-1 text-[0.8rem] text-gray-400">
+          Get a code on your other device: Settings, Profile.
+        </p>
+      {/if}
     </form>
   {:else if code}
     {const [letters, node] = $derived(code.split("@"))}
@@ -125,7 +164,12 @@
     {#if other}
       <Button look="main" disabled={busy} onclick={agree}>{fresh ? "Continue" : "Add"}</Button>
     {:else if fresh}
-      <Button type="submit" form="code" look="main" disabled={!code.trim() || busy}>
+      <Button
+        type="submit"
+        form="code"
+        look="main"
+        disabled={busy || !code.trim() || (words && !name.trim())}
+      >
         {busy ? "Connecting" : "Continue"}
       </Button>
     {:else if error}

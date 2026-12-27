@@ -34,7 +34,7 @@ type KeyChange struct {
 
 // These leave room in an entry for everyone who was removed. So nobody can fill up a server until
 // its key can't be replaced any more: whoever came first gets the copies. The longest list that
-// someone can have takes half of the links.
+// someone can have takes little more than half of the links.
 const (
 	maxCopies = 150
 	maxLinks  = 2200
@@ -95,15 +95,22 @@ func (s *Store) newKey(tx *sql.Tx, server string, e Entry) (*KeyChange, error) {
 	rows.Close()
 	lists, err := disputed(tx, server)
 	seals, err2 := s.seals(tx, server)
-	if err := errors.Join(err, err2); err != nil {
+	all, err3 := listsOf(tx, `server = ?`, server)
+	if err := errors.Join(err, err2, err3); err != nil {
 		return nil, err
 	}
 	for _, list := range lists {
 		change.Links = append(change.Links, list.IDs()...)
 	}
+	byWords := map[string]bool{} // they get a copy even if a thief filled the list before
+	for _, list := range all {
+		for _, link := range list.Links {
+			byWords[link.Add] = byWords[link.Add] || link.Words != nil
+		}
+	}
 	copies := map[string]int{}
 	for _, d := range seals {
-		if !in[d.person] || copies[d.person] == identity.MaxDevices || len(change.Copies) == maxCopies {
+		if !in[d.person] || copies[d.person] >= identity.MaxDevices && !byWords[d.key] || len(change.Copies) == maxCopies {
 			continue
 		}
 		if box, err := identity.SealFor(d.seal, purpose(server, key.N), key.Secret); err == nil { // it may be of a kind that we don't know

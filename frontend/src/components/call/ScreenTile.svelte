@@ -9,7 +9,7 @@
 
   type Props = {
     id: string;
-    /** Public key of whoever shares it. */
+    /** The id of whoever shares it. */
     owner: string;
     small?: boolean;
     filled?: boolean;

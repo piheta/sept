@@ -141,17 +141,12 @@
   </Button>
 </div>
 
-<h2 class="mt-4 mb-1 text-[0.85rem] text-gray-300">Public key</h2>
+<h2 class="mt-4 mb-1 text-[0.85rem] text-gray-300">Your ID</h2>
 <div class="field flex items-center gap-2 py-1 pr-1 pl-2.5">
   <code class="selectable min-w-0 flex-1 font-mono text-[0.78rem] break-all">{me.key}</code>
-  <IconButton
-    icon="copy"
-    label="Copy public key"
-    size="sm"
-    onclick={() => copy("public key", me.key)}
-  />
+  <IconButton icon="copy" label="Copy your ID" size="sm" onclick={() => copy("ID", me.key)} />
 </div>
 <p class="mt-1 text-[0.84rem] text-gray-400">
   This is who you are in Sept. Anyone can use the same name and picture as someone else, so compare
-  keys when it matters.
+  IDs when it matters.
 </p>

@@ -2,8 +2,8 @@
  * The contract between the UI and the rest of the app.
  *
  * Data shapes mirror the JSON produced by internal/app in Go. `key` is always a
- * person's: the public key of their first device. It is the only stable identity, as
- * names can repeat. `device` is the public key of the one they use.
+ * person's id, the only stable identity, as names can repeat. It comes from their 12
+ * words, or is the public key of their first device. `device` is that of the one they use.
  */
 
 export type ChannelKind = "text" | "voice";
@@ -31,7 +31,7 @@ export interface Me {
 export interface Device {
   key: string;
   name: string;
-  /** The one that added it, or "" for the first. */
+  /** The one that added it, or our id if our words did, or "" for the first. */
   by: string;
 }
 
@@ -234,6 +234,10 @@ export interface Events {
 export interface Backend {
   getState(): Promise<State>;
   setName(name: string): Promise<void>;
+  /** Twelve words for someone new. They are kept nowhere. */
+  newWords(): Promise<string>;
+  /** In place of a first `setName`, for someone with words. With `back`, they had them before. */
+  setUp(name: string, words: string, back: boolean): Promise<void>;
   setAbout(text: string): Promise<void>;
   /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the picture. */
   setPicture(part: "picture" | "background", picture: Blob | null, gif?: File): Promise<void>;

@@ -14,24 +14,23 @@
   import { Device } from "./device.svelte";
   import Naming from "./Naming.svelte";
   import { NAME, Scene } from "./scene";
+  import Words from "./Words.svelte";
 
   /** What makes Sept different: what it is, how, and where that ends. */
   const facts = [
     {
       title: "You are a key, not an account",
-      text: "Sept made it on this device. There is no email address, phone number or password to give.",
-      limit: "You can add more devices. If you lose all of them, you lose the key.",
+      text: "No email, phone number or password.",
     },
     {
-      title: "Messages are kept on your own devices",
-      text: "Yours and your friends'. A small server, called a node, passes them on sealed, so it can't read them.",
-      limit:
-        "It keeps sealed copies for up to 30 days, and sees your IP address and when you're online. You can run your own.",
+      title: "Messages stay on your devices",
+      text: "Yours and your friends'. The node in between can't read them.",
+      limit: "It does see your IP address, and when you're online.",
     },
     {
       title: "Calls are encrypted twice",
-      text: "The second time is inside Sept, so the node passes on voices and pictures that it can't hear or see.",
-      limit: "Sept's design has not been audited.",
+      text: "The node can't hear or see you.",
+      limit: "Nobody has audited Sept yet.",
     },
   ];
 
@@ -56,6 +55,7 @@
   // Kept here, so that they are still there after going back.
   let name = $state("");
   let picture = $state.raw<Picture | null>(null);
+  let words = $state("");
 
   function go(to: number) {
     way = to < step ? -1 : 1;
@@ -76,11 +76,12 @@
   });
 
   $effect(() => {
-    if (windowHeight) scene.show(step, top / windowHeight); // a minimised window may have none
+    const shown = Math.min(step, NAME); // the last one looks the same
+    if (windowHeight) scene.show(shown, top / windowHeight); // a minimised window may have none
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || step === NAME) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || step >= NAME) return;
     if (e.key === "Tab" || e.key === "Shift" || (e.target as Element).closest("button")) return;
     if (!ready) scene.hurry();
     else if (e.key === "ArrowLeft" && step) go(step - 1);
@@ -139,12 +140,22 @@
 
   {#key visit}
     {const slide = $derived({ duration: calm ? 0 : 420, delay: calm ? 0 : 260, x: 40 * way })}
-    {#if step === NAME}
+    {#if step >= NAME}
       <main
         class="absolute inset-0"
         in:fade|global={{ duration: calm ? 0 : 450, delay: calm ? 0 : 550 }}
       >
-        <Naming {scene} bind:name bind:picture onback={() => go(step - 1)} />
+        {#if step === NAME}
+          <Naming
+            {scene}
+            bind:name
+            bind:picture
+            onback={() => go(step - 1)}
+            onnext={() => go(step + 1)}
+          />
+        {:else}
+          <Words {scene} {heading} {name} bind:picture bind:words onback={() => go(NAME)} />
+        {/if}
       </main>
     {:else}
       <main
@@ -172,11 +183,13 @@
           >
             {text}
           </p>
-          <p
-            class="mt-2 max-w-[37em] text-[clamp(0.88rem,1.65vh,1.05rem)] text-balance text-gray-400 short:mt-1 short:text-[0.8rem]"
-          >
-            {limit}
-          </p>
+          {#if limit}
+            <p
+              class="mt-2 max-w-[37em] text-[clamp(0.88rem,1.65vh,1.05rem)] text-balance text-gray-400 short:mt-1 short:text-[0.8rem]"
+            >
+              {limit}
+            </p>
+          {/if}
         {:else}
           <Allowances {mic} {camera} {heading} />
         {/if}

@@ -73,6 +73,13 @@ test("someone new sets Sept up once, and nothing stays on", async ({ world }) =>
   await expect(page.getByPlaceholder("Name")).toHaveValue("Ann");
   await expect(page.getByText("Choose another picture")).toBeVisible();
   await page.getByPlaceholder("Name").press("Enter");
+  await expect(page.getByRole("heading", { name: "Save these 12 words" })).toBeFocused();
+  await expect(page.locator("ol > li")).toHaveCount(12);
+  const words = await page.locator("ol").textContent();
+  await ann.button("Back").click();
+  await page.getByPlaceholder("Name").press("Enter");
+  await expect(page.locator("ol")).toHaveText(words!); // they may have them on paper already
+  await ann.button("Skip").click();
   await expect(page.getByRole("heading", { name: "Hi Ann" })).toBeVisible();
   await expect(page.locator("[data-own-picture] img")).toBeVisible();
   await expect(page.getByPlaceholder("Name")).toBeHidden();
@@ -125,6 +132,7 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   await laptop.button("Skip").click();
   await laptop.page.getByPlaceholder("Name").fill("Liv");
   await laptop.button("Continue").click();
+  await laptop.button("Skip").click();
   await world.server(ann, liv, laptop);
   await ann.channel("general").click();
   await ann.page.getByRole("textbox", { name: "Message general" }).fill("soup at six");
@@ -184,15 +192,16 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   await expect(laptop.page.getByText("soup at six")).toBeHidden();
 });
 
+const write = async (person: Person, text: string) => {
+  await person.channel("general").click();
+  await person.page.getByRole("textbox", { name: "Message general" }).fill(text);
+  await person.page.keyboard.press("Enter");
+};
+
 test("a second device is the same person, until it's removed", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);
   const phone = await world.device(ann, "Ann's phone");
-  const write = async (person: Person, text: string) => {
-    await person.channel("general").click();
-    await person.page.getByRole("textbox", { name: "Message general" }).fill(text);
-    await person.page.keyboard.press("Enter");
-  };
   await write(ann, "from the desk");
   await write(phone, "from the sofa");
   await write(bob, "hi both");
@@ -220,6 +229,55 @@ test("a second device is the same person, until it's removed", async ({ world })
   await expect(phone.page.getByRole("heading", { name: "This device was removed" })).toBeVisible();
 });
 
+test("twelve words show that it's still them, once someone lost their device", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.newcomer("Ann"), await world.person("Bob")];
+  await ann.button("Skip").click();
+  await ann.page.getByPlaceholder("Name").fill("Ann");
+  await ann.button("Continue").click();
+  await expect(ann.page.getByRole("listitem")).toHaveCount(12);
+  const shown = await ann.page.getByRole("listitem").allTextContents();
+  const words = shown.map((word) => word.replace(/[^a-z]/g, ""));
+  await ann.button("I saved them").click();
+  await expect(ann.page.getByRole("listitem")).toHaveCount(0);
+  const question = await ann.page.getByRole("heading", { name: /^What is word/ }).textContent();
+  const asked = Number(/\d+/.exec(question!));
+  await ann.page.keyboard.type("sept");
+  await ann.page.keyboard.press("Enter");
+  await expect(ann.page.getByRole("alert")).toHaveText(`That isn't word ${asked}.`);
+  await ann.page.getByRole("textbox").fill(` ${words[asked - 1].toUpperCase()}`);
+  await ann.button("Continue").click();
+  await expect(ann.page.getByRole("heading", { name: "Hi Ann" })).toBeVisible();
+  await world.server(ann, bob);
+  await write(bob, "where are you?");
+
+  const laptop = await world.newcomer("Ann's laptop");
+  await laptop.button("Skip").click();
+  await laptop.button("I already use Sept").click();
+  const dialog = laptop.page.getByRole("dialog");
+  const entered = dialog.getByRole("textbox", { name: "12 words" });
+  await entered.fill(words.slice(1).join(" "));
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Ann");
+  await laptop.page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText("It takes 12 words, and these are 11");
+  await entered.fill(words.join(","));
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(laptop.page.getByText("Welcome back")).toBeVisible();
+  await world.settle(laptop);
+
+  await bob.button("Den options").click();
+  await bob.page.getByRole("menuitem", { name: "Invite people" }).click();
+  await accept(laptop, (await bob.page.getByText(/^sept:/).textContent())!);
+  await bob.page.keyboard.press("Escape");
+  await laptop.button("Remove them").click();
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(ann.page.getByRole("heading", { name: "This device was removed" })).toBeVisible();
+  await write(laptop, "back again");
+  await expect(laptop.page.getByText("where are you?")).toBeVisible();
+  await expect(bob.page.getByText("back again")).toBeVisible();
+});
+
 test("only a Mac asks what Sept may use", async ({ world }) => {
   const bob = await world.newcomer("Bob", { system: "Windows NT 10.0" });
   const { page } = bob;
@@ -236,6 +294,7 @@ test("only a Mac asks what Sept may use", async ({ world }) => {
   await bob.button("Continue").click();
   await page.getByPlaceholder("Name").fill("Bob");
   await bob.button("Continue").click();
+  await bob.button("Skip").click();
   await expect(page.getByRole("heading", { name: "Hi Bob" })).toBeVisible();
 
   // Nobody asked, so nobody said no.

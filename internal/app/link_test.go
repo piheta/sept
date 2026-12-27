@@ -99,10 +99,6 @@ func TestLink(t *testing.T) {
 	}
 	eventually(t, "Bob has the chat", func() bool { return slices.Equal(bob.chatTexts(chat), []string{"psst"}) })
 
-	// She had picked another picture there before she remembered.
-	if err := phone.SetPicture("background", picture, ""); err != nil {
-		t.Fatal(err)
-	}
 	desk.linksTo(phone, n)
 	eventually(t, "the phone has it all", func() bool {
 		return slices.Equal(phone.texts(server), []string{"hello"}) && slices.Equal(phone.chatTexts(chat), []string{"psst"}) &&
@@ -119,7 +115,7 @@ func TestLink(t *testing.T) {
 	}
 	eventually(t, "both show the same", func() bool {
 		on, off := desk.me(), phone.me()
-		return on.Name == "Alice" && off.Name == "Alice" && on.Profile == off.Profile && on.Profile.Background == "" &&
+		return on.Name == "Alice" && off.Name == "Alice" && on.Profile == off.Profile && on.Profile.Picture != "" &&
 			slices.Equal(on.Devices, off.Devices) && len(on.Devices) == 2 && on.Devices[1] == Device{phone.id.Key(), deviceName(), desk.id.Key()}
 	})
 	eventually(t, "Bob sees one Alice", func() bool { return len(bob.state(server).Members) == 2 && bob.knowsDevice(server, phone) })
@@ -308,6 +304,12 @@ func TestRemovingDevices(t *testing.T) {
 	moves := phone.dated(own[0], now, store.Entry{Kind: store.KindNode, Nodes: []string{"localhost:9"}})
 	was, gone := desk.keyOf(notes).N, phone.id.Key()
 	phone.shutdown()
+	list := must(desk.store.Own())(t)
+	list.Merge([]identity.Link{desk.id.Change(list, identity.Link{At: now.UnixMilli(), Remove: gone})})
+	tablet.locked(func() { tablet.relisted(list) })
+	if len(tablet.me().Devices) != 3 {
+		t.Error("the tablet heard of it in a server, and makes new keys before the desk has told it about those")
+	}
 
 	if err := desk.RemoveDevices([]string{gone}); err != nil {
 		t.Fatal(err)
@@ -417,7 +419,7 @@ func TestStrangersDevice(t *testing.T) {
 		return id
 	}
 	phone, last := add(desk.id), []*identity.Identity{}
-	for len(must(json.Marshal(list))(t)) <= 64<<10 {
+	for len(must(json.Marshal(list))(t)) <= 96<<10 {
 		id := add(phone)
 		for _, other := range last {
 			list.Links = append(list.Links, id.Change(list, identity.Link{At: time.Now().UnixMilli(), Remove: other.Key()}))

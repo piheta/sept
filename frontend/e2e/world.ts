@@ -439,7 +439,8 @@ export class World {
     await person.button("Skip").click();
     await person.page.getByPlaceholder("Name").fill(name);
     await person.button("Continue").click();
-    await expect(person.page.getByPlaceholder("Name")).toBeHidden();
+    await person.button("Skip").click(); // the words
+    await expect(person.button("Skip")).toBeHidden();
     return person;
   }
 
@@ -463,15 +464,10 @@ export class World {
     return new Person(name, page, own);
   }
 
-  /**
-   * Adds another device to those of someone who made a server. The code names our node, as
-   * the official one stays out of tests.
-   */
+  /** Adds another device to those of someone who made a server. */
   async device(owner: Person, name: string, options?: Parameters<World["newcomer"]>[1]) {
     const device = await this.newcomer(name, options);
     await owner.button("Settings").first().click();
-    await owner.button("Connection").first().click();
-    await owner.page.getByText("Only use my nodes").click();
     await owner.button("Profile").first().click();
     await owner.button("Add a device").click();
     const code = await owner.page.getByText(/^\w{5}-\w{5}\s*@/).textContent();
@@ -496,15 +492,20 @@ export class World {
     return device;
   }
 
+  /** Has someone use nothing but our node, as the official one stays out of tests. */
+  async settle(person: Person) {
+    await person.button("Settings").first().click();
+    await person.button("Connection").first().click();
+    await person.page.getByRole("textbox", { name: "Address" }).fill(this.address);
+    await person.button("Add").click();
+    await expect(person.page.getByText(this.address).first()).toBeVisible();
+    await person.page.getByText("Only use my nodes").click();
+    await person.button("Close settings").click();
+  }
+
   /** Makes a server on the node, with a voice channel called Lounge, and lets the others in. */
   async server(owner: Person, ...others: Person[]) {
-    await owner.button("Settings").first().click();
-    await owner.button("Connection").first().click();
-    await owner.page.getByRole("textbox", { name: "Address" }).fill(this.address);
-    await owner.button("Add").click();
-    await expect(owner.page.getByText(this.address).first()).toBeVisible();
-    await owner.button("Close settings").click();
-
+    await this.settle(owner);
     await owner.button("Create a server").click();
     await owner.page.getByRole("textbox", { name: "Name" }).fill("Den");
     await owner.button("Create").click();

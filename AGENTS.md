@@ -72,7 +72,7 @@ released, and what to keep in mind while doing it.
 | `internal/client` | Keeps an app connected to a node |
 | `internal/node`, `cmd/node` | The node: relays sealed frames, keeps a backlog for people who are offline, forwards calls |
 | `internal/sfu` | Call forwarding on the node |
-| `internal/identity` | This device's keys, to sign with and to open what was sealed for it, and lists of someone's devices |
+| `internal/identity` | This device's keys, to sign with and to open what was sealed for it, lists of someone's devices, and the 12 words |
 | `internal/invite` | Invites, the codes that lead to them, and every key derived from a server's secret |
 | `internal/update`, `cmd/release` | Updating the app, and signing what it updates to |
 | `frontend/e2e` | Tests that play whole calls, see below |
@@ -85,8 +85,9 @@ released, and what to keep in mind while doing it.
 ## How it works, briefly
 
 - **Identity.** There are no accounts. Each device creates an Ed25519 key pair, which never
-  leaves it, and a person is a list of devices. Who you are is the public key of your first
-  one, for good, also when that is gone. Names can repeat; keys can't.
+  leaves it, and a person is a list of devices. Who you are is an id that stays for good. It
+  comes from your 12 words, if you saved some. Otherwise it's the public key of your first
+  device, also when that is gone. Names can repeat; ids can't.
   - Any device on the list (`identity.List`) adds others and removes them. Each change is
     signed, and nobody else decides who belongs to a person: everyone works out the same
     list from the same changes. `list.go` has the rules, and says which attack each is for.
@@ -98,6 +99,19 @@ released, and what to keep in mind while doing it.
     What doesn't count stays in the log without a `person`, as it may count again.
   - A list is only for the server that it was heard in. Otherwise a server's owner could
     say in others which devices are someone's.
+- **Words** (`internal/identity/words.go`, `internal/app/words.go`) show that someone is still
+  the same person after they lost all their devices:
+  - The setup shows them once, and Sept forgets them. The settings must never show them or
+    make new ones, or a thief could do that on a stolen device.
+  - A key that signs (ML-DSA) comes from them, and the id from that. So it can't be replaced.
+    How words, key and id belong together can never change, and tests have examples of it.
+  - They only add devices, and count more than any device: what they add can remove others at
+    once, and those from before can't remove it. That goes by the date, so the setup signs with
+    the first one there is. Each use makes the list longer, by 7 KB in everyone's copy, so they
+    work ten times. The setup is one of them.
+  - They bring nothing else back, and no node knows of them. Friends send new invites. A private
+    chat comes back once both are online in a server that they share (`reachOut`), and so do the
+    notes if another device still has them. What only the lost devices had is gone.
 - **Servers.** A server starts with a secret, and its id comes from that for good. The
   owner can replace the secret. `invite.Derive(secret, owner)` gives, from the one in use:
   - the room id the node knows it by
@@ -168,8 +182,8 @@ released, and what to keep in mind while doing it.
   - A chat is a server with two members and the single channel `chat`. Its id comes from
     both people's ids. Whoever starts it makes its first key, and either can make the next
     one. Their app does so by itself when they remove a device. Chats from 0.8 keep their id.
-  - The first message "knocks" on the other person through a server they share, with an
-    invite that is sealed for each of their devices. It arrives there as a request.
+  - The first message "knocks" on the other person through a server they share, with a sealed
+    invite, and for each of their devices the code that opens it. It arrives there as a request.
   - Should the two ever end up with different keys, a knock brings them together again. An
     app sends one when it sees the other person in a server, but not in the chat (`reachOut`).
   - A knock names the chat's node. The app connects by itself only to a node it
@@ -194,7 +208,8 @@ released, and what to keep in mind while doing it.
     chat, that someone left it, what a device is called, and their name. The newest of each
     type counts, and every device brings itself in line with them (`inStep`). Pictures and the
     text about someone need none, as every server shows them.
-  - The list in our notes is ours (`Store.Own`), and goes from there to every server.
+  - The list in our notes is ours (`Store.Own`), and goes from there to every server. Only
+    someone whom their words brought back learns it from servers, until their notes are on a node.
   - `App.RemoveDevices` makes new keys for the notes, the chats and the servers that are ours.
     A removed device locks itself once it hears of that, and deletes nothing: a thief may have
     removed it.
@@ -377,7 +392,7 @@ window. A headless browser can then use the real app.
 3. Start each person with their own `SEPT_DATA=<dir>` and `WAILS_SERVER_PORT=<port>`.
 4. Drive each page with Playwright, the way a person would, through roles and
    labels. Setting up looks like this:
-   - Alice: click **Skip**, enter a name and click **Continue**.
+   - Alice: click **Skip**, enter a name, click **Continue**, and **Skip** the words.
    - Alice: add `127.0.0.1:<p>` under Settings → **Connection**, or the server ends
      up on the official node. Then **Create a server**.
    - Copy the `sept://join/…` invite from the dialog.
