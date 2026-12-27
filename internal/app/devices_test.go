@@ -2,6 +2,7 @@ package app
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,11 +15,12 @@ import (
 	"github.com/piheta/sept/internal/store"
 )
 
-// quickly has apps do without waiting what would take a test too long.
+// quickly has apps do without waiting what would take a test too long. That isn't for resync: whatever
+// only works with that takes people two minutes, and a test should notice.
 func quickly(t *testing.T) {
-	settled, renew, tell, resync := identity.Settled, renewWithin, tellEvery, resyncEvery
-	identity.Settled, renewWithin, tellEvery, resyncEvery = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}, 500*time.Millisecond
-	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery, resyncEvery = settled, renew, tell, resync })
+	settled, renew, tell := identity.Settled, renewWithin, tellEvery
+	identity.Settled, renewWithin, tellEvery = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}
+	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery = settled, renew, tell })
 }
 
 // removes takes b off the list of a's devices. The app that b has is a thief's, and goes on as if
@@ -184,5 +186,40 @@ func TestRemovedDeviceIsLockedOut(t *testing.T) {
 	time.Sleep(5 * renewWithin)
 	if stale := must(alice.store.Stale())(t); len(stale) > 0 || alice.keyOf(server).N != 1 {
 		t.Errorf("the key has number %d now", alice.keyOf(server).N)
+	}
+}
+
+// Whoever has Bob's stolen desk starts a chat with Alice in his name, and says nothing there. Bob had never
+// written to her. He hears of it on his phone, and once he removed the desk, it has no say there, whether that
+// was after the knock or before.
+func TestChatByStolenDevice(t *testing.T) {
+	quickly(t)
+	for _, late := range []bool{false, true} {
+		n := startNode(t, "")
+		carol, alice, desk, phone := startApp(t, "Carol"), startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
+		server := den(t, n, carol, alice, desk)
+		desk.linksTo(phone, n)
+		eventually(t, "Alice knows both", func() bool { return alice.knowsDevice(server, desk) && alice.knowsDevice(server, phone) })
+		carol.shutdown() // or the server gets a new key, too
+		bob, chat := desk.id.Key(), invite.Chat(alice.id.Key(), desk.id.Key())
+		key, list := must(invite.NewKey(desk.id, chat, "", 1000, time.Now().UnixMilli()))(t), must(desk.store.Own())(t)
+		data := must(json.Marshal(invite.Invite{Node: n.addr, Peer: bob, Key: &key, List: &list}))(t)
+		knocks := func() {
+			alice.locked(func() {
+				alice.knockedAt(alice.servers[server], *sealKnock(data, map[string][]byte{alice.id.Key(): alice.id.SealKey()}))
+			})
+		}
+		if !late {
+			knocks()
+		}
+		time.Sleep(2 * time.Millisecond)
+		phone.removes(desk)
+		if late {
+			eventually(t, "Alice hears of that", func() bool { return must(alice.store.Person(server, bob))(t) == "" })
+			knocks()
+		}
+		must(alice.OpenChat(bob))(t)
+		alice.write(chat, "hi")
+		eventually(t, "Bob and Alice go on without the desk", func() bool { return same(chat, alice, phone) && !alice.keyOf(chat).Same(key) })
 	}
 }

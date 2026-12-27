@@ -109,9 +109,10 @@ released, and what to keep in mind while doing it.
     once, and those from before can't remove it. That goes by the date, so the setup signs with
     the first one there is. Each use makes the list longer, by 7 KB in everyone's copy, so they
     work ten times. The setup is one of them.
-  - They bring nothing else back, and no node knows of them. Friends send new invites. A private
-    chat comes back once both are online in a server that they share (`reachOut`), and so do the
-    notes if another device still has them. What only the lost devices had is gone.
+  - They bring nothing else back, and no node knows of them. Friends send new invites. When a
+    friend's app hears of the new device in a server, it tells it about their private chat
+    (`cameBack`). Another device that still has the notes does the same with those. What only
+    the lost devices had is gone.
 - **Servers.** A server starts with a secret, and its id comes from that for good. The
   owner can replace the secret. `invite.Derive(secret, owner)` gives, from the one in use:
   - the room id the node knows it by
@@ -182,13 +183,17 @@ released, and what to keep in mind while doing it.
   - A chat is a server with two members and the single channel `chat`. Its id comes from
     both people's ids. Whoever starts it makes its first key, and either can make the next
     one. Their app does so by itself when they remove a device. Chats from 0.8 keep their id.
+  - Whoever clicks on a name starts a chat, which nobody else hears of while it's empty. It
+    makes room for the other person's, should they write first (`Store.unheard`).
   - The first message "knocks" on the other person through a server they share, with a sealed
     invite, and for each of their devices the code that opens it. It arrives there as a request.
   - Should the two ever end up with different keys, a knock brings them together again. An
-    app sends one when it sees the other person in a server, but not in the chat (`reachOut`).
+    app sends one when it sees a device of the other person in a server, but not in the chat
+    (`reachOut`). It looks for that soon after anyone comes or goes (`renewSoon`), and goes by
+    the chat's own list, as it has nothing to seal the knock with for other devices.
   - A knock names the chat's node. The app connects by itself only to a node it
-    uses anyway: one of its own, or that of a server the two share. A request on
-    any other node connects only once it is accepted or answered.
+    uses anyway: one of its own, the official one, or that of a server the two share. A
+    request on any other node connects only once it is accepted or answered.
   - `addressFor` picks the address to connect to. Never store its result in the
     chat: a chat's node goes into knocks, and an address can hold a token that
     the other person doesn't have.
@@ -210,10 +215,12 @@ released, and what to keep in mind while doing it.
     text about someone need none, as every server shows them.
   - The list in our notes is ours (`Store.Own`), and goes from there to every server. Only
     someone whom their words brought back learns it from servers, until their notes are on a node.
+    A device from before may only hear there that it was removed (`relisted`).
   - `App.RemoveDevices` makes new keys for the notes, the chats and the servers that are ours.
     A removed device locks itself once it hears of that, and deletes nothing: a thief may have
     removed it.
-  - Unread messages, what is muted, the order of servers and nodes aren't in step yet.
+  - Whoever writes has read what came before, on all devices. Apart from that, unread messages
+    aren't in step yet, and neither are what is muted, the order of servers and nodes.
   - A call is on one device. Joining it on another ends it on the first.
   - **Delete everything** only leaves a mark in the data folder. The next start deletes, before
     anything has the data open.
@@ -318,7 +325,8 @@ apps cover the two together, which neither of the others sees.
 in `app_test.go`:
 - `startNode(t, token)` and `startApp(t, name)`
 - `joinBy(t, host, guest, server)`
-- `eventually(t, what, ok)` for anything that crosses the network
+- `eventually(t, what, ok)` for anything that crosses the network. Leave `resyncEvery` at the app's
+  two minutes, unless a test is about that: any less hides what only comes right by comparing
 - `a.shutdown()` and `a.start()` to take someone offline and back. After
   `shutdown` the embedded `*App` is nil, so read keys before it.
 

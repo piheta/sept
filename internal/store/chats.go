@@ -55,11 +55,12 @@ func (s *Store) addPeer(tx *sql.Tx, v Server) ([]identity.List, error) {
 	return listsOf(tx, `key = ?`, v.Peer)
 }
 
-// unheard makes room for a chat that someone still had from 0.8. If we started another with
-// them that they don't know of yet, it goes, and what we wrote there is returned. That can be long
-// after 0.8: whoever declined the first message there had no chat any more, but the other did.
+// unheard makes room for the chat that someone else has with us. If they don't know of ours yet, it
+// goes if it's empty, or if theirs is still from 0.8. Then what we wrote in ours is returned. That
+// can be long after 0.8: whoever declined the first message there had no chat any more, but the
+// other did.
 func (s *Store) unheard(tx *sql.Tx, v Server) (again []Entry, err error) {
-	found, err := s.servers(tx, `WHERE peer = ? AND id <> ? AND knock <> ''`, v.Peer, v.ID)
+	found, err := s.servers(tx, `WHERE peer = ? AND peer <> ?1 AND knock <> '' AND (id <> ? OR `+latest+` = 0)`, v.Peer, v.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
@@ -69,6 +70,9 @@ func (s *Store) unheard(tx *sql.Tx, v Server) (again []Entry, err error) {
 		return nil, err
 	}
 	for _, m := range messages {
+		if m.Key != s.Me() { // they do know of it, and nobody can have us say what they wrote
+			return nil, invite.ErrInvalid
+		}
 		again = append(again, Entry{Kind: KindText, Channel: ChatChannel, Name: name, Text: m.Text, Files: m.Files})
 	}
 	_, err = tx.Exec(`DELETE FROM servers WHERE id = ?`, found[0].ID)
@@ -148,12 +152,12 @@ func (s *Store) Shared(key string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// Latest returns when the newest message in a server was sent, or 0 if there is
-// none.
-func (s *Store) Latest(server string) (int64, error) {
-	var at int64
-	err := s.db.QueryRow(`SELECT coalesce(max(m.sent_at), 0) FROM messages m WHERE m.server = ?1
-		AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
-			AND x.author = m.author AND x.text IS NULL)`, server).Scan(&at)
+// latest is when the newest message in the chat v was sent, in SQL, or 0 if there is none.
+const latest = `coalesce((SELECT m.sent_at FROM messages m WHERE m.server = v.id AND m.channel = '` + ChatChannel + `'
+	AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
+		AND x.author = m.author AND x.text IS NULL) ORDER BY m.sent_at DESC LIMIT 1), 0)`
+
+func (s *Store) Latest(chat string) (at int64, err error) {
+	err = s.db.QueryRow(`SELECT `+latest+` FROM (SELECT ? AS id) v`, chat).Scan(&at)
 	return at, err
 }

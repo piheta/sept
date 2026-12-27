@@ -608,7 +608,6 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	}
 	receive(t, bob, append(log, change, again)...)
 	before["entries"] += 2
-	before["reads"] = 0
 	if got := rowsOf(t, bob, server); !reflect.DeepEqual(got, before) {
 		t.Errorf("Bob is back with %v, before %v", got, before)
 	}

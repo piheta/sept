@@ -321,11 +321,7 @@ func (a *App) members(s *server, d proto.Members) {
 	if s.Peer != "" && a.onNode(s, s.Peer) {
 		a.heard(s)
 	}
-	for _, chat := range a.servers {
-		if s.Peer == "" && chat.Knock != "" {
-			a.reachOut(chat)
-		}
-	}
+	a.renewSoon() // whoever came may not know the way to our chat
 	if s.fetch != nil && s.present[s.fetch.from] == "" {
 		s.fetch = nil
 		a.compare(s)
@@ -369,7 +365,8 @@ func (a *App) onNode(s *server, key string) bool {
 }
 
 // compare starts a comparison with a random member. Everyone online has compared
-// with someone before, so one is enough.
+// with someone before, so one is enough. But if someone brings the history of a chat,
+// all devices of the other person may lack that.
 func (a *App) compare(s *server) {
 	if s.fetch != nil && time.Since(s.fetch.asked) < giveUp {
 		return
@@ -384,7 +381,11 @@ func (a *App) compare(s *server) {
 		slog.Error("compare entries", "error", err)
 		return
 	}
-	a.relay(s, sessions[rand.IntN(len(sessions))], packet{Digest: digest})
+	to := sessions[rand.IntN(len(sessions))]
+	if s.Peer != "" {
+		to = ""
+	}
+	a.relay(s, to, packet{Digest: digest})
 }
 
 // compared answers a digest with what we have where it differs from ours.
@@ -484,7 +485,7 @@ func (a *App) answered(s *server) error {
 }
 
 // resync repairs whatever slipped through, such as entries the node failed to
-// store, a member who left before answering, or a chat whose two people lost each other.
+// store, or a member who left before answering.
 func (a *App) resync() {
 	tick := time.NewTicker(resyncEvery)
 	defer tick.Stop()
@@ -498,7 +499,6 @@ func (a *App) resync() {
 		for _, s := range a.servers {
 			a.flush(s)
 			a.compare(s)
-			a.reachOut(s)
 		}
 		a.mu.Unlock()
 	}
@@ -656,11 +656,19 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 		if !fresh {
 			continue
 		}
+		if e.Devices != nil && s.Peer == "" {
+			a.cameBack(s, e)
+		}
 		switch e.Kind {
 		case store.KindNode, store.KindKey:
 			moves = true
 		case store.KindText:
 			refresh(e.Channel)
+			if s.Request && e.Author == a.store.Me() { // we wrote here before our words brought us back
+				if err := a.admit(s); err != nil {
+					slog.Error("accept chat", "error", err)
+				}
+			}
 			if live && e.Author != a.store.Me() && time.Since(time.UnixMilli(e.SentAt)) < recent {
 				a.notify(s, e)
 			}
@@ -693,6 +701,13 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 	}
 	if ours && s.caughtUp {
 		a.inStep()
+	}
+	early := s.early // we may know now who they are from
+	s.early = nil
+	for _, inv := range early {
+		if err := a.answer(s, inv); err != nil {
+			slog.Warn("bad knock", "error", err)
+		}
 	}
 	a.touch()
 }

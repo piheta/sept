@@ -247,8 +247,8 @@ func (a *App) follow(s *server) {
 	a.release(old)
 	a.enter(s)
 	for _, chat := range a.servers {
-		if chat.Knock == s.ID && chat.Knocked { // the new room doesn't have it
-			a.setKnock(chat, s.ID, false)
+		if chat.Knocked && (chat.Knock == s.ID || chat == s) { // the new room doesn't have it, or it's about the old one
+			a.setKnock(chat, chat.Knock, false)
 		}
 	}
 	select {

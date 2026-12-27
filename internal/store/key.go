@@ -157,13 +157,14 @@ func (s *Store) seals(db querier, server string) ([]sealed, error) {
 	return out, rows.Err()
 }
 
-// Seals returns what to seal something with for the other person of a chat, one for each of
-// their devices.
-func (s *Store) Seals(v Server) (out [][]byte, err error) {
+// Seals returns what to seal something with for the other person of a chat, by the key of each
+// of their devices.
+func (s *Store) Seals(v Server) (map[string][]byte, error) {
+	out := map[string][]byte{}
 	all, err := s.seals(s.db, v.ID)
 	for _, d := range all {
 		if d.person == v.Peer {
-			out = append(out, d.seal)
+			out[d.key] = d.seal
 		}
 	}
 	return out, err
@@ -310,7 +311,8 @@ func (s *Store) Stale() (out []string, err error) {
 		if by == "" {
 			known = nil // it could also say that it goes by the removal
 		}
-		stale := false
+		// Whoever has a stolen device can make a key without an entry, and then nothing here is from it.
+		stale := by == "" && v.Key.Maker(v.Owner) != s.id.Key()
 		for _, list := range lists {
 			for _, link := range list.Links {
 				if stale || link.Remove == "" || v.Peer != "" && list.Person != me || slices.Contains(known, link.ID(list.Person)) {

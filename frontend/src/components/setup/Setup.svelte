@@ -23,7 +23,7 @@
       text: "No email, phone number or password.",
     },
     {
-      title: "Messages stay on your devices",
+      title: "Messages are kept on your devices",
       text: "Yours and your friends'. The node in between can't read them.",
       limit: "It does see your IP address, and when you're online.",
     },

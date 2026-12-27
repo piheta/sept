@@ -62,7 +62,6 @@ func (s *Store) Take(inv invite.Invite, request bool) (id string, news bool, err
 		if err != nil {
 			return err
 		}
-		v.Request = request && len(again) == 0
 		if news, err = s.take(tx, v, inv.List); err != nil {
 			return err
 		}

@@ -192,9 +192,12 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   await expect(laptop.page.getByText("soup at six")).toBeHidden();
 });
 
-const write = async (person: Person, text: string) => {
-  await person.channel("general").click();
-  await person.page.getByRole("textbox", { name: "Message general" }).fill(text);
+/** Writes in a channel, or to someone in private. */
+const write = async (person: Person, text: string, to = "general") => {
+  const tab = to === "general" ? "Servers" : "People";
+  await person.button(tab).first().click();
+  await person.channel(to).click();
+  await person.page.getByRole("textbox", { name: `Message ${to}` }).fill(text);
   await person.page.keyboard.press("Enter");
 };
 
@@ -251,6 +254,8 @@ test("twelve words show that it's still them, once someone lost their device", a
   await expect(ann.page.getByRole("heading", { name: "Hi Ann" })).toBeVisible();
   await world.server(ann, bob);
   await write(bob, "where are you?");
+  await write(ann, "cake?", "Bob");
+  await write(bob, "yes please", "Ann");
 
   const laptop = await world.newcomer("Ann's laptop");
   await laptop.button("Skip").click();
@@ -266,15 +271,20 @@ test("twelve words show that it's still them, once someone lost their device", a
   await expect(laptop.page.getByText("Welcome back")).toBeVisible();
   await world.settle(laptop);
 
+  await bob.button("Servers").first().click();
   await bob.button("Den options").click();
   await bob.page.getByRole("menuitem", { name: "Invite people" }).click();
   await accept(laptop, (await bob.page.getByText(/^sept:/).textContent())!);
   await bob.page.keyboard.press("Escape");
+  await write(laptop, "still me", "Bob"); // before their chat is back
+  await expect(laptop.page.getByText("yes please")).toBeVisible();
+  await expect(bob.page.getByText("still me")).toBeVisible();
   await laptop.button("Remove them").click();
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(ann.page.getByRole("heading", { name: "This device was removed" })).toBeVisible();
   await write(laptop, "back again");
   await expect(laptop.page.getByText("where are you?")).toBeVisible();
+  await bob.channel("general").click();
   await expect(bob.page.getByText("back again")).toBeVisible();
 });
 

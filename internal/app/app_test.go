@@ -139,6 +139,15 @@ func (a *testApp) saw(match func(any) bool) bool {
 	return slices.ContainsFunc(a.events, match)
 }
 
+// rests waits until an app has made the keys that it has to, and told our other devices.
+func (a *testApp) rests() {
+	a.t.Helper()
+	eventually(a.t, "nothing is left to do", func() (ok bool) {
+		a.locked(func() { ok = !a.renewing })
+		return ok
+	})
+}
+
 func (a *testApp) state(server string) Server {
 	a.t.Helper()
 	state, err := a.GetState()

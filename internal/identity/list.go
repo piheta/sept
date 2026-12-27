@@ -273,6 +273,15 @@ func (l List) joined() map[string]place {
 // Added is how a device got on the list, see place. So nobody can say that two added each other.
 func (l List) Added(device string) Link { return l.joined()[device].Link }
 
+// Replaced tells whether a device was removed by one that goes back to a later use of the words. A
+// device from before can't claim that it does, see place.
+func (l List) Replaced(device string) bool {
+	joined := l.joined()
+	return slices.ContainsFunc(l.Links, func(link Link) bool {
+		return link.Remove == device && joined[link.By].since > joined[device].since
+	})
+}
+
 // counts tells whether a link was made by a device on the list, before that was removed. A
 // removal that Settle goes by stands even if its maker is gone since, as long as nobody else
 // removed the same one. Otherwise devices could undo each other's links in a ring, and every

@@ -41,7 +41,7 @@ func (a *App) NewKey(id string, without []string) error {
 }
 
 // renewSoon is for when someone may have removed a device, which still has the keys of the
-// servers it was in. Expects a.mu.
+// servers it was in, or when someone may not know the way to our chat. Expects a.mu.
 func (a *App) renewSoon() {
 	if a.renewing {
 		return
@@ -61,8 +61,8 @@ func (a *App) renewSoon() {
 }
 
 // renew gives those of our servers a new key that need one, for everyone who is in them now.
-// Those that we aren't connected to have their turn once we are. Then our other devices hear
-// where our servers are. Expects a.mu.
+// Those that we aren't connected to have their turn once we are. Then those who are online hear
+// where our chats are, and our other devices where our servers are. Expects a.mu.
 func (a *App) renew() {
 	stale, err := a.store.Stale()
 	if err != nil {
@@ -81,6 +81,8 @@ func (a *App) renew() {
 		if err != nil {
 			slog.Error("renew key", "server", s.Name, "error", err)
 		}
+	}
+	for _, s := range a.servers {
 		a.reachOut(s)
 	}
 	a.shareNews()

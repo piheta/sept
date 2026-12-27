@@ -75,7 +75,7 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - **12 words** show your friends that it's still you if you lose all your devices. The setup
   shows them once, and you can't get any later. Enter them on a new device, under
   **I already use Sept**, and ask for new invites. The servers that you own are yours again,
-  and private chats come back by themselves once you share a server with the other person.
+  and a private chat comes back by itself once you're both online in a server you share.
   Then remove the devices you lost.
 - **A node** connects the members of a server. New servers go on Sept's own node in
   Sweden, which is open to everyone. It is one small program that anyone can host:

@@ -14,7 +14,8 @@ import (
 	"github.com/piheta/sept/internal/invite"
 )
 
-// says counts how often a store still has a text.
+// says counts how often a store still has a text. One with only a few letters could be
+// in a key by chance.
 func says(t *testing.T, s *Store, text string) (n int) {
 	t.Helper()
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM entries WHERE instr(coalesce(content, body), CAST(?1 AS BLOB)))
@@ -163,8 +164,8 @@ func TestContentComesBack(t *testing.T) {
 	bob, dave := newStore(t, "Bob", desk.id.Key()), newStore(t, "Dave", desk.id.Key())
 	phone := newStore(t, "Alice", desk.id.Key())
 	link(t, desk, phone)
-	one, two := add(t, desk, text("Alice", "one")), add(t, desk, text("Alice", "two"))
-	fixed := add(t, desk, Entry{Kind: KindEdit, Target: two.ID(server), Text: "too"})
+	one, two := add(t, desk, text("Alice", "the one")), add(t, desk, text("Alice", "two"))
+	fixed := add(t, desk, Entry{Kind: KindEdit, Target: two.ID(server), Text: "me too"})
 	log := []Signed{show(t, desk), one, two, fixed, add(t, bob, text("Bob", "three"))}
 	change(t, desk, identity.Link{Remove: phone.id.Key()})
 	time.Sleep(2 * time.Millisecond)
@@ -174,16 +175,16 @@ func TestContentComesBack(t *testing.T) {
 	sweep(t, dave, 20)
 	receive(t, dave, show(t, desk))
 	sweep(t, dave, 40)
-	if says(t, dave, "one") == 0 || says(t, dave, "too") == 0 {
+	if says(t, dave, "the one") == 0 || says(t, dave, "me too") == 0 {
 		t.Error("Dave dropped what counts")
 	}
 	sweep(t, bob, 60)
-	if got := textsOf(t, bob); !slices.Equal(got, []string{"Alice: nonsense", "Bob: three"}) || says(t, bob, "one")+says(t, bob, "too") > 0 {
+	if got := textsOf(t, bob); !slices.Equal(got, []string{"Alice: nonsense", "Bob: three"}) || says(t, bob, "the one")+says(t, bob, "me too") > 0 {
 		t.Errorf("Bob has %q", got)
 	}
 	receive(t, bob, show(t, desk))
 	receive(t, bob, one, two, fixed) // which he asks for again
-	if got := textsOf(t, bob); !slices.Equal(got, []string{"Alice: one", "Alice: too", "Bob: three"}) {
+	if got := textsOf(t, bob); !slices.Equal(got, []string{"Alice: me too", "Alice: the one", "Bob: three"}) {
 		t.Errorf("Bob has %q", got)
 	}
 }

@@ -47,9 +47,9 @@ const (
 )
 
 // shareServer tells our other devices that we are in a server, and how to get there. It leaves
-// that out if they know.
+// that out if they know, and for a chat that isn't more than a request or a click yet.
 func (a *App) shareServer(s *server) {
-	if a.shared() == nil || a.notes(s) {
+	if a.shared() == nil || a.notes(s) || s.Request || a.bare(s) {
 		return
 	}
 	about := "server/" + s.ID
@@ -76,7 +76,7 @@ func (s *server) fits(inv invite.Invite) bool {
 	if inv.Key != nil {
 		key = *inv.Key
 	}
-	return s.Key.Same(key) && s.Node == inv.Node
+	return s.Key.Same(key) && s.Node == inv.Node && !s.Out() // or we only know that there is one
 }
 
 // shareNews tells our other devices where our servers are now, once we know what they said. If
@@ -91,7 +91,7 @@ func (a *App) shareNews() {
 	}
 	for _, v := range stored {
 		s := a.servers[v.ID]
-		if s == nil || s.Request || s.Out() {
+		if s == nil || s.Out() {
 			continue
 		}
 		if way := "way " + string(s.Key.Sig) + s.Node; !s.told[way] {
@@ -140,10 +140,11 @@ func (a *App) goAlong(id, value string) error {
 	if s != nil && s.fits(inv) && !s.Request {
 		return nil
 	}
+	joins := s == nil || s.Request || a.bare(s)
 	if _, _, err := a.store.Take(inv, false); err != nil {
 		return err
 	}
-	if s == nil || s.Request { // whoever joined it there has read what came before
+	if joins { // whoever joined it there has read what came before
 		if err := a.store.MarkJoined(id); err != nil {
 			return err
 		}
@@ -300,11 +301,14 @@ func (a *App) relist(link identity.Link) (counts bool, err error) {
 }
 
 // relisted is for when another device of ours may have made one. We go by our notes, which hear of it
-// last, once there are new keys everywhere. But our words can have brought us back without those.
+// last, once there are new keys everywhere. But our words can have brought us back without those. Or
+// they did on another device, and that removed this one.
 func (a *App) relisted(heard identity.List) {
 	list, err := a.store.Own()
-	if a.shared() == nil {
-		list.Merge(heard.Links)
+	all := list
+	all.Merge(heard.Links)
+	if a.shared() == nil || all.Replaced(a.id.Key()) {
+		list = all
 	}
 	if err == nil {
 		err = a.store.Learn(list)

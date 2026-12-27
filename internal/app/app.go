@@ -82,6 +82,7 @@ type server struct {
 	present  map[string]string // which other devices are on the node, by session. See person
 	calls    []proto.Call
 	fresh    bool            // a chat that we only just heard of
+	early    []invite.Invite // to chats, from people we don't know yet, see answer
 	told     map[string]bool // what we said about it since we started, see reachOut and shareNews
 }
 

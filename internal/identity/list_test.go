@@ -282,6 +282,9 @@ func TestWordsComeFirst(t *testing.T) {
 		}
 		laptop.remove(desk, now)
 		laptop.remove(phone, now)
+		if thief.Merge([]Link{desk.Change(desk.list, Link{At: now, Remove: phone.Key()})}); thief.Replaced(phone.Key()) || !laptop.list.Replaced(phone.Key()) {
+			t.Error("it makes no difference who removed a device")
+		}
 		friend.Merge(claims)
 		friend.Merge(laptop.list.Links)
 		friend.Merge([]Link{desk.Change(desk.list, Link{At: 2, Add: other.Key(), Yes: other.Join(person)})})
@@ -296,6 +299,9 @@ func TestWordsComeFirst(t *testing.T) {
 	tablet.hears(laptop)
 	tablet.remove(desk, now)
 	expect(t, "her tablet threw it out", tablet.list, laptop, tablet)
+	if !tablet.list.Replaced(desk.Key()) {
+		t.Error("the desk doesn't go by what the tablet says")
+	}
 	tablet.list.Merge([]Link{hers.Add(desk.Identity, now-day)})
 	expect(t, "she had added it again since", tablet.list, desk, laptop, tablet)
 

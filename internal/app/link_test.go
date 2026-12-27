@@ -151,9 +151,7 @@ func TestLink(t *testing.T) {
 // knowsDevice tells whether a knows whose device b is, and could seal something for it.
 func (a *testApp) knowsDevice(server string, b *testApp) bool {
 	a.t.Helper()
-	return slices.ContainsFunc(must(a.store.Seals(store.Server{ID: server, Peer: b.store.Me()}))(a.t), func(seal []byte) bool {
-		return bytes.Equal(seal, b.id.SealKey())
-	})
+	return must(a.store.Seals(store.Server{ID: server, Peer: b.store.Me()}))(a.t)[b.id.Key()] != nil
 }
 
 // Only someone with the code gets in, and only if a person agrees on both sides.
@@ -485,14 +483,20 @@ func TestRequestsOnTwoDevices(t *testing.T) {
 		eventually(t, "both can be reached", func() bool { return a.knowsDevice(server, phone) })
 		chats = append(chats, must(a.OpenChat(desk.id.Key()))(t))
 	}
+	silent := func() {
+		t.Helper()
+		desk.locked(func() {
+			desk.shareNews()
+			if _, said, err := desk.store.Said(); err != nil || said["server/"+chats[0]] != "" {
+				t.Errorf("the desk says that he took it: %v", err)
+			}
+		})
+	}
+	must(desk.OpenChat(alice.id.Key()))(t) // he only had a look
+	silent()
 	alice.write(chats[0], "hi")
 	eventually(t, "both hear", func() bool { return desk.state(chats[0]).Request && phone.state(chats[0]).Request })
-	desk.locked(func() {
-		desk.shareNews()
-		if _, said, err := desk.store.Said(); err != nil || said["server/"+chats[0]] != "" {
-			t.Errorf("the desk says that he took it: %v", err)
-		}
-	})
+	silent()
 	phone.write(chats[0], "hi Alice")
 	eventually(t, "the desk takes it too", func() bool {
 		return !desk.state(chats[0]).Request && slices.Contains(desk.chatTexts(chats[0]), "hi Alice")
@@ -561,4 +565,21 @@ func TestCallOnTwoDevices(t *testing.T) {
 			t.Error("it doesn't say why")
 		}
 	}
+}
+
+// Alice writes to Bob on a node that he doesn't use. He accepts that on one device, and the other goes along.
+func TestAcceptOnOneDevice(t *testing.T) {
+	quickly(t)
+	n, far := startNode(t, ""), startNode(t, "")
+	alice, desk, phone := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
+	server := den(t, n, alice, desk)
+	desk.linksTo(phone, n)
+	eventually(t, "both can be reached", func() bool { return alice.knowsDevice(server, desk) && alice.knowsDevice(server, phone) })
+	chat := must(alice.OpenChat(desk.id.Key()))(t)
+	alice.locked(func() { must(0, alice.moveChat(alice.servers[chat], far.addr))(t) })
+	alice.write(chat, "hi")
+	eventually(t, "both are asked", func() bool { return desk.state(chat).Asks == far.addr && phone.state(chat).Asks == far.addr })
+	desk.locked(desk.shareNews) // there's nothing to say about it yet
+	must(0, desk.AcceptChat(chat))(t)
+	eventually(t, "the phone has it, too", func() bool { return !phone.state(chat).Request && slices.Equal(phone.chatTexts(chat), []string{"hi"}) })
 }

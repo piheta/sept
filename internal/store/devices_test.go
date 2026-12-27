@@ -178,6 +178,7 @@ func TestTwoDevices(t *testing.T) {
 	show(t, phone)
 	both()
 	add(t, bob, text("Bob", "from Bob"))
+	both()
 	hers := add(t, phone, Entry{Kind: KindText, Channel: "general", Name: "Ann", Text: "from the phone", Target: old}).ID(server)
 	add(t, phone, Entry{Kind: KindEdit, Target: old, Text: "changed on the phone"})
 	add(t, phone, Entry{Kind: KindReact, Target: old, Emote: "heart"})
@@ -201,8 +202,8 @@ func TestTwoDevices(t *testing.T) {
 		}
 	}
 	newcomers(t, ann, everything(t, bob), who, want)
-	if c, err := desk.Channels(server); err != nil || c[0].Unread != 1 {
-		t.Errorf("only Bob's message is new to her: %+v %v", c, err)
+	if c, err := desk.Channels(server); err != nil || c[0].Unread != 0 {
+		t.Errorf("she wrote after Bob on her phone, so she has read his message: %+v %v", c, err)
 	}
 }
 

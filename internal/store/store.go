@@ -586,6 +586,12 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 			server, e.ID, e.Channel, e.Author, e.SentAt, e.Text, e.Target); err != nil {
 			return err
 		}
+		if e.Author == s.Me() { // whoever writes has read what came before, if only on another device
+			if _, err = tx.Exec(`INSERT INTO reads (server, channel, arrival) SELECT server, channel, arrival FROM messages WHERE server = ? AND id = ?
+				ON CONFLICT DO UPDATE SET arrival = max(arrival, excluded.arrival)`, server, e.ID); err != nil {
+				return err
+			}
+		}
 		err = meet(tx, server, e)
 	case KindEdit, KindDelete:
 		text := sql.NullString{String: e.Text, Valid: e.Kind == KindEdit}
