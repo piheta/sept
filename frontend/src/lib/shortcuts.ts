@@ -6,6 +6,8 @@ interface Shortcut {
   keys: string;
   label: string;
   run: () => void;
+  /** For the call, wherever we are: it also works in the window of a screen. */
+  call?: boolean;
 }
 
 /** Moves to the next channel of the same list, skipping to unread ones if asked. */
@@ -28,8 +30,8 @@ export const shortcuts: Shortcut[] = [
   { keys: "alt+down", label: "Next channel", run: () => step(1, false) },
   { keys: "alt+shift+up", label: "Previous unread channel", run: () => step(-1, true) },
   { keys: "alt+shift+down", label: "Next unread channel", run: () => step(1, true) },
-  { keys: "mod+shift+m", label: "Mute or unmute", run: () => app.toggleMute() },
-  { keys: "mod+shift+d", label: "Deafen or undeafen", run: () => app.toggleDeafen() },
+  { keys: "mod+shift+m", label: "Mute or unmute", run: () => app.toggleMute(), call: true },
+  { keys: "mod+shift+d", label: "Deafen or undeafen", run: () => app.toggleDeafen(), call: true },
   {
     keys: "mod+shift+u",
     label: "Show or hide people",
@@ -59,4 +61,9 @@ export function onshortcut(e: KeyboardEvent) {
   if (!hit || (app.dialog && !hit.keys.startsWith("mod+shift+"))) return;
   e.preventDefault();
   hit.run();
+}
+
+/** In the window of a screen. The others would do something in the main window, out of sight. */
+export function oncallshortcut(e: KeyboardEvent) {
+  if (shortcuts.some((s) => s.call && matches(e, s.keys))) onshortcut(e);
 }

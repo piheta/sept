@@ -26,6 +26,9 @@ export function cameraQuality(id: string, views: string[], people: number): Qual
   return people > 4 ? "medium" : "large";
 }
 
+/** How long after a lost connection we look for the screens that we were watching. */
+export const REWATCH_FOR = 45_000;
+
 /** Our place for a microphone, a screen or a camera. */
 export interface Slot {
   /** The share's id. */

@@ -3,7 +3,8 @@ import { canMove, canMoveServer, moveChannel, moveServer } from "./arrange.svelt
 import { isMuted, setMuted } from "./muted.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
 import { shrink, sizes } from "./picture";
-import { copyImage, copyText } from "./platform";
+import { canPopOut, copyImage, copyText } from "./platform";
+import { popouts } from "./popouts.svelte";
 import { backend, call } from "./services";
 import { canSplit, isShown } from "./split.svelte";
 import type { Channel, Server } from "./types";
@@ -237,6 +238,11 @@ export function personMenu(
 /** For a screen that we watch. Its volume button only opens the slider, `below` itself. */
 export function screenMenu(event: MouseEvent, id: string, owner: string, below = false) {
   const items: MenuItem[] = [{ type: "volume", key: owner, of: "screen" }];
-  if (!below) items.push(action("Stop watching", "eye-off", () => call.unwatch(id)));
+  if (!below) {
+    if (popouts.has(id)) items.push(action("Bring back", "pop-out", () => popouts.close(id)));
+    else if (canPopOut)
+      items.push(action("Open in new window", "pop-out", () => popouts.open(id, owner)));
+    items.push(action("Stop watching", "eye-off", () => call.unwatch(id)));
+  }
   openMenu(event, `${app.nameOf(owner, app.callServer)}'s screen`, items, below);
 }

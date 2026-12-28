@@ -92,7 +92,8 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   many people watch. You only receive the screens you choose to watch. Cameras
   show by themselves, but you only receive those you can see at the moment, and
   you can hide someone's in their menu. Click a screen or a camera to make it
-  large, and the background to give everything the same size. Your own camera is
+  large, and the background to give everything the same size. You can also move
+  someone's screen to a window of its own while you're in the call. Your own camera is
   off until you turn it on in a call. Sound and video are encrypted a second
   time inside the app, so the node only forwards them.
 - **Closing the window** ends the call you're in, but Sept keeps running, with an icon

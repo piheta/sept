@@ -1,9 +1,12 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { screenMenu } from "../../lib/menus";
+  import { canPopOut } from "../../lib/platform";
+  import { popouts } from "../../lib/popouts.svelte";
   import { call } from "../../lib/services";
   import Avatar from "../ui/Avatar.svelte";
   import Button from "../ui/Button.svelte";
+  import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import LiveBadge from "../ui/LiveBadge.svelte";
 
@@ -35,7 +38,18 @@
   class="group card relative flex size-full items-center justify-center overflow-hidden bg-black/45 [container-type:size]"
   oncontextmenu={(e) => watching && !own && screenMenu(e, id, owner)}
 >
-  {#if own || watching}
+  {#if popouts.has(id)}
+    <button
+      type="button"
+      class="flex size-full flex-col items-center justify-center gap-1 pb-4 text-[0.82rem] text-gray-300 hover:bg-white/5"
+      aria-label="Bring back: {name}"
+      onclick={() => popouts.close(id)}
+    >
+      <Icon name="pop-out" size={small ? "1.2rem" : "1.6rem"} />
+      {#if !small}<span>In its own window</span>{/if}
+      <span class="font-semibold text-gray-200">Bring back</span>
+    </button>
+  {:else if own || watching}
     {#if stream}
       <!-- Sound is played by the call engine, so volume and deafen apply to it. -->
       <video
@@ -78,6 +92,14 @@
             size="sm"
             aria-haspopup="menu"
             onclick={(e) => screenMenu(e, id, owner, true)}
+          />
+        {/if}
+        {#if canPopOut && !own}
+          <IconButton
+            icon="pop-out"
+            label="Open in new window"
+            size="sm"
+            onclick={() => popouts.open(id, owner)}
           />
         {/if}
         {#if onfill}

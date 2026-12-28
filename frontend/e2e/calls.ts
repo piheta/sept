@@ -1,4 +1,4 @@
-import { expect, test } from "./world";
+import { expect, test, type Person, type World } from "./world";
 
 test("everyone hears everyone, but nobody who is muted", async ({ world }) => {
   const [ann, bob, cat] = [
@@ -30,6 +30,129 @@ test("a screen can be watched, stopped and shared again", async ({ world }) => {
     await ann.stopSharing();
     await expect(screen).toBeHidden();
   }
+});
+
+test.describe("a screen in its own window", () => {
+  /** Bob watches this many screens of Ann's. */
+  async function watching(world: World, count = 1) {
+    const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+    await world.server(ann, bob);
+    await ann.join();
+    await bob.join();
+    await ann.share();
+    for (let i = 1; i < count; i++) {
+      await ann.button("Share another screen").click();
+      await ann.page.getByRole("menuitem", { name: "Balanced" }).click();
+    }
+    /** Those that the call shows itself. */
+    const inCall = bob.page.locator("[data-tile]").getByLabel("Ann's screen", { exact: true });
+    await bob.button(count > 1 ? "Watch all" : "Watch").click();
+    await expect(inCall).toHaveCount(count);
+    return { bob, inCall };
+  }
+
+  async function popOut(person: Person) {
+    const opened = person.page.waitForEvent("popup");
+    await person.button("Open in new window").first().click();
+    return opened;
+  }
+
+  test("shows the picture there, and no longer in the call", async ({ world }) => {
+    const { bob, inCall } = await watching(world);
+    const window = await popOut(bob);
+    await bob.sees(window.getByLabel("Ann's screen", { exact: true }));
+    await expect(window).toHaveTitle("Ann's screen");
+    await expect(window.getByRole("main")).toHaveCSS("position", "fixed"); // it has our styles
+    await expect(inCall).toHaveCount(0);
+  });
+
+  test("leaves room for another", async ({ world }) => {
+    const { bob } = await watching(world, 2);
+    const windows = [await popOut(bob), await popOut(bob)];
+    for (const window of windows) await bob.sees(window.locator("video"));
+  });
+
+  test("goes back to the call when its window is closed", async ({ world }) => {
+    const { bob, inCall } = await watching(world);
+    const window = await popOut(bob);
+    await window.getByRole("button", { name: "Close window" }).click();
+    await bob.sees(inCall);
+  });
+
+  test("can be brought back from the call", async ({ world }) => {
+    const { bob, inCall } = await watching(world);
+    const window = await popOut(bob);
+    await bob.button("Bring back: Ann's screen").click();
+    await bob.sees(inCall);
+    expect(window.isClosed()).toBe(true);
+  });
+
+  test("comes back after the node was away", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    await world.stopNode();
+    await expect(window.getByText("Reconnecting")).toBeVisible();
+    await world.startNode();
+    await bob.sees(window.locator("video"));
+  });
+
+  test("closes when the call ends", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    await bob.leave();
+    await expect.poll(() => window.isClosed()).toBe(true);
+  });
+
+  test("can stop being watched from there", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    await window.getByRole("button", { name: "Stop watching" }).click();
+    await expect(bob.button("Watch")).toBeVisible();
+    await expect.poll(() => window.isClosed()).toBe(true);
+  });
+
+  test("has a menu in the call", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    await bob.button("Bring back: Ann's screen").click({ button: "right" });
+    await expect(bob.page.getByRole("menuitem")).toHaveText(["Bring back", "Stop watching"]);
+    await bob.page.getByRole("menuitem", { name: "Stop watching" }).click();
+    await expect.poll(() => window.isClosed()).toBe(true);
+  });
+
+  test("ends full screen when it leaves by its menu", async ({ world }) => {
+    const { bob } = await watching(world, 2);
+    const full = () => bob.page.evaluate(() => !!document.fullscreenElement);
+    await bob.button("Full screen").first().click();
+    await expect.poll(full).toBe(true);
+    await bob.page.locator("[data-tile] video").click({ button: "right" });
+    const opened = bob.page.waitForEvent("popup");
+    await bob.page.getByRole("menuitem", { name: "Open in new window" }).click();
+    await opened;
+    await expect.poll(full).toBe(false);
+  });
+
+  test("takes the shortcuts of the call, and no others", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    await window.locator("video").click();
+    await window.keyboard.press("ControlOrMeta+Shift+M");
+    await expect(bob.button("Unmute")).toBeVisible();
+    await window.keyboard.press("ControlOrMeta+Comma");
+    await window.keyboard.press("ControlOrMeta+Shift+M");
+    await expect(bob.button("Mute")).toBeVisible();
+    await expect(bob.button("Close settings")).toHaveCount(0);
+  });
+
+  test("isn't for our own, which would show itself", async ({ world }) => {
+    const ann = await world.person("Ann");
+    await world.server(ann);
+    await ann.join();
+    await ann.share();
+    await ann.sees(ann.page.getByLabel("Your screen", { exact: true }));
+    await expect(ann.button("Full screen")).toHaveCount(1);
+    await expect(ann.button("Open in new window")).toHaveCount(0);
+  });
 });
 
 test("a screen's sound arrives in stereo", async ({ world }) => {

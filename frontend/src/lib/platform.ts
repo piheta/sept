@@ -5,6 +5,8 @@ export const isMac = /Mac/.test(navigator.userAgent);
 export const isWindows = /Windows/.test(navigator.userAgent);
 /** The web view that macOS brings, and not Chromium on a Mac, which the tests use. */
 export const isMacWebKit = isMac && !/Chrome/.test(navigator.userAgent);
+/** WebKitGTK opens no windows for a page. Chromium does on Linux too, as in the tests. */
+export const canPopOut = !/Linux/.test(navigator.userAgent) || /Chrome/.test(navigator.userAgent);
 
 /** "mod+shift+m" → "⌘⇧M" on a Mac, "Ctrl+Shift+M" elsewhere. */
 export function keyLabel(combo: string): string {

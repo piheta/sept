@@ -2,6 +2,7 @@
   import { app } from "../../lib/app.svelte";
   import { overlay } from "../../lib/overlay.svelte";
   import { arrange } from "../../lib/grid";
+  import { popouts } from "../../lib/popouts.svelte";
   import { call } from "../../lib/services";
   import { load, save } from "../../lib/storage";
   import type { Channel, Participant, Server } from "../../lib/types";
@@ -33,12 +34,13 @@
       p.shares.filter((s) => s.kind === "screen").map((s) => ({ id: s.id, owner: p.key })),
     ),
   );
-  const shown = $derived(
+  const on = $derived(
     screens.filter((s) => call.watching.includes(s.id) || call.sharing.includes(s.id)),
   );
-  const waiting = $derived(screens.filter((s) => !shown.includes(s)));
+  /** Those in a window of their own leave their room here to the others. */
+  const shown = $derived(on.filter((s) => !popouts.has(s.id)));
 
-  const unwatched = $derived(waiting.map((s) => s.id));
+  const unwatched = $derived(screens.filter((s) => !on.includes(s)).map((s) => s.id));
   const watchAll = () => unwatched.forEach((id) => call.watch(id));
 
   let showPeople = $state(load("stage-people", true));
@@ -155,7 +157,8 @@
 
   // The way out sits on a screen tile, so never stay without one.
   $effect(() => {
-    if (fullscreen && (!joined || !shown.length)) void leaveFullscreen();
+    const gone = !shown.length || popouts.has(app.picked);
+    if (fullscreen && (!joined || gone)) void leaveFullscreen();
   });
 </script>
 

@@ -13,6 +13,7 @@ import {
   preferCodecs,
   QUALITY,
   queue,
+  REWATCH_FOR,
   startFast,
   tuneSound,
   type Incoming,
@@ -40,7 +41,6 @@ declare const RTCRtpScriptTransform: new (
 type Transformable = { transform: RTCRtpScriptTransform | null };
 
 const REPLY_TIMEOUT = 15_000;
-const REWATCH_FOR = 45_000;
 /** How long sound may take to get through to the node. */
 const REACH_TIMEOUT = 12_000;
 

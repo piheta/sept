@@ -66,7 +66,7 @@ released, and what to keep in mind while doing it.
 |------|------------|
 | `main.go`, `windowdrag_*.go`, `webview_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools, the Siri button and trackpad pressure are turned off in the page |
 | `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
-| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login |
+| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login, and windows that the page opens on a Mac |
 | `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
 | `internal/proto` | Frames between apps and nodes |
 | `internal/client` | Keeps an app connected to a node |
@@ -179,6 +179,13 @@ released, and what to keep in mind while doing it.
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs
   only as sharp as that needs.
+- **Screens in their own window** (`lib/popouts.svelte.ts`, `internal/desktop/popout_*.go`). The page
+  opens these with `window.open`, and not Wails, so that they share its memory. They show the
+  same stream, without receiving or decoding it again. Sound, tips and menus stay in the main
+  window. On a Mac our own code makes the window, and WebView2 does it by itself. It doesn't
+  give such windows our files, so they get the styles as text. WebKitGTK can't open any, and
+  the button is hidden there. Our own screens have none either, as they would show themselves.
+  `lib/popout.ts` has the rules for when one stays or closes.
 - **Private chats** (`internal/app/chats.go`):
   - A chat is a server with two members and the single channel `chat`. Its id comes from
     both people's ids. Whoever starts it makes its first key, and either can make the next

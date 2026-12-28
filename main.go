@@ -159,6 +159,7 @@ func main() {
 	titleBar := &application.WindowTheme{TitleBarColour: &bar, BorderColour: &bar, TitleTextColour: &text}
 	fixWindowDrag()
 	adjustWebView()
+	desktop.AllowPopouts()
 	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Sept",
 		Width:            1000,

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
+  import { popouts } from "../../lib/popouts.svelte";
   import { call } from "../../lib/services";
   import IconButton from "../ui/IconButton.svelte";
   import ScreenTile from "./ScreenTile.svelte";
@@ -11,7 +12,9 @@
     ),
   );
   const { id, owner } = $derived(
-    screens.find((s) => call.watching.includes(s.id) && call.streams[s.id]) ?? {
+    screens.find(
+      (s) => call.watching.includes(s.id) && call.streams[s.id] && !popouts.has(s.id),
+    ) ?? {
       id: "",
       owner: "",
     },
