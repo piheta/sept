@@ -80,6 +80,15 @@ test.describe("a screen in its own window", () => {
     await bob.sees(inCall);
   });
 
+  test("goes back to the call when its window is reloaded", async ({ world }) => {
+    const { bob, inCall } = await watching(world);
+    const window = await popOut(bob);
+    await bob.sees(window.locator("video"));
+    await window.reload().catch(() => {}); // it can close before that is done
+    await bob.sees(inCall);
+    expect(window.isClosed()).toBe(true);
+  });
+
   test("can be brought back from the call", async ({ world }) => {
     const { bob, inCall } = await watching(world);
     const window = await popOut(bob);

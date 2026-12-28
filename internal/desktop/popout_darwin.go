@@ -7,6 +7,10 @@ package desktop
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
+// The key under which a window keeps its view, and the view its window. They can't find each
+// other in any other way: for full screen, WebKit moves the view to a window of its own.
+static char opened;
+
 // Looks after the windows that the page opened. There is one for all of them.
 @interface SeptPopouts : NSObject <NSWindowDelegate, WKUIDelegate>
 @end
@@ -14,15 +18,20 @@ package desktop
 @implementation SeptPopouts
 // The page closed its window.
 - (void)webViewDidClose:(WKWebView *)view {
-	[view.window close];
+	[(NSWindow *)objc_getAssociatedObject(view, &opened) close];
 }
 - (void)windowWillClose:(NSNotification *)notification {
 	NSWindow *window = notification.object;
-	WKWebView *view = (WKWebView *)window.contentView;
+	WKWebView *view = objc_getAssociatedObject(window, &opened);
 	[window unbind:NSTitleBinding];
 	window.delegate = nil;
 	view.UIDelegate = nil;
-	window.contentView = nil; // lets go of the view, and the page sees that it's closed
+	if (view.window != window) {
+		[view.window close]; // ends full screen
+	}
+	// Lets go of the view, and the page sees that it's closed.
+	[view removeFromSuperview];
+	objc_setAssociatedObject(window, &opened, nil, OBJC_ASSOCIATION_RETAIN);
 }
 @end
 
@@ -57,7 +66,11 @@ static WKWebView *openPopout(id self, SEL _cmd, WKWebView *from, WKWebViewConfig
 
 	WKWebView *view = [[[WKWebView alloc] initWithFrame:size configuration:config] autorelease];
 	view.UIDelegate = popouts;
+	// The content view of a window always fills it, but isn't that any more after full screen.
+	view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	window.contentView = view;
+	objc_setAssociatedObject(window, &opened, view, OBJC_ASSOCIATION_RETAIN);
+	objc_setAssociatedObject(view, &opened, window, OBJC_ASSOCIATION_ASSIGN);
 	[window bind:NSTitleBinding toObject:view withKeyPath:@"title" options:@{NSNullPlaceholderBindingOption: @"Sept"}];
 
 	// Each a little further down than the one before, or they would hide each other.

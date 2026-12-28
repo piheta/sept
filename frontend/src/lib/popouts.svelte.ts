@@ -73,6 +73,8 @@ class Popouts {
     if (!opened) return app.toast("error", "Couldn't open a window", "The system didn't allow it.");
     dress(opened.document);
     const popout = new Popout(id, owner, opened);
+    // Its own menu can reload it, which would leave it empty. WebKit ignores a close right then.
+    opened.addEventListener("pagehide", () => setTimeout(() => this.close(popout.id)));
     popout.view = mount(PopOut, { target: opened.document.body, props: { popout } });
     this.#all = [...this.#all, popout];
   }
