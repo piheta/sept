@@ -32,31 +32,32 @@ test("a screen can be watched, stopped and shared again", async ({ world }) => {
   }
 });
 
+/** Bob watches this many screens of Ann's. */
+async function watching(world: World, count = 1) {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await ann.share();
+  for (let i = 1; i < count; i++) {
+    await ann.button("Share another screen").click();
+    await ann.page.getByRole("menuitem", { name: "Balanced" }).click();
+  }
+  /** Those that the call shows itself. */
+  const inCall = bob.page.locator("[data-tile]").getByLabel("Ann's screen", { exact: true });
+  await bob.button(count > 1 ? "Watch all" : "Watch").click();
+  await expect(inCall).toHaveCount(count);
+  return { bob, inCall };
+}
+
+/** Moves the first screen that someone watches to its own window. */
+async function popOut(person: Person) {
+  const opened = person.page.waitForEvent("popup");
+  await person.button("Open in new window").first().click();
+  return opened;
+}
+
 test.describe("a screen in its own window", () => {
-  /** Bob watches this many screens of Ann's. */
-  async function watching(world: World, count = 1) {
-    const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
-    await world.server(ann, bob);
-    await ann.join();
-    await bob.join();
-    await ann.share();
-    for (let i = 1; i < count; i++) {
-      await ann.button("Share another screen").click();
-      await ann.page.getByRole("menuitem", { name: "Balanced" }).click();
-    }
-    /** Those that the call shows itself. */
-    const inCall = bob.page.locator("[data-tile]").getByLabel("Ann's screen", { exact: true });
-    await bob.button(count > 1 ? "Watch all" : "Watch").click();
-    await expect(inCall).toHaveCount(count);
-    return { bob, inCall };
-  }
-
-  async function popOut(person: Person) {
-    const opened = person.page.waitForEvent("popup");
-    await person.button("Open in new window").first().click();
-    return opened;
-  }
-
   test("shows the picture there, and no longer in the call", async ({ world }) => {
     const { bob, inCall } = await watching(world);
     const window = await popOut(bob);
@@ -125,7 +126,9 @@ test.describe("a screen in its own window", () => {
     const full = () => bob.page.evaluate(() => !!document.fullscreenElement);
     await bob.button("Full screen").first().click();
     await expect.poll(full).toBe(true);
-    await bob.page.locator("[data-tile] video").click({ button: "right" });
+    const video = bob.page.locator("[data-tile] video");
+    await expect(video).toHaveCount(1); // the others leave a moment later
+    await video.click({ button: "right" });
     const opened = bob.page.waitForEvent("popup");
     await bob.page.getByRole("menuitem", { name: "Open in new window" }).click();
     await opened;

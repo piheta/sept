@@ -2,5 +2,7 @@
 
 package desktop
 
-// AllowPopouts does nothing here: WebView2 opens windows by itself, and WebKitGTK none.
-func AllowPopouts() {}
+// AllowPopouts is only needed on a Mac.
+func AllowPopouts() {
+	// WebView2 opens windows by itself, and WebKitGTK none.
+}
