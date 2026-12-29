@@ -29,7 +29,7 @@ const (
 	dialTimeout  = 10 * time.Second
 	writeTimeout = 20 * time.Second
 	pingEvery    = 20 * time.Second
-	maxBackoff   = 30 * time.Second
+	maxBackoff   = 5 * time.Second // a call that lost its node goes on that much later
 
 	// windowsRefused is ECONNREFUSED on Windows, where syscall has another value for it.
 	windowsRefused = syscall.Errno(10061)
