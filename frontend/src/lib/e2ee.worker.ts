@@ -25,7 +25,11 @@ export interface KeyMessage {
 
 interface Frame {
   data: ArrayBuffer;
+  /** Only pictures have one. */
   type?: "key" | "delta" | "empty";
+  getMetadata(): { rtpTimestamp?: number };
+  /** The same for sound. Safari only has this one before version 26. */
+  timestamp: number;
 }
 
 interface Transformer {
@@ -35,6 +39,11 @@ interface Transformer {
 }
 
 const TRAILER = 5;
+
+/** The number of Opus, which the node gives it. */
+const OPUS = 111;
+/** How many packets later a copy of each sound travels. That many may get lost in a row. */
+const LATER = 3;
 
 /** How far out of order frames may arrive, and how many we remember having seen. */
 const WINDOW = 2048;
@@ -76,20 +85,47 @@ function nonce(counter: number): Uint8Array<ArrayBuffer> {
   return iv;
 }
 
+interface Sound {
+  data: Uint8Array;
+  at: number;
+}
+
+/**
+ * Adds the sound from three packets before, so that who missed it still gets it in time. Browsers
+ * take this apart by themselves: it's RED, see RFC 2198.
+ */
+function withCopy(frame: Frame, sent: Sound[]): Uint8Array<ArrayBuffer> {
+  const at = frame.getMetadata().rtpTimestamp ?? frame.timestamp;
+  const data = new Uint8Array(frame.data);
+  const copy = sent.length === LATER ? sent.shift()! : { data: new Uint8Array(0), at };
+  sent.push({ data, at });
+  const back = (at - copy.at) >>> 0;
+  const size = copy.data.length;
+  if (!size || size >= 1 << 10 || back >= 1 << 14) return Uint8Array.of(OPUS, ...data);
+  const red = new Uint8Array(5 + size + data.length);
+  new DataView(red.buffer).setUint32(0, ((0x80 | OPUS) << 24) | (back << 10) | size);
+  red[4] = OPUS;
+  red.set(copy.data, 5);
+  red.set(data, 5 + size);
+  return red;
+}
+
 // A share can get another line to the node, and with it another encryptor. The counter
 // belongs to the key, so no nonce is used twice.
 function encryptor(options: TransformOptions) {
+  const sent: Sound[] = [];
   return async (frame: Frame, out: TransformStreamDefaultController<Frame>) => {
     const state = keys.get(options.key);
     const key = await state?.key;
     if (!state || !key || state.next === 0xffffffff) return;
     const n = state.next++;
+    const plain = frame.type ? new Uint8Array(frame.data) : withCopy(frame, sent);
     const header = headerSize(frame);
-    const clear = new Uint8Array(frame.data, 0, header);
+    const clear = plain.subarray(0, header);
     const sealed = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: nonce(n), additionalData: clear },
       key,
-      new Uint8Array(frame.data, header),
+      plain.subarray(header),
     );
     const data = new Uint8Array(header + sealed.byteLength + TRAILER);
     data.set(clear);

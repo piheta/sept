@@ -5,13 +5,19 @@ const scope = globalThis as any;
 scope.self = scope;
 await import("../src/lib/e2ee.worker.ts");
 
-type Frame = { type?: string; data: ArrayBuffer };
+type Frame = { type?: string; data: ArrayBuffer; getMetadata?(): { rtpTimestamp?: number } };
 
 const newKey = () => crypto.getRandomValues(new Uint8Array(32)).buffer;
 const setKey = (name: string, key: ArrayBuffer) => scope.onmessage({ data: { name, key } });
 const frame = (size: number, type?: string): Frame => ({
   type,
   data: new Uint8Array(size).map((_, i) => i * 7 + size).buffer,
+});
+/** Every other one is as in Safari before 26, which has its time in another place. */
+const sound = (size: number, at: number) => ({
+  ...frame(size),
+  getMetadata: () => (size % 20 ? {} : { rtpTimestamp: at }),
+  timestamp: at,
 });
 const copy = (f: Frame): Frame => ({ ...f, data: f.data.slice(0) });
 const hex = (frames: Frame[]) => frames.map((f) => Buffer.from(f.data).toString("hex"));
@@ -33,7 +39,7 @@ async function run(op: "encrypt" | "decrypt", key: string, frames: Frame[], anot
   return out;
 }
 
-const plain = [frame(500, "key"), frame(200, "delta"), frame(80), frame(2, "delta"), frame(0)];
+const plain = [frame(500, "key"), frame(200, "delta"), frame(2, "delta"), frame(0, "empty")];
 
 test("a line that is used again takes the key of its next share", async () => {
   for (const name of ["first", "second"]) setKey(name, newKey());
@@ -51,6 +57,19 @@ test("frames survive the round trip, and only with the right key", async () => {
   expect(await run("decrypt", "unknown", sealed)).toEqual([]);
   expect(await run("encrypt", "unknown", plain)).toEqual([]);
   expect(hex(await run("decrypt", "a", sealed))).toEqual(hex(plain));
+});
+
+test("each sound comes again three packets later, in the form that browsers take apart", async () => {
+  setKey("a", newKey());
+  const sounds = [40, 50, 60, 70, 80].map((size, n) => sound(size, 2 ** 32 - 960 + n * 960));
+  const out = await run("decrypt", "a", await run("encrypt", "a", sounds));
+  const [first, , third, fourth, fifth] = hex(out);
+  const [a, b, c, d, e] = hex(sounds);
+  // 6f is Opus, ef is Opus with more behind it. Then come how old it is and its size.
+  expect(first).toBe("6f" + a);
+  expect(third).toBe("6f" + c);
+  expect(fourth).toBe("ef" + ((2880 << 10) | 40).toString(16).padStart(6, "0") + "6f" + a + d);
+  expect(fifth).toBe("ef" + ((2880 << 10) | 50).toString(16).padStart(6, "0") + "6f" + b + e);
 });
 
 test("what is said isn't readable on the way", async () => {
@@ -90,7 +109,7 @@ test("frames play once, in any order, but not when they are old", async () => {
   const sealed = await run(
     "encrypt",
     "a",
-    Array.from({ length: 3000 }, () => frame(60)),
+    Array.from({ length: 3000 }, () => frame(60, "delta")),
   );
   const swapped = [sealed[1], sealed[0], sealed[3], sealed[2]];
   expect((await run("decrypt", "a", swapped)).length).toBe(4);

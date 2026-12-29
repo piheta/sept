@@ -21,9 +21,10 @@ const DefaultPort = 7378
 //
 //	1: servers can get a new key
 //	2: people have several devices
+//	3: voices carry a copy of older sound, which is noise to older apps
 const (
-	Version = 2
-	Oldest  = 2
+	Version = 3
+	Oldest  = 3
 )
 
 // TooOld is the code that a node closes the connection to an app with that is.

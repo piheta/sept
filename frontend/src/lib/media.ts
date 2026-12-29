@@ -149,7 +149,7 @@ export const startFast = (sdp: string) =>
 
 /** Asks for lost sound again. By themselves, browsers do that only for pictures. */
 export const askAgain = (sdp: string) =>
-  sdp.replace(/^a=rtpmap:(\d+) opus\/.*$/gim, "$&\r\na=rtcp-fb:$1 nack");
+  sdp.replace(/^a=rtpmap:(\d+) (opus|red)\/.*$/gim, "$&\r\na=rtcp-fb:$1 nack");
 
 /** Runs tasks one after another, whether or not earlier ones failed. */
 export function queue() {

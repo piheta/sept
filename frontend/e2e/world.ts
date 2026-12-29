@@ -39,8 +39,11 @@ declare global {
 class Line {
   /** How much of what the node sends gets lost, from 0 to 1. With 1, nothing gets through at all. */
   loss = 0;
+  /** How many of every twenty packets never reach the node. They are lost in a row, as on Wi-Fi. */
+  gap = 0;
   /** What fits through in kbit/s. The rest is lost. */
   speed = Infinity;
+  #sent = 0;
   #room = 0;
   #at = 0;
   readonly #socket = createSocket("udp4");
@@ -60,7 +63,7 @@ class Line {
             this.#socket.send(answer, from, "127.0.0.1");
         });
       }
-      if (this.loss < 1) way.send(packet, node, "127.0.0.1");
+      if (this.loss < 1 && this.#sent++ % 20 >= this.gap) way.send(packet, node, "127.0.0.1");
     });
   }
 
@@ -267,6 +270,26 @@ export class Person {
     await this.page.waitForTimeout(2500);
     const after = await read();
     return Object.keys(after).filter((id) => after[id] - (before[id] ?? 0) > 1e-4).length;
+  }
+
+  /** How much of the sound in the last two seconds was made up, because it was missing, from 0 to 1. */
+  async madeUp(): Promise<number> {
+    const read = () =>
+      this.page.evaluate(async () => {
+        let made = 0;
+        let all = 0;
+        for (const connection of window.connections)
+          for (const s of (await connection.getStats()).values())
+            if (s.type === "inbound-rtp" && s.kind === "audio") {
+              made += s.concealedSamples ?? 0;
+              all += s.totalSamplesReceived ?? 0;
+            }
+        return { made, all };
+      });
+    const before = await read();
+    await this.page.waitForTimeout(2000);
+    const after = await read();
+    return (after.made - before.made) / (after.all - before.all);
   }
 
   /** How loud each sound that arrives is on the left and on the right, from 0 to 1. */

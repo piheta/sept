@@ -131,6 +131,14 @@ func (s *SFU) Close() error {
 	return err
 }
 
+// red is Opus with copies of older sound in each packet (RFC 2198). Apps put them there before they
+// encrypt, and send it as Opus. Only browsers that get it have to know, as they take it apart.
+var red = webrtc.RTPCodecCapability{
+	MimeType: "audio/red", ClockRate: 48000, Channels: 2,
+	SDPFmtpLine:  "111/111",
+	RTCPFeedback: []webrtc.RTCPFeedback{{Type: "nack"}},
+}
+
 // registerCodecs is limited to codecs whose packets can be built without
 // looking inside the encrypted frame, which rules out H.264 and AV1.
 func registerCodecs(m *webrtc.MediaEngine) error {
@@ -143,6 +151,9 @@ func registerCodecs(m *webrtc.MediaEngine) error {
 		},
 		PayloadType: 111,
 	}, webrtc.RTPCodecTypeAudio); err != nil {
+		return err
+	}
+	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: red, PayloadType: 63}, webrtc.RTPCodecTypeAudio); err != nil {
 		return err
 	}
 	for _, c := range []struct {

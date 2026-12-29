@@ -1,6 +1,7 @@
 package sfu
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -38,6 +39,7 @@ func newSFU(t *testing.T) *SFU {
 // stream counts what a client receives for one share.
 type stream struct {
 	packets, bytes, lost atomic.Int64
+	codec                atomic.Value
 }
 
 // client stands in for the app's side of a call.
@@ -56,11 +58,20 @@ type client struct {
 func join(t *testing.T, call *Call) *client {
 	t.Helper()
 	c := &client{t: t, received: map[string]*stream{}}
-	var err error
-	if c.pub, err = webrtc.NewPeerConnection(webrtc.Configuration{}); err != nil {
+	// Unlike browsers, the library doesn't know RED by itself.
+	media := &webrtc.MediaEngine{}
+	if err := errors.Join(
+		media.RegisterDefaultCodecs(),
+		media.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: red, PayloadType: 63}, webrtc.RTPCodecTypeAudio),
+	); err != nil {
 		t.Fatal(err)
 	}
-	if c.sub, err = webrtc.NewPeerConnection(webrtc.Configuration{}); err != nil {
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(media))
+	var err error
+	if c.pub, err = api.NewPeerConnection(webrtc.Configuration{}); err != nil {
+		t.Fatal(err)
+	}
+	if c.sub, err = api.NewPeerConnection(webrtc.Configuration{}); err != nil {
 		t.Fatal(err)
 	}
 	c.sub.OnTrack(c.count)
@@ -111,6 +122,7 @@ func (c *client) answer(sdp string) {
 
 func (c *client) count(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 	s := c.stream(remote.StreamID())
+	s.codec.Store(remote.Codec().MimeType)
 	last, started := uint16(0), false
 	for {
 		p, _, err := remote.ReadRTP()
@@ -247,6 +259,10 @@ func TestCall(t *testing.T) {
 	}
 	if alice.flows("alice-mic") {
 		t.Fatal("a participant hears themselves")
+	}
+
+	if codec := bob.stream("alice-mic").codec.Load(); codec != red.MimeType {
+		t.Errorf("a voice comes as %v, so what is in its packets would play as noise", codec)
 	}
 
 	before := alice.plis.Load()

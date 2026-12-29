@@ -173,7 +173,8 @@ released, and what to keep in mind while doing it.
   their own, or when none of theirs works. Servers keep its address, so its name and
   key have to outlive every release that names it. Go tests never use it.
 - **Calls** go through the node's SFU. The page encrypts sound and video again,
-  with keys from `App.CallJoin`, so the node only forwards them. People choose
+  with keys from `App.CallJoin`, so the node only forwards them. Before that, it puts a copy
+  of older sound into each packet (RED), which fills gaps without asking anyone. People choose
   which screens they receive. Cameras come by themselves, but only while their
   tile is on screen. A camera is never turned on without a click, and its track
   stops before anything else when it's turned off or the call ends. Each app says

@@ -282,6 +282,16 @@ test("a screen stops when the line is too slow for it, but not when packets get 
   await bob.sees(screen);
 });
 
+test("a voice has no holes when packets get lost in a row", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await expect.poll(() => ann.hearing()).toBe(1);
+  bob.line!.gap = 3;
+  await expect.poll(() => ann.madeUp()).toBeLessThan(0.02);
+});
+
 test("the app says so when nothing arrives any more", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
   await world.server(ann, bob);

@@ -210,7 +210,8 @@ nodes from passing on logins they received.
 Forwarding a screen takes about 5 Mbit/s of upload per viewer. A camera takes up
 to 1 Mbit/s, 0.35 in calls of more than four people, and 0.15 while everyone only
 shows it small, below a shared screen. With ten cameras on, that is up to 32
-Mbit/s, and up to 6 more for each one that someone makes large.
+Mbit/s, and up to 6 more for each one that someone makes large. A voice takes 0.17
+Mbit/s for each listener, which is up to 15 Mbit/s with ten people.
 
 Messages take up at most 4 GB of disk space and files 8 GB, of which a single
 server can use 64 MB and 1 GB. The oldest make room for new ones. Each app can

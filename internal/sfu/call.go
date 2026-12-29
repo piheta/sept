@@ -238,7 +238,11 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 		slog.Debug("ignoring unannounced track", "stream", remote.StreamID())
 		return
 	}
-	out, err := webrtc.NewTrackLocalStaticRTP(remote.Codec().RTPCodecCapability, remote.Kind().String(), s.id)
+	codec := remote.Codec().RTPCodecCapability
+	if !video {
+		codec = red
+	}
+	out, err := webrtc.NewTrackLocalStaticRTP(codec, remote.Kind().String(), s.id)
 	if err != nil {
 		p.call.mu.Unlock()
 		slog.Error("forward track", "error", err)
