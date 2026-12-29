@@ -1,5 +1,6 @@
 import { app } from "./app.svelte";
 import { kindOf, MAX_FILES, MAX_SIZE, measure } from "./files";
+import { withoutPlace } from "./place";
 import { backend } from "./services";
 import { load, save } from "./storage";
 import type { Message } from "./types";
@@ -36,7 +37,8 @@ export class Outgoing {
     const ids: string[] = [];
     let before = 0;
     try {
-      for (const { file } of this.files) {
+      for (const { file: chosen } of this.files) {
+        const file = await withoutPlace(chosen);
         const size = await measure(file);
         this.#abort.signal.throwIfAborted();
         const onprogress = (done: number) => (this.done = before + done);

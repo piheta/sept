@@ -51,7 +51,8 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   stored in a local SQLite database by every member.
 - **Files** can be up to 100 MB. Each is encrypted with a key of its own, which
   travels in the message. Pictures and videos show up in the chat, and whatever
-  you open stays on your device.
+  you open stays on your device. Phones note in photos and videos where they were
+  taken. Sept removes that before it sends them.
 - **Profiles** have a picture, a background and a few words about you. They are
   sent like messages, so everyone in your servers sees them and the node doesn't.
   GIFs can be up to 10 MB and travel like files.
