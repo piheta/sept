@@ -226,8 +226,17 @@ export class Person {
     return this.page.locator("[data-tile]").getByRole("button", { name });
   }
 
+  async openPage(server = "Den") {
+    await this.button(`${server}'s page`).first().click();
+  }
+
+  async newChannel(server = "Den") {
+    await this.button(server).click({ button: "right" });
+    await this.page.getByRole("menuitem", { name: "New channel" }).click();
+  }
+
   async newVoiceChannel(name: string) {
-    await this.button("New channel").click();
+    await this.newChannel();
     const dialog = this.page.getByRole("dialog");
     await dialog.getByRole("textbox").fill(name);
     await dialog.getByText("Voice").click();

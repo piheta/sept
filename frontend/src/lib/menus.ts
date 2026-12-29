@@ -1,13 +1,13 @@
 import { app, type Pane } from "./app.svelte";
-import { canMove, canMoveServer, moveChannel, moveServer } from "./arrange.svelte";
+import { channelStep, roleStep, serverStep } from "./arrange.svelte";
 import { isMuted, setMuted } from "./muted.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
-import { shrink, sizes } from "./picture";
 import { canPopOut, copyImage, copyText } from "./platform";
 import { popouts } from "./popouts.svelte";
+import { rolesOf } from "./roles";
 import { backend, call } from "./services";
 import { canSplit, isShown } from "./split.svelte";
-import type { Channel, Server } from "./types";
+import type { Channel, Message, Role, Server } from "./types";
 
 async function copied(what: string, run: () => Promise<void>) {
   if (await app.attempt(`Couldn't copy the ${what}`, run)) {
@@ -26,38 +26,28 @@ function mute(what: "server" | "channel" | "chat", server: string, channel = "")
   );
 }
 
+/** Moves something up or down, as far as `step` finds that it can. */
+function moves(step: (by: -1 | 1) => (() => void) | null): MenuItem[] {
+  const [up, down] = [step(-1), step(1)];
+  return [
+    ...(up ? [action("Move up", "arrow-up", up)] : []),
+    ...(down ? [action("Move down", "arrow-down", down)] : []),
+  ];
+}
+
 export function serverMenu(event: MouseEvent, server: Server, below = false) {
   const items: MenuItem[] = [];
-  if (!server.out) {
+  if (!server.out && !below) {
+    items.push(action("Open its page", "home", () => app.open(server.id)));
+  }
+  if (app.can(server, "channels")) {
     items.push(
-      action(
-        "Invite people",
-        "user-plus",
-        () => (app.dialog = { kind: "invite", server: server.id }),
-      ),
+      action("New channel", "hash", () => (app.dialog = { kind: "channel", server: server.id })),
     );
   }
   if (server.owner) {
     items.push(
-      action("Members", "users", () => (app.dialog = { kind: "members", server: server.id })),
-      action("New channel", "plus", () => newChannel(server, "text")),
-      action(
-        "Rename server",
-        "pencil",
-        () => (app.dialog = { kind: "rename-server", server: server.id }),
-      ),
-      action("Change icon", "image", () => chooseIcon(server)),
-    );
-    if (server.icon) {
-      items.push(
-        action("Remove icon", "trash", () => {
-          void app.attempt("Couldn't remove the icon", () =>
-            backend.setServerIcon(server.id, null),
-          );
-        }),
-      );
-    }
-    items.push(
+      action("Roles", "shield", () => (app.dialog = { kind: "roles", server: server.id })),
       action(
         "Move to another node",
         "server",
@@ -70,13 +60,8 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
       ),
     );
   }
-  if (canMoveServer(server, -1)) {
-    items.push(action("Move up", "arrow-up", () => moveServer(server, -1)));
-  }
-  if (canMoveServer(server, 1)) {
-    items.push(action("Move down", "arrow-down", () => moveServer(server, 1)));
-  }
   items.push(
+    ...moves((by) => serverStep(server, by)),
     mute("server", server.id),
     { type: "line" },
     server.out
@@ -95,30 +80,15 @@ export function leave(server: Server) {
   }
 }
 
-export function newChannel(server: Server, channelKind: "text" | "voice") {
-  app.dialog = { kind: "channel", server: server.id, id: "", name: "", channelKind };
-}
-
-/** Asks for a picture or GIF and makes it the server's icon. */
-function chooseIcon(server: Server) {
-  const input = Object.assign(document.createElement("input"), {
-    type: "file",
-    accept: "image/*",
-    hidden: true,
-  });
-  const done = () => input.remove();
-  input.addEventListener("cancel", done);
-  input.addEventListener("change", () => {
-    const file = input.files?.[0];
-    done();
-    if (!file) return;
-    const gif = file.type === "image/gif" ? file : undefined;
-    void app.attempt("Couldn't change the icon", async () =>
-      backend.setServerIcon(server.id, await shrink(file, sizes.icon), gif),
+/** Puts a message on the server's page, or takes it off again. */
+export function pin(server: Server, { id }: Message): MenuItem {
+  const pinned = server.pinned.some((m) => m.id === id);
+  return action(pinned ? "Unpin" : "Pin", pinned ? "pin-off" : "pin", async () => {
+    const done = await app.attempt(`Couldn't ${pinned ? "unpin" : "pin"} it`, () =>
+      backend.pin(server.id, id, !pinned),
     );
+    if (done && !pinned) app.toast("info", "Pinned", `It's on the page of ${server.name} now.`);
   });
-  document.body.append(input);
-  input.click();
 }
 
 /** Shows a channel or chat next to the one open, or in place of the other of two. */
@@ -133,36 +103,53 @@ function beside(place: { server: string; channel: string } | { person: string })
 }
 
 export function channelMenu(event: MouseEvent, server: Server, channel: Channel) {
-  const { id, name, kind: channelKind } = channel;
-  const items = beside({ server: server.id, channel: id });
+  const about = { server: server.id, channel };
+  const items = beside({ server: server.id, channel: channel.id });
   // Voice channels have no messages. In a muted server there's no use in muting one more.
-  if (channelKind === "text") {
-    items.push(isMuted(server.id) ? mute("server", server.id) : mute("channel", server.id, id));
+  if (channel.kind === "text") {
+    items.push(
+      isMuted(server.id) ? mute("server", server.id) : mute("channel", server.id, channel.id),
+    );
   }
-  if (!server.owner) {
-    if (!items.length) return event.preventDefault();
-    return openMenu(event, name, items);
+  if (app.can(server, "channels")) {
+    items.push(
+      action("Edit channel", "pencil", () => (app.dialog = { kind: "channel", ...about })),
+      ...moves((by) => channelStep(server, channel, by)),
+      action(
+        "Delete channel",
+        "trash",
+        () => (app.dialog = { kind: "delete-channel", ...about }),
+        true,
+      ),
+    );
   }
-  const moves: MenuItem[] = [];
-  if (canMove(server, channel, -1)) {
-    moves.push(action("Move up", "arrow-up", () => moveChannel(server, channel, -1)));
-  }
-  if (canMove(server, channel, 1)) {
-    moves.push(action("Move down", "arrow-down", () => moveChannel(server, channel, 1)));
-  }
-  openMenu(event, name, [
-    ...items,
-    action("Rename channel", "pencil", () => {
-      app.dialog = { kind: "channel", server: server.id, id, name, channelKind };
-    }),
-    ...moves,
-    action(
-      "Delete channel",
-      "trash",
-      () => (app.dialog = { kind: "delete-channel", server: server.id, id, name }),
-      true,
-    ),
+  if (!items.length) return event.preventDefault();
+  openMenu(event, channel.name, items);
+}
+
+/** For a role in the list of them, which is also in order. */
+export function roleMenu(event: MouseEvent, server: Server, role: Role) {
+  const about = { server: server.id, role };
+  openMenu(event, role.name, [
+    action("Edit role", "pencil", () => (app.dialog = { kind: "role", ...about })),
+    ...moves((by) => roleStep(server, role, by)),
+    action("Delete role", "trash", () => (app.dialog = { kind: "delete-role", ...about }), true),
   ]);
+}
+
+/** Gives someone a role of a server, or takes it from them. */
+function roleTick(server: Server, person: string, role: Role): MenuItem {
+  const has = () =>
+    !!app.find(server.id)?.members.some((m) => m.key === person && m.roles.includes(role.id));
+  return {
+    type: "role",
+    role,
+    has,
+    run: () =>
+      void app.attempt("Couldn't change the role", () =>
+        backend.giveRole(server.id, person, role.id, !has()),
+      ),
+  };
 }
 
 /** `server` and `pane` are where the menu was opened, by default the active pane. */
@@ -173,7 +160,10 @@ export function personMenu(
   pane: Pane = app.pane,
 ) {
   const name = app.nameOf(key, server);
-  const items: MenuItem[] = [{ type: "profile", key, name }];
+  const member = server?.members.find((m) => m.key === key);
+  // The owner sees them below, where they can change them.
+  const roles = server && !server.owner ? rolesOf(server, member) : [];
+  const items: MenuItem[] = [{ type: "profile", key, name, roles }];
   const mine = key === app.me?.key;
   const inCall = app.callPeople.filter((p) => p.key === key);
   if (mine) {
@@ -213,7 +203,6 @@ export function personMenu(
     items.push(...beside({ person: key }));
     if (!mine && person.chat) items.push(mute("chat", person.chat.id));
   }
-  const member = server?.members.find((m) => m.key === key);
   if (!mine && member && pane.mention && server === pane.server && !server?.peer) {
     items.push(
       action("Mention", "at", () => {
@@ -223,9 +212,12 @@ export function personMenu(
     );
   }
   items.push(action("Copy ID", "copy", () => void copy("ID", key)));
-  if (!mine && server?.owner) {
+  if (server?.owner && member) {
     const remove = () => (app.dialog = { kind: "remove-member", server: server.id, person: key });
-    if (member) {
+    if (server.roles.length) {
+      items.push({ type: "line" }, ...server.roles.map((role) => roleTick(server, key, role)));
+    }
+    if (!mine) {
       items.push(
         { type: "line" },
         action(`Remove from ${server.name}`, "user-minus", remove, true),

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -19,7 +20,8 @@ import (
 func says(t *testing.T, s *Store, text string) (n int) {
 	t.Helper()
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM entries WHERE instr(coalesce(content, body), CAST(?1 AS BLOB)))
-		+ (SELECT count(*) FROM messages WHERE instr(text, ?1)) + (SELECT count(*) FROM revisions WHERE instr(text, ?1))`, text).Scan(&n); err != nil {
+		+ (SELECT count(*) FROM messages WHERE instr(text, ?1)) + (SELECT count(*) FROM revisions WHERE instr(text, ?1))
+		+ (SELECT count(*) FROM parts WHERE instr(value, ?1))`, text).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -61,6 +63,8 @@ func TestSweep(t *testing.T) {
 	do(Entry{Kind: KindEdit, Target: file, Text: "a file"})
 	do(Entry{Kind: KindProfile, Type: PartAbout, Name: "Alice", Text: "secret six"})
 	do(Entry{Kind: KindProfile, Type: PartAbout, Name: "Alice", Text: "likes cats"})
+	do(Entry{Kind: KindPart, Type: PartAbout, Text: "secret seven"})
+	do(Entry{Kind: KindPart, Type: PartAbout, Text: "about cats"})
 	do(Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 64, 64)})
 	do(Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 65, 65)})
 	do(Entry{Kind: "later", Type: "x", Text: "for later versions"})
@@ -84,7 +88,11 @@ func TestSweep(t *testing.T) {
 	if n := says(t, alice, "for later versions"); n != 2 {
 		t.Errorf("%d of 2 that later versions may need are left", n)
 	}
-	// Carol only has Alice to ask. What she can't check yet comes again.
+	// Carol only has Alice to ask, long after all of it was sent. What she can't check yet comes again.
+	_, rows, err := alice.Unsent(server, 100)
+	if err := errors.Join(err, alice.MarkSent(rows)); err != nil {
+		t.Fatal(err)
+	}
 	left := everything(t, alice)
 	for range 10 {
 		rand.Shuffle(len(left), func(i, j int) { left[i], left[j] = left[j], left[i] })
@@ -96,6 +104,9 @@ func TestSweep(t *testing.T) {
 	for _, s := range []*Store{alice, bob, carol} {
 		if got := textsOf(t, s); !slices.Equal(got, want) || iconOf(t, s) != icon {
 			t.Errorf("%q, want %q", got, want)
+		}
+		if about := must(s.Server(server))(t).About; about != "about cats" {
+			t.Errorf("the server says %q", about)
 		}
 		if m, err := s.Members(server); err != nil || m[0].Profile.About != "likes cats" {
 			t.Errorf("%+v (%v)", m, err)
@@ -132,8 +143,9 @@ func TestMissingContent(t *testing.T) {
 	for what, e := range map[string]Entry{"kind": {Kind: "later", Text: "x"}, "part": {Kind: KindPart, Type: "later", Text: "x"}} {
 		signed := signedBy(t, alice.id, e)
 		signed.Content = nil
-		if _, fresh, err := bob.Receive(server, signed); !fresh || err != nil {
-			t.Errorf("only later versions can tell whether a %s is needed: %v", what, err)
+		receive(t, bob, signed)
+		if len(must(bob.Lacking(server, []string{signed.ID(server)}))(t)) > 0 {
+			t.Errorf("only later versions can tell whether a %s is needed", what)
 		}
 	}
 	other := hello
@@ -183,8 +195,36 @@ func TestContentComesBack(t *testing.T) {
 		t.Errorf("Bob has %q", got)
 	}
 	receive(t, bob, show(t, desk))
+	sweep(t, bob, 60)
 	receive(t, bob, one, two, fixed) // which he asks for again
 	if got := textsOf(t, bob); !slices.Equal(got, []string{"Alice: me too", "Alice: the one", "Bob: three"}) {
 		t.Errorf("Bob has %q", got)
+	}
+}
+
+// What Bob deleted is gone from Dave's device after a month. Then it doesn't count, as Alice took his
+// role on a device that hadn't heard of that. So the message comes back from someone who has it.
+func TestDeletedAndBack(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	laptop := newStore(t, "Alice", alice.Me())
+	link(t, alice, laptop)
+	bob, dave := newStore(t, "Bob", alice.Me()), newStore(t, "Dave", alice.Me())
+	give(t, alice, bob.Me(), "admin")
+	show(t, alice)
+	show(t, laptop)
+	his := add(t, dave, text("Dave", "hello"))
+	hear(t, alice, laptop, bob, dave)
+	receive(t, bob, his)
+	receive(t, dave, add(t, bob, Entry{Kind: KindDelete, Target: his.ID(server)}))
+	sweep(t, dave, 31)
+	if n := says(t, dave, "hello"); n > 0 || len(page(t, dave)) > 0 {
+		t.Errorf("%d places still say it", n)
+	}
+	give(t, laptop, bob.Me())
+	hear(t, laptop, dave)
+	sweep(t, dave, 62)
+	receive(t, dave, his)
+	if got := textsOf(t, dave); !slices.Equal(got, []string{"Dave: hello"}) {
+		t.Errorf("Dave sees %q", got)
 	}
 }

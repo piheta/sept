@@ -5,7 +5,7 @@
 
   type Props = HTMLButtonAttributes & {
     icon?: IconName;
-    look?: "main" | "quiet" | "glass" | "danger";
+    look?: "main" | "quiet" | "glass" | "danger" | "bad";
     small?: boolean;
   };
   let {
@@ -17,12 +17,13 @@
     ...rest
   }: Props = $props();
 
-  /** White for the one action that matters, glass for one over a picture. */
+  /** White for the one action that matters, glass for one over a picture, bad for what asks first. */
   const looks = {
     main: "bg-white text-gray-900 hover:bg-gray-200",
     quiet: "text-gray-200 hover:bg-white/10",
     glass: "bg-white/12 text-white shadow-[var(--edge)] hover:bg-white/18",
     danger: "bg-live text-white hover:bg-rose-500",
+    bad: "text-bad hover:bg-bad/15",
   };
 </script>
 

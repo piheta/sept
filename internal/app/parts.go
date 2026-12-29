@@ -1,82 +1,87 @@
 package app
 
 import (
-	"encoding/base64"
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/piheta/sept/internal/store"
 )
 
-// SetServerIcon changes the icon of a server we own, given as a JPEG in base64.
-// Without data it is removed. If it stands for a GIF, gif is the id of that from
-// NewFile, with all pieces added.
-func (a *App) SetServerIcon(id, data, gif string) error {
-	picture, err := base64.StdEncoding.DecodeString(data)
+// The owner of a server can change all of this, and whoever has a role that lets them. If we can't,
+// the store says so.
+
+// EditServer changes the name of a server, and what it says about itself.
+func (a *App) EditServer(id, name, about string) error {
+	name, err := store.CleanName(name)
 	if err != nil {
 		return err
 	}
-	if err := a.requireOwner(id); err != nil {
+	old, err := a.store.Server(id)
+	if about = strings.TrimSpace(about); err == nil && about != old.About {
+		err = a.write(id, store.Entry{Kind: store.KindPart, Type: store.PartAbout, Text: about}, "")
+	}
+	if err == nil && name != old.Name {
+		err = a.write(id, store.Entry{Kind: store.KindServer, Name: name}, "")
+	}
+	return err
+}
+
+// SetServerPicture changes the icon or the background of a server, like SetPicture.
+func (a *App) SetServerPicture(id, part, data, gif string) error {
+	if part != store.PartIcon && part != store.PartBackground {
+		return errors.New("no such picture")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	defer a.tidy()
+	e, err := a.pictureFrom(data, gif)
+	if err != nil {
 		return err
 	}
-	a.mu.Lock() // keeps the GIF from being tidied up before it is in use
-	defer a.mu.Unlock()
-	defer a.tidy() // the GIF this replaces, or this one if it went wrong
-	e := store.Entry{Kind: store.KindPart, Type: store.PartIcon, Data: picture}
-	if gif != "" {
-		list, err := a.finish(moving, []string{gif})
-		if err != nil {
-			return err
-		}
-		a.files.done([]string{gif})
-		if err := checkGIF(a.files.path(moving, list[0].ID())); err != nil {
-			return err
-		}
-		e.Files = list
-	}
+	e.Kind, e.Type = store.KindPart, part
 	if err := a.writeLocked(id, e, "", a.flush); err != nil {
 		return err
 	}
-	a.shareIcon(a.servers[id])
+	a.sharePictures(a.servers[id])
 	return nil
 }
 
-// shareIcon gives the node of a server we own the GIF of its icon, again if the
-// node has dropped it by now. Members see the still picture until it's there.
-// Expects a.mu.
-func (a *App) shareIcon(s *server) {
-	if s.Owner != a.store.Me() || !s.caughtUp {
+// sharePictures gives the node of a server the GIFs of its icon and background if we can change
+// those, again if the node has dropped them by now. Members see the still pictures until they are
+// there. Expects a.mu.
+func (a *App) sharePictures(s *server) {
+	roles, err := a.store.Roles(s.ID)
+	list, err2 := a.store.Moving()
+	if err := errors.Join(err, err2); err != nil {
+		slog.Error("read GIFs", "error", err)
 		return
 	}
-	list, err := a.store.Moving()
-	if err != nil {
-		slog.Error("read icons", "error", err)
+	if me := a.store.Me(); s.Owner != me && !slices.Contains(roles.Can(me), store.CanPage) || !s.caughtUp {
 		return
 	}
 	for _, m := range list {
-		if !m.Icon || m.Server != s.ID {
+		if !m.Owned || m.Server != s.ID {
 			continue
 		}
 		path := a.files.path(moving, m.ID)
 		if _, err := os.Stat(path); err != nil {
-			continue // set on another device of ours, which shares it
+			continue // set on another device, which shares it
 		}
 		at, f := s.room(), m.File
 		a.running.Go(func() {
 			if err := a.giveFile(at, path, f); err != nil {
-				slog.Info("send icon", "server", s.Name, "error", err)
+				slog.Info("send GIF", "server", s.Name, "error", err)
 			}
 		})
 	}
 }
 
-// ArrangeChannels puts the channels of a server we own in the given order, which
-// everyone sees. Channels it leaves out come after the others.
+// ArrangeChannels puts the channels of a server in the given order, which everyone
+// sees. Channels it leaves out come after the others.
 func (a *App) ArrangeChannels(id string, order []string) error {
-	if err := a.requireOwner(id); err != nil {
-		return err
-	}
 	channels, err := a.store.Channels(id)
 	if err != nil {
 		return err

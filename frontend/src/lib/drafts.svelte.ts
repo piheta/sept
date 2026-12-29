@@ -70,7 +70,7 @@ export class Draft {
 
   constructor(
     readonly server: string,
-    private channel: string,
+    readonly channel: string,
   ) {}
 
   attach(files: Iterable<File>) {
@@ -160,6 +160,8 @@ export const losing = () =>
   unsaved > 0 ||
   [...drafts.values()].some((d) => {
     const server = app.find(d.server);
-    if (!server || server.out) return false; // nobody can send or clear it any more
+    const channel = server?.channels.find((c) => c.id === d.channel);
+    // Where nobody can send or clear it any more, there's nothing to lose.
+    if (!server || server.out || !channel || !app.canWrite(server, channel)) return false;
     return d.reply || d.files.length || d.outgoing.length;
   });

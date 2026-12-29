@@ -45,8 +45,21 @@ export interface Channel {
   id: string;
   name: string;
   kind: ChannelKind;
+  /** The roles that can write there, next to the owner, or null for everyone. */
+  write: string[] | null;
   unread: number;
   mentions: number;
+}
+
+/** The owner makes roles and gives them to people. What someone may do adds up over theirs. */
+export interface Role {
+  /** "" for a new one. */
+  id: string;
+  name: string;
+  /** One of the `colours` in roles.ts. */
+  colour: string;
+  /** Which of the `rights` in roles.ts it gives, and maybe others that newer versions know. */
+  can: string[];
 }
 
 export interface Member {
@@ -55,6 +68,8 @@ export interface Member {
   profile: Profile;
   online: boolean;
   owner: boolean;
+  /** The ids of their roles. */
+  roles: string[];
 }
 
 /** One published microphone, screen or camera. `id` is what you pass to `watch`. */
@@ -80,6 +95,23 @@ export interface Call {
   participants: Participant[];
 }
 
+/** Something that people do together. */
+export interface Plan {
+  /** "" for a new one. */
+  id: string;
+  /** Who made it, and can change it. */
+  key: string;
+  name: string;
+  /** A day, as 2027-01-16, or a moment, as an ISO date with a time. */
+  start: string;
+  /** The last day, if there are several, or "". */
+  end: string;
+  /** The voice channel that it's in, or "". */
+  channel: string;
+  /** Who is coming. Whoever said so first comes first. */
+  going: string[];
+}
+
 /** A server, or a private chat with one person, which has no name and one text channel. */
 export interface Server {
   id: string;
@@ -93,11 +125,19 @@ export interface Server {
   asks: string;
   /** When the newest message of a private chat was sent, or 0. */
   latest: number;
-  /** Address of the node this server is on, without its access token. Only owners care. */
+  /** Address of the node this server is on, without its access token. */
   node: string;
-  /** Id of the server's icon, shown like a profile picture, or "" for none. */
+  /** What it shows of itself, like a Profile. */
   icon: string;
-  /** True when we created it, and so may rename it, move it and manage channels. */
+  background: string;
+  about: string;
+  /** When it was made, or 0 if we can't tell yet. */
+  since: number;
+  /** Those to come, the next one first. */
+  plans: Plan[];
+  /** The messages that someone pinned, the latest first. */
+  pinned: Message[];
+  /** True when we created it, and so may change anything. */
   owner: boolean;
   /** True while connected to the node. */
   online: boolean;
@@ -106,6 +146,7 @@ export interface Server {
   /** Why we aren't in it any more: the owner removed us, or gave it a new key that we didn't get. */
   out: "" | "removed" | "key";
   channels: Channel[];
+  roles: Role[];
   members: Member[];
   /** Who the owner removed. */
   removed: Member[];
@@ -181,7 +222,7 @@ export interface UpdateStatus {
   failed: string;
 }
 
-/** A channel, or the one channel of a private chat. */
+/** A channel, or the one channel of a private chat. Without a channel, a server's page. */
 export interface Place {
   server: string;
   channel: string;
@@ -203,7 +244,7 @@ export interface Events {
   state: State;
   /** Messages in a channel were added, edited, removed or synced: refetch. */
   messages: { server: string; channel: string };
-  /** Someone else wrote a new message. Not sent for history being synced. */
+  /** Someone else wrote a new message, or without a channel made a plan. Not sent for history being synced. */
   notify: {
     server: string;
     channel: string;
@@ -274,11 +315,23 @@ export interface Backend {
   /** Gives it a new key. Everyone gets that but those in `without`: they are removed. Owner only. */
   newKey(server: string, without: string[]): Promise<void>;
   leaveServer(server: string): Promise<void>;
-  renameServer(server: string, name: string): Promise<void>;
-  /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the icon. Owner only. */
-  setServerIcon(server: string, picture: Blob | null, gif?: File): Promise<void>;
-  /** Puts the server's channels in this order, for everyone. Owner only. */
+  /** Takes a role that allows it, unless we are the owner. So do the next two. */
+  editServer(server: string, name: string, about: string): Promise<void>;
+  /** Like `setPicture`. */
+  setServerPicture(
+    server: string,
+    part: "icon" | "background",
+    picture: Blob | null,
+    gif?: File,
+  ): Promise<void>;
+  /** Puts the server's channels in this order, for everyone. */
   arrangeChannels(server: string, order: string[]): Promise<void>;
+  /** Pass an empty id to create. Returns the role's id. Owner only, like all that is about roles. */
+  saveRole(server: string, role: Role): Promise<string>;
+  deleteRole(server: string, id: string): Promise<void>;
+  /** Gives someone a role, or takes it from them. */
+  giveRole(server: string, person: string, id: string, on: boolean): Promise<void>;
+  arrangeRoles(server: string, order: string[]): Promise<void>;
   /** Returns a link that works for a week. With `alone`, those that this device made before end. */
   invite(server: string, alone: boolean): Promise<Invite>;
 
@@ -291,8 +344,14 @@ export interface Backend {
   /** Forgets the request, and ignores its sender until we write to them. */
   declineChat(chat: string): Promise<void>;
 
-  /** Pass an empty id to create. Returns the channel id. Owner only. */
-  saveChannel(server: string, id: string, name: string, kind: ChannelKind): Promise<string>;
+  /** Pass an empty id to create. Returns the channel id. Takes a role that allows it, as `editServer` does. */
+  saveChannel(
+    server: string,
+    id: string,
+    name: string,
+    kind: ChannelKind,
+    write: Channel["write"],
+  ): Promise<string>;
   deleteChannel(server: string, id: string): Promise<void>;
 
   /** Oldest first. `before` is a message id, or "" for the newest page. */
@@ -323,8 +382,13 @@ export interface Backend {
   /** Asks where to save a copy. Resolves quietly if the user cancels. */
   saveFile(server: string, message: string, index: number): Promise<void>;
   edit(server: string, id: string, text: string): Promise<void>;
+  /** One of ours, or with a role that allows it, anyone's. */
   remove(server: string, id: string): Promise<void>;
   react(server: string, id: string, emote: string, on: boolean): Promise<void>;
+  /** Shows a message on the server's page, for everyone, or takes it off again. */
+  pin(server: string, id: string, on: boolean): Promise<void>;
+  /** Makes a plan, or changes one of ours. `react` with "going" says who is coming, and `remove` takes it back. */
+  savePlan(server: string, plan: Plan): Promise<void>;
   markRead(server: string, channel: string): Promise<void>;
   typing(server: string, channel: string): Promise<void>;
   /** Newest first, across every text channel of the server. */

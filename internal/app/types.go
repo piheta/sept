@@ -32,19 +32,29 @@ type Device struct {
 }
 
 type Channel struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Unread   int    `json:"unread"`
-	Mentions int    `json:"mentions"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	Write    []string `json:"write"` // the roles that can, or nil for everyone
+	Unread   int      `json:"unread"`
+	Mentions int      `json:"mentions"`
+}
+
+// Role is one that a server has, see store.Role.
+type Role struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Colour string   `json:"colour"`
+	Can    []string `json:"can"`
 }
 
 type Member struct {
-	Key     string  `json:"key"`
-	Name    string  `json:"name"`
-	Profile Profile `json:"profile"`
-	Online  bool    `json:"online"`
-	Owner   bool    `json:"owner"`
+	Key     string   `json:"key"`
+	Name    string   `json:"name"`
+	Profile Profile  `json:"profile"`
+	Online  bool     `json:"online"`
+	Owner   bool     `json:"owner"`
+	Roles   []string `json:"roles"`
 }
 
 type Share struct {
@@ -67,6 +77,17 @@ type Call struct {
 	Participants []Participant `json:"participants"`
 }
 
+// Plan is something that people do together, see store.Plan.
+type Plan struct {
+	ID      string   `json:"id"`
+	Key     string   `json:"key"`
+	Name    string   `json:"name"`
+	Start   string   `json:"start"`
+	End     string   `json:"end"`
+	Channel string   `json:"channel"`
+	Going   []string `json:"going"`
+}
+
 type Server struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -79,12 +100,20 @@ type Server struct {
 	Asks    string `json:"asks"`
 	Latest  int64  `json:"latest"`
 	Node    string `json:"node"`
-	// Icon is the id of the server's picture, as in a Profile, or empty.
-	Icon     string    `json:"icon"`
+	// Icon and Background are ids of the server's pictures, as in a Profile, or empty. Since is
+	// when it was made, or 0 if we can't tell yet.
+	Icon       string `json:"icon"`
+	Background string `json:"background"`
+	About      string `json:"about"`
+	Since      int64  `json:"since"`
+	// Plans are those to come, and Pinned the messages that someone pinned.
+	Plans    []Plan    `json:"plans"`
+	Pinned   []Message `json:"pinned"`
 	Owner    bool      `json:"owner"`
 	Online   bool      `json:"online"`
 	Refused  string    `json:"refused"` // why the node doesn't let us in, or ""
 	Channels []Channel `json:"channels"`
+	Roles    []Role    `json:"roles"`
 	Members  []Member  `json:"members"`
 	Calls    []Call    `json:"calls"`
 	// Removed is who the owner removed. Out says why we aren't in the server any more:
@@ -182,6 +211,7 @@ type MessagesEvent struct {
 	Channel string `json:"channel"`
 }
 
+// NotifyEvent is about a new message, or without a Channel about a new plan, whose name is the Text.
 type NotifyEvent struct {
 	Server  string `json:"server"`
 	Channel string `json:"channel"`

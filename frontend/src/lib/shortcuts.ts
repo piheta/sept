@@ -14,7 +14,8 @@ interface Shortcut {
 function step(by: number, unreadOnly: boolean) {
   const channels = app.server?.channels.filter((c) => c.kind === "text") ?? [];
   if (!app.server || !channels.length) return;
-  const at = channels.findIndex((c) => c.id === app.channelId);
+  let at = channels.findIndex((c) => c.id === app.channelId);
+  if (at < 0 && by < 0) at = 0; // from a server's page to the last one
   for (let i = 1; i <= channels.length; i++) {
     const next = channels[(((at + by * i) % channels.length) + channels.length) % channels.length];
     if (next.id === app.channelId || (unreadOnly && !unreadIn(app.server, next))) continue;

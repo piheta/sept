@@ -18,6 +18,9 @@
     /** For something we aren't part of any more. */
     gone?: boolean;
     muted?: boolean;
+    /** Whether the section's own page is on screen: in the active pane, or in the other one. */
+    selected?: boolean;
+    shown?: boolean;
     /** Stands before the title, in place of the arrow that shows it folds. */
     icon?: Snippet;
     /** Beside the title. Gets whether the section is open. */
@@ -38,6 +41,8 @@
     dim = false,
     gone = false,
     muted = false,
+    selected = false,
+    shown = false,
     icon,
     marks,
     actions,
@@ -49,9 +54,7 @@
 
   const open = $derived(!folded[id]);
 
-  function press() {
-    if (justDropped()) return;
-    if (onclick) return onclick();
+  function fold() {
     folded[id] = open;
     save("folded", folded);
   }
@@ -62,13 +65,18 @@
     <button
       type="button"
       data-row
-      class="flex min-w-0 flex-1 items-center rounded-md text-left text-[0.84rem] leading-6 font-semibold [&>svg]:opacity-55 {gone
+      class="flex min-w-0 flex-1 items-center rounded-md text-left text-[0.84rem] leading-6 [&>svg]:opacity-55 {selected
+        ? 'font-bold'
+        : 'font-semibold'} {gone
         ? 'text-gray-400 opacity-70 grayscale'
-        : dim
-          ? 'text-gray-400'
-          : 'text-gray-300'}"
+        : selected || shown
+          ? 'text-white'
+          : dim
+            ? 'text-gray-400'
+            : 'text-gray-300'}"
       aria-expanded={onclick ? undefined : open}
-      onclick={press}
+      aria-current={selected ? "page" : undefined}
+      onclick={() => justDropped() || (onclick ?? fold)()}
       {oncontextmenu}
       {onpointerdown}
     >

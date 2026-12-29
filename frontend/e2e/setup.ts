@@ -98,8 +98,7 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   const link = ann.page.getByText(/^sept:/);
   const first = (await link.textContent())!.trim();
   await ann.page.keyboard.press("Escape");
-  await ann.button("Shed options").click();
-  await ann.page.getByRole("menuitem", { name: "Invite people" }).click();
+  await ann.button("Invite").click();
   await ann.button("Stop earlier invites").click();
   await expect(ann.page.getByText("Earlier invites stopped")).toBeVisible();
   await expect(ann.button("Stop earlier invites")).toBeHidden();
@@ -122,8 +121,8 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   await bob.button(/^Shed You aren't in it/).click();
   await expect(notice).toBeVisible();
   await bob.button("Remove from sidebar").click();
-  await expect(bob.button("Shed options")).toBeHidden();
-  await expect(bob.page.getByRole("heading", { name: "general" })).toBeVisible();
+  await expect(bob.button(/^Shed/)).toBeHidden();
+  await expect(bob.page.getByRole("heading", { name: "Den", exact: true })).toBeVisible();
 });
 
 test("someone who set Sept up twice is removed as both, and stays out", async ({ world }) => {
@@ -143,25 +142,21 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   }
 
   const dialog = (name: string) => ann.page.getByRole("dialog", { name });
-  const choose = async (name: string) => {
-    await ann.button("Den options").click();
-    await ann.page.getByRole("menuitem", { name }).click();
-  };
-  await choose("Members");
-  await expect(dialog("Members of Den").getByRole("listitem")).toHaveCount(3);
+  const item = (name: string) => ann.page.getByRole("menuitem", { name });
+  await ann.openPage();
+  await expect(ann.page.getByRole("heading", { name: "Members 3" })).toBeVisible();
+  await expect(ann.button("Liv")).toHaveCount(2);
+  await ann.button("Liv").first().click();
   const question = dialog("Remove Liv from Den?");
   const remove = question.getByRole("button", { name: "Remove" });
-  // The second click of a double click on the list can land on the question's button, which
+  // The second click of a double click in the menu can land on the question's button, which
   // has the focus, and isn't an answer. A quick one after that is.
-  await ann
-    .button("Remove: Liv")
-    .first()
-    .evaluate(async (button: HTMLElement) => {
-      button.click();
-      await new Promise(requestAnimationFrame);
-      const second = new MouseEvent("click", { detail: 2, bubbles: true });
-      document.activeElement!.dispatchEvent(second);
-    });
+  await item("Remove from Den").evaluate(async (button: HTMLElement) => {
+    button.click();
+    await new Promise(requestAnimationFrame);
+    const second = new MouseEvent("click", { detail: 2, bubbles: true });
+    document.activeElement!.dispatchEvent(second);
+  });
   await question.getByText("Also remove the other Liv").click();
   await ann.page.waitForTimeout(400);
   await remove.dispatchEvent("click", { detail: 3 });
@@ -171,9 +166,9 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   }
 
   // A new invite is no way back, whether it has the same key or a newer one.
-  await ann.page.keyboard.press("Escape");
+  await expect(ann.page.getByRole("heading", { name: "Members 1" })).toBeVisible();
   const invite = async () => {
-    await choose("Invite people");
+    await ann.button("Invite").click();
     const text = await dialog("Invite people to Den")
       .getByText(/^sept:/)
       .textContent();
@@ -182,7 +177,8 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   };
   await accept(liv, await invite());
   await expect(liv.page.getByRole("alert")).toHaveText("The owner removed you from this server");
-  await choose("Reset invites");
+  await ann.button("Den options").click();
+  await item("Reset invites").click();
   await ann.button("Reset").click();
   await accept(laptop, await invite());
   await laptop.page.waitForTimeout(1500);
@@ -272,20 +268,182 @@ test("twelve words show that it's still them, once someone lost their device", a
   await world.settle(laptop);
 
   await bob.button("Servers").first().click();
-  await bob.button("Den options").click();
-  await bob.page.getByRole("menuitem", { name: "Invite people" }).click();
+  await bob.openPage();
+  await bob.button("Invite").click();
   await accept(laptop, (await bob.page.getByText(/^sept:/).textContent())!);
   await bob.page.keyboard.press("Escape");
   await write(laptop, "still me", "Bob"); // before their chat is back
   await expect(laptop.page.getByText("yes please")).toBeVisible();
+  await bob.button("People").first().click();
+  await bob.channel("Ann").click();
   await expect(bob.page.getByText("still me")).toBeVisible();
   await laptop.button("Remove them").click();
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(ann.page.getByRole("heading", { name: "This device was removed" })).toBeVisible();
   await write(laptop, "back again");
   await expect(laptop.page.getByText("where are you?")).toBeVisible();
+  await bob.button("Servers").first().click();
   await bob.channel("general").click();
   await expect(bob.page.getByText("back again")).toBeVisible();
+});
+
+test("a server's page shows everyone what the others put there", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  for (const { page } of [ann, bob]) {
+    await expect(page.getByRole("heading", { name: "Den", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Members 2" })).toBeVisible();
+  }
+  await expect(bob.button("Ann Owner")).toBeVisible();
+  await expect(bob.button("Edit")).toBeHidden();
+
+  // The server's picture above a chat opens the page, too. A click on its name only folds it.
+  await bob.channel("general").click();
+  await bob.button("Den's page").last().click();
+  for (const folded of [true, false]) {
+    await bob.button("Den").click();
+    await expect(bob.channel("general")).toBeVisible({ visible: !folded });
+    await expect(bob.page.getByRole("heading", { name: "Den", exact: true })).toBeVisible();
+  }
+
+  await ann.button("Edit").click();
+  const dialog = ann.page.getByRole("dialog");
+  await dialog.getByLabel("Choose the icon").setInputFiles(picture);
+  await dialog.getByLabel("Choose the background").setInputFiles(picture);
+  await dialog.getByRole("textbox", { name: "Name" }).fill("The Den");
+  await dialog.getByRole("textbox", { name: "Description" }).fill("Soup on *Sundays*");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(bob.page.getByRole("heading", { name: "The Den", exact: true })).toBeVisible();
+  await expect(bob.page.locator("header em")).toHaveText("Sundays");
+  const loaded = () =>
+    bob.page.locator("header img").evaluateAll((all) => all.map((i) => i.naturalWidth > 0)); // prettier-ignore
+  await expect.poll(loaded).toEqual([true, true]);
+
+  await write(bob, "the key is under the pot");
+  await ann.channel("general").click();
+  await ann.page.getByText("the key is under the pot").click({ button: "right" });
+  await ann.page.getByRole("menuitem", { name: "Pin" }).click();
+  await bob.openPage("The Den");
+  const pinned = bob.button(/^Bob in general the key/);
+  await pinned.click();
+  await expect(bob.page.getByRole("heading", { name: "general" })).toBeVisible();
+  await bob.openPage("The Den");
+
+  await expect(bob.page.getByRole("img", { name: "No plans yet" })).toBeVisible();
+  await bob.button("New plan").click();
+  await bob.page.getByRole("textbox", { name: "Name" }).fill("Game night");
+  const day = new Date(Date.now() + 864e5).toLocaleDateString("sv");
+  await bob.page.getByLabel("Day", { exact: true }).fill(day);
+  await bob.page.getByLabel("Time").fill("20:00");
+  await bob.page.getByRole("combobox", { name: "Channel" }).selectOption("Lounge");
+  await bob.button("Create").click();
+  await ann.openPage("The Den");
+  await expect(ann.page.getByText(/^Tomorrow at .+, in Lounge$/)).toBeVisible();
+  await ann.button("I'm in").click();
+  await expect(ann.button("Going")).toBeVisible();
+  await expect(bob.page.getByRole("img", { name: "Going: You and Ann" })).toBeVisible();
+  // The owner can delete what others made, but not change it.
+  await ann.button("Game night options").click();
+  await expect(ann.page.getByRole("menuitem")).toHaveText(["Delete plan"]);
+  await ann.page.keyboard.press("Escape");
+  await bob.button("Game night options").click();
+  await bob.page.getByRole("menuitem", { name: "Delete plan" }).click();
+  await bob.button("Delete plan").click();
+  await expect(ann.page.getByRole("img", { name: "No plans yet" })).toBeVisible();
+  await expect(ann.page.getByRole("img", { name: "Nothing pinned yet" })).toBeHidden();
+});
+
+test("roles let people do more, for as long as they have them", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  const liv = await world.person("Liv");
+  await world.server(ann, bob, liv);
+  await write(liv, "buy my book");
+  const group = ({ page }: Person, name: string) => page.getByRole("heading", { name });
+  const item = ({ page }: Person, name: string) => page.getByRole("menuitem", { name });
+  const dialog = ann.page.getByRole("dialog");
+
+  // The owner gives them from the menu of a person.
+  for (const person of [ann, bob, liv]) await person.openPage();
+  const admin = ann.page.getByRole("menuitemcheckbox", { name: "Admin" });
+  // The second click of a double click on a name isn't meant for what the menu has there.
+  await ann.button("Bob").evaluate(async (name: HTMLElement) => {
+    name.click();
+    await new Promise(requestAnimationFrame);
+    const second = new MouseEvent("click", { detail: 2, bubbles: true });
+    document.querySelector("[role=menuitemcheckbox]")!.dispatchEvent(second);
+  });
+  await expect(admin).not.toBeChecked();
+  await admin.click();
+  await expect(admin).toBeChecked();
+  for (const person of [ann, bob, liv]) await expect(group(person, "Admin 1")).toBeVisible();
+  await ann.page.keyboard.press("Escape");
+  await liv.button("Bob").click();
+  await expect(liv.page.getByRole("list", { name: "Roles" })).toHaveText("Admin");
+  await liv.page.keyboard.press("Escape");
+  await expect(liv.button("Edit")).toBeHidden();
+  await liv.button("Den").click({ button: "right" });
+  await expect(item(liv, "Mute server")).toBeVisible();
+  await expect(item(liv, "New channel")).toBeHidden();
+  await liv.page.keyboard.press("Escape");
+
+  await bob.button("Edit").click();
+  await bob.page.getByRole("textbox", { name: "Description" }).fill("Soup on Sundays");
+  await bob.button("Save").click();
+  await expect(liv.page.getByText("Soup on Sundays")).toBeVisible();
+
+  await bob.channel("general").click();
+  await bob.page.getByText("buy my book").click({ button: "right" });
+  await expect(item(bob, "Edit")).toBeHidden();
+  await item(bob, "Delete").click();
+  await bob.page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await liv.channel("general").click();
+  await expect(liv.page.getByText("buy my book")).toBeHidden();
+
+  await bob.newChannel();
+  await bob.page.getByRole("dialog").getByRole("textbox", { name: "Name" }).fill("news");
+  await bob.button("Admin").click();
+  await bob.button("Create").click();
+  await bob.page.getByRole("textbox", { name: "Message news" }).fill("soup is ready");
+  await bob.page.keyboard.press("Enter");
+  await liv.channel("news").click();
+  await expect(liv.page.getByText("soup is ready")).toBeVisible();
+  await expect(liv.page.getByText("Only Admin can write here.")).toBeVisible();
+  await expect(liv.page.getByRole("textbox", { name: "Message news" })).toBeHidden();
+
+  // Someone who is about to rename a channel leaves alone what else changes about it meanwhile.
+  await ann.channel("general").click({ button: "right" });
+  await item(ann, "Edit channel").click();
+  await bob.channel("general").click({ button: "right" });
+  await item(bob, "Edit channel").click();
+  await bob.button("Admin").click();
+  await bob.button("Save").click();
+  await expect(dialog.getByRole("button", { name: "Admin" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await dialog.getByRole("textbox", { name: "Name" }).fill("lobby");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await liv.channel("lobby").click();
+  await expect(liv.page.getByText("Only Admin can write here.")).toBeVisible();
+  await liv.channel("news").click();
+
+  // What someone did stays when they lose a role.
+  await ann.button("Den options").click();
+  await item(ann, "Roles").click();
+  await dialog.getByRole("button", { name: "Admin 1 person" }).click();
+  await dialog.getByRole("button", { name: "Delete role" }).click();
+  await expect(dialog.getByText("Then only you can write in lobby and news.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete role" }).click();
+  await expect(dialog.getByText("Drag to change")).toBeHidden();
+  for (const person of [bob, liv])
+    await expect(person.page.getByText("Only the owner can write here.")).toBeVisible();
+  await expect(liv.page.getByText("soup is ready")).toBeVisible();
+  await bob.openPage();
+  await expect(group(bob, "Members 3")).toBeVisible();
+  await expect(bob.page.getByText("Soup on Sundays")).toBeVisible();
+  await expect(bob.button("Edit")).toBeHidden();
+  await liv.channel("lobby").click();
+  await expect(liv.page.getByText("buy my book")).toBeHidden();
 });
 
 test("only a Mac asks what Sept may use", async ({ world }) => {

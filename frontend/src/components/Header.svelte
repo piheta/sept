@@ -2,14 +2,15 @@
   import type { Snippet } from "svelte";
   import { app } from "../lib/app.svelte";
   import { personMenu } from "../lib/menus";
+  import { tip } from "../lib/overlay.svelte";
   import { inPane } from "../lib/pane";
   import { call } from "../lib/services";
   import type { Channel, Server } from "../lib/types";
+  import CallError from "./call/CallError.svelte";
   import Avatar from "./ui/Avatar.svelte";
-  import ChannelTile from "./ui/ChannelTile.svelte";
   import Icon from "./ui/Icon.svelte";
-  import IconButton from "./ui/IconButton.svelte";
   import LiveBadge from "./ui/LiveBadge.svelte";
+  import ServerIcon from "./ui/ServerIcon.svelte";
 
   type Props = {
     title: string;
@@ -28,15 +29,28 @@
     call.status !== "idle" && call.server === server?.id && call.channel === channel?.id,
   );
   const pane = inPane();
-  /** Of two panes, the one with the call says what went wrong with it, or else the active one. */
-  const errorHere = $derived(!pane || (app.callPane ?? app.pane) === pane);
   /** The header under the call's pill, which leaves room for it. */
   const atRight = $derived(!pane || app.shown.at(-1) === pane);
 </script>
 
 <header class="@container drag shrink-0">
   <div class="flex h-14 items-center short:h-11">
-    {#if channel}<span class="ml-2"><ChannelTile {channel} {joined} /></span>{/if}
+    {#if server && channel}
+      <button
+        type="button"
+        class="no-drag ml-2.5 shrink-0 rounded-lg p-1 transition-colors hover:bg-hover"
+        aria-label="{server.name}'s page"
+        {@attach tip(server.name)}
+        onclick={() => app.open(server.id)}
+      >
+        <ServerIcon {server} size="1.75rem" />
+      </button>
+      <Icon
+        name={channel.kind === "text" ? "hash" : "volume"}
+        size="1.25rem"
+        class="ml-2 {joined ? 'text-ok' : 'text-gray-300'}"
+      />
+    {/if}
     {#if person}
       <button
         type="button"
@@ -48,7 +62,11 @@
         <Avatar id={person} />
       </button>
     {/if}
-    <h1 class="ml-2 truncate px-1 text-[1.15rem] font-semibold @max-sm:px-0 @max-sm:text-[1.05rem]">
+    <h1
+      class="truncate text-[1.15rem] font-semibold @max-sm:text-[1.05rem] {channel
+        ? 'ml-1.5 pr-1'
+        : 'ml-2 px-1 @max-sm:px-0'}"
+    >
       {title}
     </h1>
     {#if live}<span class="pl-1.5 @max-sm:hidden"><LiveBadge count={live} /></span>{/if}
@@ -57,13 +75,4 @@
     </div>
   </div>
 </header>
-{#if call.error && errorHere}
-  <p
-    class="mx-2 mt-2 flex shrink-0 items-center gap-2 rounded-md bg-bad/15 py-1 pr-1 pl-2.5 text-[0.88rem] text-rose-100"
-    role="alert"
-  >
-    <Icon name="alert" class="text-bad" />
-    <span class="flex-1">{call.error}</span>
-    <IconButton icon="x" label="Dismiss" size="sm" onclick={() => call.dismissError()} />
-  </p>
-{/if}
+<CallError />

@@ -1,4 +1,4 @@
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 const dayYear = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -6,6 +6,9 @@ const dayYear = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
 });
 const short = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const monthOnly = new Intl.DateTimeFormat(undefined, { month: "short" });
+const monthYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 const full = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
 
 export const timeOf = (ms: number) => clock.format(ms);
@@ -32,6 +35,29 @@ export function dayLabel(ms: number): string {
   return new Date(ms).getFullYear() === new Date(now).getFullYear()
     ? day.format(ms)
     : dayYear.format(ms);
+}
+
+export const monthOf = (ms: number) => monthYear.format(ms);
+export const shortMonthOf = (date: Date) => monthOnly.format(date);
+
+/** Whether a plan says a time, and not only a day. */
+export const timed = (start: string) => start.includes("T");
+
+/** When a plan starts here. A day is the same one everywhere, and a time the same moment. */
+export const startOf = (start: string) => new Date(timed(start) ? start : `${start}T00:00`);
+
+/** When something is, for beside its date: "Tomorrow at 20:00" or "Friday to Sunday". */
+export function whenIs({ start, end }: { start: string; end: string }, now: number): string {
+  const first = startOf(start);
+  /** How many days it is from one to the other. Not all of them have 24 hours. */
+  const days = (from: Date, to: Date) =>
+    Math.round((new Date(to).setHours(0, 0, 0, 0) - new Date(from).setHours(0, 0, 0, 0)) / DAY);
+  const until = days(new Date(now), first);
+  const day = until === 0 ? "Today" : until === 1 ? "Tomorrow" : weekday.format(first);
+  const time = timed(start) ? ` at ${timeOf(+first)}` : "";
+  if (!end) return day + time;
+  const last = startOf(end);
+  return `${day}${time} to ${(days(first, last) < 7 ? weekday : short).format(last)}`;
 }
 
 /** "14:02" today, "3 Dec 14:02" otherwise. */

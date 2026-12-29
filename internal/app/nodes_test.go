@@ -390,6 +390,32 @@ func TestUploadingWhileMoving(t *testing.T) {
 	}
 }
 
+// Alice's file is on its way to the node when Bob compares what he has with her. He only gets the
+// message with it once the node has the file.
+func TestComparingWhileUploading(t *testing.T) {
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server := den(t, startNode(t, ""), alice, bob)
+	handing := func(on *int) {
+		alice.locked(func() {
+			s := alice.servers[server]
+			s.handing = on
+			alice.flush(s)
+		})
+	}
+	handing(new(int))
+	alice.sendFile(server, randomBytes(1000))
+	alice.say(server, "hello")
+	eventually(t, "Bob has what she wrote next", func() bool {
+		bob.locked(func() { bob.compare(bob.servers[server]) })
+		return slices.Contains(bob.texts(server), "hello")
+	})
+	if got := bob.texts(server); len(got) != 1 {
+		t.Errorf("Bob has %q", got)
+	}
+	handing(nil)
+	eventually(t, "Bob has both", func() bool { return len(bob.texts(server)) == 2 })
+}
+
 // A file that its author removed doesn't hold up the rest.
 func TestMovingWithoutFile(t *testing.T) {
 	old, next := startNode(t, ""), startNode(t, "")

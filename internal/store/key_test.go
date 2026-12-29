@@ -550,6 +550,7 @@ func TestRemovedKeepsNothing(t *testing.T) {
 		show(t, alice),
 		show(t, bob),
 		hello,
+		add(t, alice, Entry{Kind: KindServer, Name: "The Lab"}),
 		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
 		add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 20, 20)}),
 		add(t, bob, text("Bob", "hi")),
@@ -588,7 +589,7 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	if got := rowsOf(t, bob, "other"); !reflect.DeepEqual(got, elsewhere) {
 		t.Errorf("Bob's other server has %v, before %v", got, elsewhere)
 	}
-	if v, err := bob.Server(server); err != nil || !v.Removed || !v.Out() || v.Name != "Test" || string(v.Secret) != "x" {
+	if v, err := bob.Server(server); err != nil || !v.Removed || !v.Out() || v.Name != "The Lab" || string(v.Secret) != "x" {
 		t.Errorf("Bob's server is %+v (%v)", v, err)
 	}
 	// Dave just got no copy, and loses nothing.

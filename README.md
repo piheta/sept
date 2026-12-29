@@ -37,14 +37,20 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - **Servers** have text and voice channels. You join one with an invite link, which
   works for a week. The link only has a code in it. The server's secret key waits on
   the node until then, sealed in a way that takes the code to open it. There are no
-  accounts to register: you are a key that is created on your device. The owner
-  can give a server an icon and drag its channels into the order everyone sees.
+  accounts to register: you are a key that is created on your device. Click on the
+  house beside a server's name to see its members, plans and pinned messages. The owner
+  can give it pictures and a description, and drag its channels into the order everyone
+  sees.
+- **Roles** let others do that, too: change the server's page, add and change channels, or
+  delete what someone else wrote. The owner makes them, and gives them to people on the
+  server's page. A channel can be there for everyone to read, while only some roles write
+  in it.
 - **Removing someone** gives the server a new key. Everyone else gets it, sealed for
   each of them, and moves along by themselves, even if they were offline for up to
   180 days. Whoever was removed can't read what comes after, and their Sept deletes its
-  copy of the server. Invites from before stop working. The owner finds this under
-  **Members** in the menu of the server, or by clicking someone's name. It goes for all of
-  their devices, and can't be undone: whoever was removed stays out, also with a new invite.
+  copy of the server. Invites from before stop working. The owner finds this by clicking
+  on someone's name. It goes for all of their devices, and can't be undone: whoever was
+  removed stays out, also with a new invite.
   **Reset invites** gives a server a new key without removing anyone, for when an invite
   got into the wrong hands.
 - **Messages** are signed by their author, encrypted with the server's key and
@@ -113,7 +119,7 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   key, and read what that member writes meanwhile. The owner's Sept tells them again
   once a day, while it runs.
 - Through such a member they can even get a message or a made-up member into the server.
-  A new key goes to everyone under **Members**, so look there before you reset invites or
+  A new key goes to everyone on the server's page, so look there before you reset invites or
   remove someone else, and remove whoever you don't know.
 - If you remove the person who runs the server's node, move the server to another node
   first.
@@ -126,6 +132,8 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - What you delete or change is out of sight at once, and gone from everyone's device
   a month later. That doesn't go for what was written with Sept 0.8 or older, nor for
   someone who changes their Sept to keep it.
+- Everyone in a server sees its roles, and who has them. What someone deletes with a role
+  can't be brought back.
 - The messages and files on your device are not encrypted. Use disk encryption.
 - A file nobody else opened within 30 days is only on the device it came from.
 - If you lose all your devices, what only they had is gone: your notes, and messages and

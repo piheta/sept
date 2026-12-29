@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,8 +16,8 @@ import (
 	"github.com/piheta/sept/internal/identity"
 )
 
-// Entry kinds. Channel, Server, Node, Key and Part entries only count when the
-// owner wrote them.
+// Entry kinds. Node and Key only count when the owner wrote them. Channel, Server, most Part
+// entries, and Delete for what others wrote, take the owner or a role, see roles.go.
 const (
 	KindText    = "text"
 	KindEdit    = "edit"
@@ -60,15 +61,21 @@ type Entry struct {
 	Text    string `json:"text,omitempty"`    // text, edit, profile
 	Target  string `json:"target,omitempty"`  // edit, delete, react; the quoted message for text
 	Emote   string `json:"emote,omitempty"`   // react
-	Off     bool   `json:"off,omitempty"`     // react: withdrawn, channel: deleted
+	Off     bool   `json:"off,omitempty"`     // react: withdrawn, channel: deleted, part: no longer pinned
 	Type    string `json:"type,omitempty"`    // channel: "text", "voice" or what later versions have; profile, part: which part
 	Files   []File `json:"files,omitempty"`   // text; profile, part: the moving version of a picture
 	Data    []byte `json:"data,omitempty"`    // profile, part: a picture
 	// Nodes is where the server is from now on, as [token@]host:port. So far it is
 	// only ever on the first of them.
 	Nodes []string `json:"nodes,omitempty"`
-	// Order is the ids of a server's channels, in the order the owner put them.
+	// Order is the ids of a server's channels, in the order that they are shown in.
 	Order []string `json:"order,omitempty"`
+	// Write is the ids of the roles that can write in a channel, besides the owner. If it's nil,
+	// everyone can.
+	Write []string `json:"write,omitzero"`
+	// Roles are those of the server, and Keep is the ids of entries, see roles.go.
+	Roles *Roles   `json:"roles,omitempty"`
+	Keep  []string `json:"keep,omitempty"`
 	// Key is the server's new key, see key.go.
 	Key *KeyChange `json:"key,omitempty"`
 	// Seal is what others seal things for this device with (identity.SealKey), and Devices
@@ -221,7 +228,7 @@ func (e Entry) validate() error {
 		if e.Channel == "" || len(e.Channel) > 64 || len(e.Type) > 64 {
 			return errors.New("bad channel")
 		}
-		return validName(e.Name)
+		return cmp.Or(validIDs(e.Write, MaxRoles), validName(e.Name))
 	case KindServer:
 		return validName(e.Name)
 	case KindNode:
@@ -240,10 +247,7 @@ func (e Entry) validate() error {
 		}
 	case KindProfile:
 		if e.Type == PartPicture || e.Type == PartBackground {
-			if err := validPicture(e.Data); err != nil {
-				return err
-			}
-			return validMoving(e.Data, e.Files)
+			return validShown(e)
 		}
 		// Only pictures are checked, so only they may carry a picture or a file.
 		// Later versions may add parts of text.

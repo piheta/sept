@@ -44,7 +44,7 @@ class Split {
 export const split = new Split();
 
 /** Whether something could be shown next to what is open now. */
-export const canSplit = () => app.tab !== "settings" && app.roomForTwo && !!app.pane.channel;
+export const canSplit = () => app.tab !== "settings" && app.roomForTwo && !!app.pane.server;
 
 /** Whether a pane on screen shows the place already. */
 export const isShown = (place: Place) =>

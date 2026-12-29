@@ -276,7 +276,7 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 		s.caughtUp, s.fresh = true, false
 		a.introduce(s) // only now do we know what is already there
 		a.renewSoon()
-		a.shareIcon(s)
+		a.sharePictures(s)
 		a.catchUp(s)
 		a.compare(s)
 		for _, chat := range a.servers {
@@ -549,6 +549,18 @@ func (a *App) acked(s *server, d proto.Ack) {
 	a.flush(s)
 }
 
+// recount is for when other messages may count than before, and with them, what deleted some.
+func (a *App) recount(s *server) {
+	deleted, err := a.store.Deleted(s.ID)
+	if err != nil {
+		slog.Error("find deleted files", "error", err)
+	}
+	for _, id := range deleted {
+		a.forget(s, id, true)
+	}
+	a.refresh(s)
+}
+
 // refresh makes the UI read all messages again.
 func (a *App) refresh(s *server) {
 	channels, err := a.store.Channels(s.ID)
@@ -617,12 +629,18 @@ func (a *App) notify(s *server, e store.Entry) {
 	if err != nil {
 		slog.Error("read name", "error", err)
 	}
-	text := e.Text
-	if text == "" && len(e.Files) > 0 {
+	channel, text := e.Channel, e.Text
+	if channel == store.PlanChannel {
+		plan, err := store.ReadPlan(text)
+		if err != nil {
+			return
+		}
+		channel, text = "", plan.Name
+	} else if text == "" && len(e.Files) > 0 {
 		text = e.Files[0].Name
 	}
 	a.emit(EventNotify, NotifyEvent{
-		Server: s.ID, Channel: e.Channel, Name: name, Text: text,
+		Server: s.ID, Channel: channel, Name: name, Text: text,
 		Mention: strings.Contains(e.Text, store.MentionOf(a.store.Me())), Chat: s.Peer != "", Request: s.Request,
 	})
 }
@@ -635,7 +653,8 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 			channels = append(channels, channel)
 		}
 	}
-	whose, moves, ours := false, false, false
+	whose, moves, ours, rules := false, false, false, false
+	var deleted []string
 	heard := identity.List{Person: a.store.Me()}
 	for _, signed := range entries {
 		e, fresh, err := a.store.Receive(s.ID, signed)
@@ -662,6 +681,8 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 		switch e.Kind {
 		case store.KindNode, store.KindKey:
 			moves = true
+		case store.KindChannel:
+			rules = true
 		case store.KindText:
 			refresh(e.Channel)
 			if s.Request && e.Author == a.store.Me() { // we wrote here before our words brought us back
@@ -677,12 +698,18 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 				refresh(channel)
 			}
 			if e.Kind == store.KindDelete {
-				a.forget(s, e.Target, e.Author)
+				deleted = append(deleted, e.Target)
 			}
 		case store.KindProfile, store.KindPart:
 			a.tidy() // it may have replaced a GIF
 			ours = ours || e.Kind == store.KindPart && a.notes(s)
+			if e.Roles != nil || len(e.Keep) > 0 {
+				rules = true
+			}
 		}
+	}
+	for _, id := range deleted {
+		a.forget(s, id, false)
 	}
 	if len(heard.Links) > 0 {
 		a.relisted(heard)
@@ -693,8 +720,8 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 	for _, c := range channels {
 		a.emit(EventMessages, MessagesEvent{Server: s.ID, Channel: c})
 	}
-	if whose {
-		a.refresh(s) // messages may be from someone else than we thought
+	if whose || rules {
+		a.recount(s) // messages may be from someone else than we thought
 	}
 	if whose || moves {
 		a.follow(s)

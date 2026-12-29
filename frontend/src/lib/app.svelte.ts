@@ -1,24 +1,28 @@
 import { reason } from "./reason";
 import { Chat } from "./chat.svelte";
+import { inWords } from "./lists";
 import { LiveScreens } from "./live";
 import { desktop } from "./desktop.svelte";
 import { plain } from "./markdown";
 import { isMuted, unreadEverywhere } from "./muted.svelte";
 import { isMac } from "./platform";
+import { can, canWrite, type Right } from "./roles";
 import { backend, call } from "./services";
 import { play, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
 import { load, save } from "./storage";
 import type {
   CallStatus,
-  ChannelKind,
+  Channel,
   Device,
   Events,
   Me,
   Member,
   Message,
   Participant,
+  Plan,
   Profile,
+  Role,
   Server,
   State,
 } from "./types";
@@ -43,15 +47,19 @@ export type Tab = "people" | "servers" | "settings";
 export type Dialog =
   | { kind: "add-server"; tab: "create" | "join" }
   | { kind: "invite"; server: string }
-  | { kind: "rename-server"; server: string }
+  | { kind: "edit-server"; server: string }
   | { kind: "move-server"; server: string }
-  | { kind: "members"; server: string }
   | { kind: "remove-member"; server: string; person: string }
   | { kind: "reset-invites"; server: string }
   | { kind: "leave-server"; server: string }
-  | { kind: "channel"; server: string; id: string; name: string; channelKind: ChannelKind }
-  | { kind: "delete-channel"; server: string; id: string; name: string }
+  | { kind: "channel"; server: string; channel?: Channel }
+  | { kind: "delete-channel"; server: string; channel: Channel }
+  | { kind: "roles"; server: string }
+  | { kind: "role"; server: string; role?: Role }
+  | { kind: "delete-role"; server: string; role: Role }
   | { kind: "delete-message"; server: string; message: Message }
+  | { kind: "plan"; server: string; plan?: Plan }
+  | { kind: "delete-plan"; server: string; plan: Plan }
   | { kind: "add-device" }
   | { kind: "remove-device"; device: Device | null }
   | { kind: "erase" };
@@ -74,10 +82,11 @@ const TYPING_MS = 6000;
 let nextToast = 1;
 let nextPane = 1;
 
-/** A channel or a private chat on screen. Side by side, there are two. */
+/** A channel, a private chat or a server's page on screen. Side by side, there are two. */
 export class Pane {
   readonly id = nextPane++;
   serverId = $state("");
+  /** Empty for a server's page. */
   channelId = $state("");
   /** The messages, for a text channel. */
   chat = $state.raw<Chat | null>(null);
@@ -98,7 +107,7 @@ export class Pane {
   }
 
   shows(server: string, channel: string) {
-    return !!channel && this.serverId === server && this.channelId === channel;
+    return this.serverId === server && this.channelId === channel;
   }
 }
 
@@ -135,8 +144,6 @@ class App {
   shown = $derived(this.roomForTwo ? this.panes : [this.pane]);
   /** Two panes side by side. */
   split = $derived(this.shown.length > 1);
-  /** Where we were in each server. */
-  #places: Record<string, string> = load("places", {});
   /** Those of our devices that nobody has to hear about here any more. */
   #devices: string[] = load("devices", []);
 
@@ -231,7 +238,7 @@ class App {
 
   /** The pane that shows a small player for a screen we watch, when none shows the call. */
   miniPane = $derived(
-    this.callPane ? null : this.pane.chat ? this.pane : (this.shown.find((p) => p.chat) ?? null),
+    this.callPane ? null : [this.pane, ...this.shown].find((p) => p.channel?.kind !== "voice"),
   );
 
   /** A server or a private chat, by id. */
@@ -239,7 +246,16 @@ class App {
     return this.#all.find((s) => s.id === id) ?? null;
   }
 
-  /** Whether the other of two panes on screen shows a channel. */
+  /** Whether we may change something for everyone in a server. */
+  can(server: Server, what: Right) {
+    return can(server, this.me?.key ?? "", what);
+  }
+
+  canWrite(server: Server, channel: Channel) {
+    return canWrite(server, this.me?.key ?? "", channel);
+  }
+
+  /** Whether the other of two panes on screen shows a channel, or without one a server's page. */
   elsewhere(server: string, channel: string) {
     return (
       this.split &&
@@ -337,16 +353,14 @@ class App {
     if (next.me) this.#meetDevices(next.me);
 
     // A second pane whose channel is gone closes, but one stays to say that we are out of
-    // its server. The last one finds something else.
+    // its server. The last one shows the server's page, or that of another.
     for (const pane of this.panes) {
       if (pane.channel) continue;
       const { server } = pane;
       const twin = this.panes.some((p) => p !== pane && p.server === server && !p.channel);
       const stays = server && (server.out ? !twin : !pane.channelId);
       if (this.panes.length > 1 && !stays) this.#close(pane);
-      else if (server) this.#enter(pane, server.id);
-      else if (this.servers.length) this.#enter(pane, this.servers[0].id);
-      else this.#show(pane, "", "");
+      else this.#show(pane, (server ?? this.servers[0])?.id ?? "");
     }
     // Panes restored from last time get their messages.
     for (const p of this.panes) {
@@ -392,15 +406,14 @@ class App {
     save("devices", (this.#devices = [...this.#devices, key]));
   }
 
-  /** Also one that was only just added: the page hears of it a moment later. */
+  /** Opens a server's page, also of one that was only just added and isn't in the state yet. */
   async openServer(id: string) {
     if (!this.find(id)) this.#setState(await backend.getState());
-    this.#showChannels();
-    this.#enter(this.pane, id);
+    this.open(id);
   }
 
-  /** Opens a channel or chat in the active pane, or goes to the pane that shows it. */
-  open(server: string, channel: string) {
+  /** Opens a channel, a chat or a server's page in the active pane, or goes to the pane that shows it. */
+  open(server: string, channel = "") {
     this.#showChannels(this.find(server)?.peer ? "people" : "");
     this.#show(this.pane, server, channel);
   }
@@ -486,8 +499,7 @@ class App {
     if (!(await this.attempt("Couldn't decline", () => backend.declineChat(id)))) return;
     for (const pane of this.panes.filter((p) => p.serverId === id)) {
       if (this.panes.length > 1) this.closePane(pane);
-      else if (this.servers.length) this.#enter(pane, this.servers[0].id);
-      else this.#show(pane, "", "");
+      else this.#show(pane, this.servers[0]?.id ?? "");
     }
   }
 
@@ -514,23 +526,13 @@ class App {
     else if (this.tab === "settings") this.showTab("servers");
   }
 
-  /** Goes to the channel we last had open in the server. */
-  #enter(pane: Pane, id: string) {
-    const server = this.servers.find((s) => s.id === id);
-    if (!server) return;
-    const remembered = server.channels.find((c) => c.id === this.#places[id]);
-    const first = server.channels.find((c) => c.kind === "text") ?? server.channels[0];
-    this.#show(pane, id, (remembered ?? first)?.id ?? "");
-  }
-
-  /** Shows a channel in a pane. If another pane shows it already, that one becomes active. */
-  #show(pane: Pane, server: string, channel: string) {
+  /** Shows something in a pane. If another pane shows it already, that one becomes active. */
+  #show(pane: Pane, server: string, channel = "") {
     const there = this.panes.find((p) => p !== pane && p.shows(server, channel));
     if (there) return this.focus(there);
     if (pane.serverId === server && pane.channelId === channel && (pane.chat || !channel)) return;
     pane.serverId = server;
     pane.channelId = channel;
-    if (channel) save("places", (this.#places = { ...this.#places, [server]: channel }));
     this.#saveLayout();
 
     const shown = pane.channel;
@@ -590,6 +592,14 @@ class App {
     );
   }
 
+  /** "You, Liv, bex and 3 others", or up to `most` of them. */
+  namesOf(keys: string[], server = this.server, most = 4): string {
+    const names = keys.map((k) => (k === this.me?.key ? "You" : this.nameOf(k, server)));
+    const more = names.length - most + 1;
+    if (more > 1) names.splice(most - 1, more, `${more} others`);
+    return inWords(names);
+  }
+
   /** The system tells people who look elsewhere. Those who are here hear it, and see it in the sidebar. */
   #notify(n: Events["notify"]) {
     const looking = inFront();
@@ -600,14 +610,14 @@ class App {
     if (looking) return;
 
     const server = this.find(n.server);
-    const channel = server?.channels.find((c) => c.id === n.channel)?.name ?? "a channel";
+    const channel = server?.channels.find((c) => c.id === n.channel);
     const title = n.request
       ? `Message request from ${n.name}`
       : n.chat
         ? n.name
-        : `${n.name} in #${channel}, ${server?.name ?? "a server"}`;
+        : `${n.name} in ${channel ? `#${channel.name}, ` : ""}${server?.name ?? "a server"}`;
     const place = { server: n.server, channel: n.channel };
-    void desktop.tell(place, title, plain(n.text));
+    void desktop.tell(place, title, n.channel ? plain(n.text) : `New plan: ${n.text}`);
   }
 
   toast(tone: Toast["tone"], title: string, text: string, device?: Device, lost = false) {

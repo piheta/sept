@@ -12,13 +12,8 @@
   }: { reactions: Reaction[]; onreact: (emote: string, on: boolean) => void } = $props();
   const pane = usePane();
 
-  function who(reaction: Reaction): string {
-    const names = reaction.keys.map((k) =>
-      k === app.me?.key ? "You" : app.nameOf(k, pane.server),
-    );
-    const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} others`] : names;
-    return `${new Intl.ListFormat().format(shown)}: ${describe(reaction.emote).name}`;
-  }
+  const who = ({ keys, emote }: Reaction) =>
+    `${app.namesOf(keys, pane.server)}: ${describe(emote).name}`;
 </script>
 
 <ul class="mt-1 mb-0.5 flex flex-wrap gap-1">

@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { app } from "../../lib/app.svelte";
+  import { app, type Dialog } from "../../lib/app.svelte";
   import { plain } from "../../lib/markdown";
   import { backend, call } from "../../lib/services";
   import AddDevice from "./AddDevice.svelte";
   import AddServer from "./AddServer.svelte";
   import Confirm from "./Confirm.svelte";
+  import DeleteRole from "./DeleteRole.svelte";
+  import EditChannel from "./EditChannel.svelte";
+  import EditPlan from "./EditPlan.svelte";
+  import EditRole from "./EditRole.svelte";
+  import EditServer from "./EditServer.svelte";
   import Invite from "./Invite.svelte";
-  import Members from "./Members.svelte";
   import MoveServer from "./MoveServer.svelte";
-  import NameDialog from "./NameDialog.svelte";
   import RemoveDevice from "./RemoveDevice.svelte";
   import RemoveMember from "./RemoveMember.svelte";
+  import Roles from "./Roles.svelte";
 
   const dialog = $derived(app.dialog);
   const server = $derived(
@@ -23,23 +27,19 @@
 {#if dialog}
   {#key dialog}
     <!-- A dialog that opened another one must not close its successor. -->
-    {const onclose = () => app.dialog === dialog && (app.dialog = null)}
+    <!-- svelte-ignore state_referenced_locally -->
+    {const opened = dialog}
+    {const next = (to: Dialog | null) => app.dialog === opened && (app.dialog = to)}
+    {const onclose = () => next(null)}
+    {const toRoles = () => next({ kind: "roles", server: server?.id ?? "" })}
     {#if dialog.kind === "add-server"}
       <AddServer tab={dialog.tab} {onclose} />
     {:else if dialog.kind === "invite"}
       <Invite server={dialog.server} {onclose} />
-    {:else if dialog.kind === "rename-server"}
-      <NameDialog
-        title="Rename server"
-        confirm="Rename"
-        initial={server?.name}
-        onsave={(name) => backend.renameServer(dialog.server, name)}
-        {onclose}
-      />
+    {:else if dialog.kind === "edit-server" && server}
+      <EditServer {server} {onclose} />
     {:else if dialog.kind === "move-server" && server}
       <MoveServer {server} {onclose} />
-    {:else if dialog.kind === "members" && server}
-      <Members {server} {onclose} />
     {:else if dialog.kind === "remove-member" && server}
       <RemoveMember {server} person={dialog.person} {onclose} />
     {:else if dialog.kind === "reset-invites" && server}
@@ -56,32 +56,23 @@
       >
         All invites so far stop working, whoever made them. Everyone here stays.
       </Confirm>
-    {:else if dialog.kind === "channel"}
-      <NameDialog
-        title={dialog.id ? "Rename channel" : "New channel"}
-        confirm={dialog.id ? "Rename" : "Create"}
-        initial={dialog.name}
-        kind={dialog.id ? undefined : dialog.channelKind}
-        onsave={async (name, kind) => {
-          const id = await backend.saveChannel(
-            dialog.server,
-            dialog.id,
-            name,
-            dialog.id ? dialog.channelKind : kind,
-          );
-          if (!dialog.id && kind === "text") app.open(dialog.server, id);
-        }}
-        {onclose}
-      />
+    {:else if dialog.kind === "channel" && server}
+      <EditChannel {server} channel={dialog.channel} {onclose} />
     {:else if dialog.kind === "delete-channel"}
       <Confirm
-        title="Delete {dialog.name}?"
+        title="Delete {dialog.channel.name}?"
         confirm="Delete channel"
-        onconfirm={() => backend.deleteChannel(dialog.server, dialog.id)}
+        onconfirm={() => backend.deleteChannel(dialog.server, dialog.channel.id)}
         {onclose}
       >
         It disappears for everyone, along with its messages.
       </Confirm>
+    {:else if dialog.kind === "roles" && server}
+      <Roles {server} {onclose} />
+    {:else if dialog.kind === "role" && server}
+      <EditRole {server} role={dialog.role} onclose={toRoles} />
+    {:else if dialog.kind === "delete-role" && server}
+      <DeleteRole {server} role={dialog.role} onclose={toRoles} />
     {:else if dialog.kind === "delete-message"}
       <Confirm
         title="Delete this message?"
@@ -93,6 +84,17 @@
           {plain(dialog.message.text) || dialog.message.files.map((f) => f.name).join(", ")}
         </p>
         <p class="mt-2 text-[0.84rem] text-gray-400">People who already read it may remember it.</p>
+      </Confirm>
+    {:else if dialog.kind === "plan" && server}
+      <EditPlan {server} plan={dialog.plan} {onclose} />
+    {:else if dialog.kind === "delete-plan"}
+      <Confirm
+        title="Delete {dialog.plan.name}?"
+        confirm="Delete plan"
+        onconfirm={() => backend.remove(dialog.server, dialog.plan.id)}
+        {onclose}
+      >
+        It disappears for everyone.
       </Confirm>
     {:else if dialog.kind === "leave-server"}
       <Confirm
@@ -108,7 +110,7 @@
         invite to come back.
         {#if server?.owner}
           <p class="mt-2 text-amber-200">
-            You created this server. Nobody else can manage it after you leave.
+            You created this server. Nobody else can give roles or remove people after you leave.
           </p>
         {/if}
       </Confirm>

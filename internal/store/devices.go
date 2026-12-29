@@ -265,7 +265,7 @@ func (s *Store) settle(tx *sql.Tx, server string, heard ...identity.List) error 
 		}
 		changed = changed || n > 0
 		rekeyed := false
-		if err := each(tx, `server = ? AND `+isKey, []any{server}, func(_ string, e Entry) error {
+		if err := each(tx, server, isKey, func(e Entry) error {
 			counts, err := s.rekey(tx, server, e)
 			rekeyed = rekeyed || counts
 			return err
@@ -285,9 +285,6 @@ func (s *Store) settle(tx *sql.Tx, server string, heard ...identity.List) error 
 		`DELETE FROM revisions WHERE server = @server`,
 		`DELETE FROM reactions WHERE server = @server`,
 		`DELETE FROM profiles WHERE server = @server`,
-		`DELETE FROM server_parts WHERE server = @server`,
-		`DELETE FROM channels WHERE server = @server AND ord <> ''`, // without the one of a chat
-		`UPDATE servers SET name_ord = '' WHERE id = @server`,
 		// The server goes back if it shouldn't have moved.
 		`UPDATE servers SET node = home, node_ord = '', storage = '', cursor = 0 WHERE id = @server
 			AND EXISTS (SELECT 1 FROM entries WHERE server = @server AND id = substr(node_ord, 18) AND person = '')`,
@@ -296,13 +293,7 @@ func (s *Store) settle(tx *sql.Tx, server string, heard ...identity.List) error 
 			return err
 		}
 	}
-	if err := s.replay(tx, `server = ? AND NOT `+isKey, server); err != nil {
-		return err
-	}
-	// Something may count again that we dropped. Others still have it.
-	_, err := tx.Exec(`DELETE FROM entries AS e WHERE server = @server AND content IS NULL AND instr(body, CAST('"sum":' AS BLOB))
-		AND NOT `+replaced, args...)
-	return err
+	return s.replay(tx, server, `TRUE`)
 }
 
 // ShowDevice writes to a server's history what others have to know about this device, unless

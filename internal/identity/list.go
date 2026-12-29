@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"slices"
 	"time"
 )
@@ -303,6 +304,23 @@ func (l List) counts(link Link, joined map[string]place) bool {
 		}
 	}
 	return stands || link.settled(joined)
+}
+
+// KnownBy is by when a link that counts was there for sure. If a device on the list made it, that is
+// its date. One that is out could choose any, so it goes by whoever removed it, as they knew of the
+// link. And a device that leaves by itself could have done so just now.
+func (l List) KnownBy(link Link) int64 {
+	at := link.At
+	for range l.Links { // or it's a ring, see counts
+		out := slices.IndexFunc(l.Links, func(other Link) bool { return other.Remove == link.By })
+		if out < 0 {
+			return at
+		} else if link = l.Links[out]; link.By == link.Remove {
+			break
+		}
+		at = max(at, link.At)
+	}
+	return math.MaxInt64
 }
 
 // voids tells whether a link takes away others. Most don't, and to look at all of them again

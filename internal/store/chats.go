@@ -20,8 +20,13 @@ import (
 // A chat with ourselves holds notes. As long as we have one device, it has no node, and what we
 // write there never leaves that: append doesn't mark it as unsent. For more see own.go.
 
-// ChatChannel is the channel of every private chat.
-const ChatChannel = "chat"
+// ChatChannel is the channel of every private chat. No entry says so, and chatChannel puts it
+// there in SQL.
+const (
+	ChatChannel = "chat"
+	chatChannel = `INSERT OR IGNORE INTO parts (server, counts, part, at, id, person, needs, value)
+		SELECT id, 1, '` + partChannel + ChatChannel + `', 0, '', '', '', '{"name":"","kind":"text"}' FROM servers `
+)
 
 // AddChat starts a private chat with someone on a node, and returns its id. They will hear
 // of it in the server knock.
@@ -43,8 +48,7 @@ func (s *Store) addPeer(tx *sql.Tx, v Server) ([]identity.List, error) {
 		coalesce((SELECT name FROM members WHERE key = ?2 AND name <> '' ORDER BY until IS NULL DESC LIMIT 1), ''))`, v.ID, v.Peer); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO channels (server, id, ord, name, kind, created) VALUES (?, ?, '', '', 'text', 0)`,
-		v.ID, ChatChannel); err != nil {
+	if _, err := tx.Exec(chatChannel+`WHERE id = ?`, v.ID); err != nil {
 		return nil, err
 	}
 	if !v.Request {
@@ -153,9 +157,7 @@ func (s *Store) Shared(key string) ([]string, error) {
 }
 
 // latest is when the newest message in the chat v was sent, in SQL, or 0 if there is none.
-const latest = `coalesce((SELECT m.sent_at FROM messages m WHERE m.server = v.id AND m.channel = '` + ChatChannel + `'
-	AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
-		AND x.author = m.author AND x.text IS NULL) ORDER BY m.sent_at DESC LIMIT 1), 0)`
+const latest = `coalesce((SELECT m.sent_at FROM shown m WHERE m.server = v.id AND m.channel = '` + ChatChannel + `' ORDER BY m.sent_at DESC LIMIT 1), 0)`
 
 func (s *Store) Latest(chat string) (at int64, err error) {
 	err = s.db.QueryRow(`SELECT `+latest+` FROM (SELECT ? AS id) v`, chat).Scan(&at)

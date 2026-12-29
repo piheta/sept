@@ -1,11 +1,13 @@
 <script lang="ts">
-  import type { Pane } from "../lib/app.svelte";
+  import { app, type Pane } from "../lib/app.svelte";
   import { providePane } from "../lib/pane";
   import { MIN } from "../lib/split.svelte";
   import CallStage from "./call/CallStage.svelte";
+  import MiniPlayer from "./call/MiniPlayer.svelte";
   import ChatView from "./chat/ChatView.svelte";
   import NoServers from "./NoServers.svelte";
   import OutOfServer from "./OutOfServer.svelte";
+  import ServerPage from "./server/ServerPage.svelte";
 
   let { pane }: { pane: Pane } = $props();
 
@@ -24,17 +26,12 @@
     {:else}
       <CallStage server={pane.server} channel={pane.channel} />
     {/if}
+  {:else if pane.server && !pane.server.out}
+    {#key pane.serverId}<ServerPage server={pane.server} />{/key}
   {:else}
     <div class="surface flex min-h-0 flex-1 overflow-y-auto">
-      {#if pane.server?.out}
-        <OutOfServer server={pane.server} />
-      {:else if pane.server}
-        <p class="m-auto max-w-sm p-4 text-center text-gray-300">
-          This server has no channels yet.
-        </p>
-      {:else}
-        <NoServers />
-      {/if}
+      {#if pane.server}<OutOfServer server={pane.server} />{:else}<NoServers />{/if}
     </div>
   {/if}
+  {#if app.miniPane === pane}<MiniPlayer />{/if}
 </div>

@@ -287,7 +287,7 @@ func TestConversation(t *testing.T) {
 		bob.React(server, hello.ID, "KEKW", true),
 		alice.Edit(server, hello.ID, "hello there"),
 		bob.Typing(server, bob.general(server)),
-		alice.RenameServer(server, "The Lair"),
+		alice.EditServer(server, "The Lair", ""),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestConversation(t *testing.T) {
 	eventually(t, "Alice sees Bob typing", func() bool {
 		return alice.saw(func(e any) bool { v, ok := e.(TypingEvent); return ok && v.Key == bob.id.Key() })
 	})
-	if err := bob.RenameServer(server, "Bob's"); err == nil {
+	if err := bob.EditServer(server, "Bob's", ""); err == nil {
 		t.Error("a member could rename the server")
 	}
 

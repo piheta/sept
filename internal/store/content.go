@@ -22,16 +22,18 @@ const said = `coalesce(e.content, e.body)`
 // What SQLite can't read is nothing that our apps wrote.
 const (
 	replaced = `CASE iif(json_valid(e.body), e.body ->> 'kind', '')
-		WHEN 'text' THEN EXISTS (SELECT 1 FROM revisions r WHERE r.server = e.server AND r.message = e.id AND r.author = e.person
-			AND (r.text IS NULL OR NOT instr(coalesce(e.content, ''), CAST('"files":' AS BLOB))))
-		WHEN 'edit' THEN EXISTS (SELECT 1 FROM revisions r WHERE r.server = e.server AND r.message = e.body ->> 'target'
-			AND r.author = e.person AND r.ord > ` + order + `)
+		WHEN 'text' THEN ` + deleted + `e.id) OR NOT instr(coalesce(e.content, ''), CAST('"files":' AS BLOB))
+			AND EXISTS (SELECT 1 FROM revisions r WHERE r.server = e.server AND r.message = e.id AND r.author = e.person)
+		WHEN 'edit' THEN ` + deleted + `(e.body ->> 'target')) OR EXISTS (SELECT 1 FROM revisions r
+			WHERE r.server = e.server AND r.message = e.body ->> 'target' AND r.author = e.person AND r.ord > ` + order + `)
 		WHEN 'profile' THEN EXISTS (SELECT 1 FROM profiles p WHERE p.server = e.server AND p.part = e.body ->> 'type'
 			AND p.key = iif(e.body ->> 'type' = '` + PartDevice + `', e.author, e.person) AND p.ord > ` + order + `)
-		WHEN 'part' THEN EXISTS (SELECT 1 FROM server_parts p WHERE p.server = e.server AND p.part = e.body ->> 'type' AND p.ord > ` + order + `)
+		WHEN 'part' THEN EXISTS (SELECT 1 FROM parts p WHERE p.server = e.server AND p.part = e.body ->> 'type'
+			AND p.counts = 1 AND (p.at, p.id) > (e.at, e.id))
 		WHEN 'key' THEN EXISTS (SELECT 1 FROM servers v WHERE v.id = e.server AND v.key_n > e.body ->> '$.key.n')
 		ELSE FALSE END`
-	order = `printf('%016x %s', e.at, e.id)`
+	order   = `printf('%016x %s', e.at, e.id)`
+	deleted = `EXISTS (SELECT 1 FROM parts d WHERE d.server = e.server AND d.counts = 1 AND d.part = 'delete/' || `
 )
 
 // missed is for an entry that came without its content. That's fine if we know what counts
@@ -55,13 +57,17 @@ func missed(tx *sql.Tx, server string, e Entry) error {
 	return err
 }
 
-// Sweep drops what was deleted or replaced long enough ago.
+// Sweep drops what was deleted or replaced long enough ago. If that counts again, since someone's
+// device or role is gone, it forgets the entry, so that we ask others for it who still have all of it.
 func (s *Store) Sweep(now time.Time) error {
 	err := s.tx(func(tx *sql.Tx) (err error) {
 		for _, query := range []string{
 			`UPDATE entries AS e SET gone = iif(gone, 0, @now) WHERE content IS NOT NULL AND (gone > 0) <> ` + replaced,
 			`UPDATE messages SET text = '' WHERE (server, id) IN (SELECT server, id FROM entries WHERE gone AND gone < @before)`,
+			`DELETE FROM revisions WHERE (server, substr(ord, 18)) IN (SELECT server, id FROM entries WHERE gone AND gone < @before)`,
+			`DELETE FROM parts WHERE (server, id) IN (SELECT server, id FROM entries WHERE gone AND gone < @before)`,
 			`UPDATE entries SET content = NULL, gone = 0 WHERE gone AND gone < @before`,
+			`DELETE FROM entries AS e WHERE content IS NULL AND at < @before AND instr(body, CAST('"sum":' AS BLOB)) AND NOT ` + replaced,
 		} {
 			_, err2 := tx.Exec(query, sql.Named("now", now.UnixMilli()), sql.Named("before", now.Add(-keepGone).UnixMilli()))
 			err = cmp.Or(err, err2)

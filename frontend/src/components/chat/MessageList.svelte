@@ -15,7 +15,8 @@
     /** A line under the picture of an empty chat, where there's something to explain. */
     empty?: string;
     editing: string;
-    onreply: (message: Message) => void;
+    /** Where we can write. */
+    onreply?: (message: Message) => void;
     onedit: (id: string) => void;
   };
   let { chat, name, empty = "", editing, onreply, onedit }: Props = $props();

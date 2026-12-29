@@ -5,8 +5,8 @@
   import { dropped, hasFiles } from "../../lib/files";
   import { leave } from "../../lib/menus";
   import { usePane } from "../../lib/pane";
+  import { onlyThey } from "../../lib/roles";
   import type { Channel, Server } from "../../lib/types";
-  import MiniPlayer from "../call/MiniPlayer.svelte";
   import Header from "../Header.svelte";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -29,6 +29,7 @@
         ? app.nameOf(server.peer, server)
         : channel.name,
   );
+  const canWrite = $derived(!server.out && app.canWrite(server, channel));
   let editing = $state("");
   const pane = usePane();
   let panel: HTMLElement;
@@ -38,7 +39,7 @@
 
   /** Files dropped anywhere go to the chat, or with two side by side, to the one below. */
   const mine = (e: DragEvent) =>
-    !server.out &&
+    canWrite &&
     (!app.split ||
       (e.target instanceof Node && !!panel.closest("[data-pane]")?.contains(e.target)));
 
@@ -96,13 +97,14 @@
     name={title}
     empty={notes ? "Notes to yourself. Only you see them." : undefined}
     {editing}
-    onreply={(m) => {
-      editing = "";
-      draft.reply = m;
-    }}
+    onreply={canWrite
+      ? (m) => {
+          editing = "";
+          draft.reply = m;
+        }
+      : undefined}
     onedit={edit}
   />
-  {#if app.miniPane === pane}<MiniPlayer />{/if}
   {#if dropping}
     <div
       class="pointer-events-none absolute inset-0 z-20 flex animate-appear flex-col items-center justify-center gap-2 rounded-panel border border-dashed border-white/30 bg-raised/90 backdrop-blur"
@@ -122,6 +124,10 @@
       </p>
       <Button look="glass" onclick={() => leave(server)}>Remove from sidebar</Button>
     </div>
+  {:else if channel.write && !canWrite}
+    <p class="card bg-panel px-3 py-2 text-[0.9rem] text-gray-300" role="status">
+      {onlyThey(server, channel.write)}
+    </p>
   {:else}
     <Composer {chat} {draft} name={notes ? "yourself" : title} oneditlast={editLast} />
   {/if}

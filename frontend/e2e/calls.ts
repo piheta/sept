@@ -557,16 +557,16 @@ test("someone who is removed is out of the call, and the others go on", async ({
   await expect(mallory.channel("general")).toBeHidden();
   await expect(mallory.page.getByRole("heading", notice)).toBeVisible();
   await mallory.button("Remove from sidebar").click();
-  await expect(mallory.button("Den options")).toBeHidden();
+  await expect(mallory.button(/^Den/)).toBeHidden();
   for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
   await bob.sees(screen);
 
   await remove("Bob");
   await expect(bob.page.getByRole("heading", notice)).toBeVisible();
   await expect.poll(() => bob.running()).toBe(0);
-  await ann.button("Den options").click();
-  await ann.page.getByRole("menuitem", { name: "Members" }).click();
-  await expect(ann.page.getByRole("dialog").getByRole("listitem")).toHaveCount(1);
+  await ann.openPage();
+  await expect(ann.page.getByRole("heading", { name: "Members 1" })).toBeVisible();
+  await expect(ann.page.getByRole("heading", { name: /^Offline/ })).toBeHidden();
 });
 
 test("a call goes on with a new key, also for someone with a slow page", async ({ world }) => {
@@ -580,7 +580,7 @@ test("a call goes on with a new key, also for someone with a slow page", async (
     await ann.page.waitForTimeout(1500);
     await route.continue();
   });
-  await ann.button("Den options").click();
+  await ann.button("Den").click({ button: "right" });
   await ann.page.getByRole("menuitem", { name: "Reset invites" }).click();
   await ann.button("Reset").click();
   await expect(ann.page.getByText("Old ones don't work any more.")).toBeVisible();

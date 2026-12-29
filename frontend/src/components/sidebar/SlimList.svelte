@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
-  import { channelMenu, personMenu } from "../../lib/menus";
+  import { channelMenu, personMenu, serverMenu } from "../../lib/menus";
   import { tip } from "../../lib/overlay.svelte";
   import { arranged } from "../../lib/arrange.svelte";
   import { unreadOf } from "../../lib/lists";
@@ -64,21 +64,26 @@
 {:else}
   {#each app.servers as server, i (server.id)}
     {#if i === 0}{@render line()}{/if}
-    {const gone = $derived(server.out && `You aren't in ${server.name} any more`)}
+    {const label = $derived(server.out ? `You aren't in ${server.name} any more` : server.name)}
+    {const selected = $derived(app.pane.shows(server.id, ""))}
     <!-- Which server the channels below are from. -->
-    <div class="mr-1.5 mb-1.5 ml-3.5 flex justify-center" {@attach tip(gone || server.name)}>
-      {#if gone}
-        <button
-          type="button"
-          class="opacity-70 grayscale"
-          aria-label={gone}
-          onclick={() => app.openServer(server.id)}
-        >
-          <ServerIcon {server} size="1.5rem" />
-        </button>
-      {:else}
+    <div class="mr-1.5 mb-1.5 ml-3.5 flex justify-center">
+      <button
+        type="button"
+        data-row
+        aria-label={label}
+        aria-current={selected ? "page" : undefined}
+        class="rounded-[max(3px,22%)] {server.out ? 'opacity-70 grayscale' : ''} {selected
+          ? 'ring-2 ring-white/80'
+          : app.elsewhere(server.id, '')
+            ? 'ring-2 ring-white/30'
+            : ''}"
+        {@attach tip(label)}
+        onclick={() => app.open(server.id)}
+        oncontextmenu={(e) => serverMenu(e, server)}
+      >
         <ServerIcon {server} size="1.5rem" />
-      {/if}
+      </button>
     </div>
     <ul class="mr-1.5 mb-2 ml-3.5" aria-label={server.name} data-channels={server.id}>
       {#each arranged(server) as channel (channel.id)}
@@ -117,7 +122,7 @@
                   : app.open(server.id, channel.id)}
             oncontextmenu={(e) => channelMenu(e, server, channel)}
           >
-            <ChannelTile {channel} {joined} {muted} named />
+            <ChannelTile {channel} {joined} {muted} />
             {#if unreadIn(server, channel)}
               <span
                 class="absolute top-0.5 right-0.5 size-2 rounded-full {channel.mentions

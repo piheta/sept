@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { arranged, dragChannel, dragServer } from "../../lib/arrange.svelte";
-  import { channelMenu, newChannel, serverMenu } from "../../lib/menus";
+  import { channelMenu, serverMenu } from "../../lib/menus";
   import { isMuted, unreadIn } from "../../lib/muted.svelte";
   import { justDropped } from "../../lib/press";
   import { call } from "../../lib/services";
@@ -39,7 +39,9 @@
         dim={!server.online}
         gone={!!server.out}
         muted={isMuted(server.id)}
-        onclick={server.channels.length ? undefined : () => app.openServer(server.id)}
+        selected={app.pane.shows(server.id, "")}
+        shown={app.elsewhere(server.id, "")}
+        onclick={server.channels.length ? undefined : () => app.open(server.id)}
         oncontextmenu={(e) => serverMenu(e, server)}
         onpointerdown={(e) => dragServer(e, server)}
       >
@@ -56,24 +58,15 @@
         {/snippet}
 
         {#snippet actions()}
-          {#if !server.out}
+          {#if server.channels.length}
             <IconButton
-              icon={server.owner ? "plus" : "user-plus"}
-              label={server.owner ? "New channel" : "Invite people"}
+              icon="home"
+              label="{server.name}'s page"
               size="xs"
-              onclick={() =>
-                server.owner
-                  ? newChannel(server, "text")
-                  : (app.dialog = { kind: "invite", server: server.id })}
+              class="mr-1.5 [&>svg]:size-3.5"
+              onclick={() => app.open(server.id)}
             />
           {/if}
-          <IconButton
-            icon="more"
-            label="{server.name} options"
-            size="xs"
-            aria-haspopup="menu"
-            onclick={(e) => serverMenu(e, server, true)}
-          />
         {/snippet}
 
         {#snippet children(open)}

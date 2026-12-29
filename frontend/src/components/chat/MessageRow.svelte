@@ -1,9 +1,10 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { mentions, plain } from "../../lib/markdown";
-  import { copy, copyPicture, personMenu } from "../../lib/menus";
+  import { copy, copyPicture, personMenu, pin } from "../../lib/menus";
   import { usePane } from "../../lib/pane";
   import { action, justClosed, openMenu, tip, type MenuItem } from "../../lib/overlay.svelte";
+  import { colourOf } from "../../lib/roles";
   import { backend } from "../../lib/services";
   import { fullDate, shortTimeOf, stamp } from "../../lib/time";
   import type { Message } from "../../lib/types";
@@ -25,7 +26,7 @@
     active: boolean;
     editing: boolean;
     onactive: (id: string) => void;
-    onreply: (message: Message) => void;
+    onreply?: (message: Message) => void;
     onedit: (id: string) => void;
     onjump: (id: string) => void;
   };
@@ -44,6 +45,7 @@
   const pane = usePane();
 
   const mine = $derived(message.key === app.me?.key);
+  const deletes = $derived(mine || (!!pane.server && app.can(pane.server, "delete")));
   const aboutMe = $derived(
     mentions(message.text, app.me?.key ?? "-") || (!mine && message.reply?.key === app.me?.key),
   );
@@ -73,13 +75,16 @@
       viewer?.close();
       run();
     };
-    const items: MenuItem[] = [
-      action(
-        "Reply",
-        "reply",
-        leaving(() => onreply(message)),
-      ),
-    ];
+    const items: MenuItem[] = [];
+    if (onreply) {
+      items.push(
+        action(
+          "Reply",
+          "reply",
+          leaving(() => onreply(message)),
+        ),
+      );
+    }
     if (message.text)
       items.push(action("Copy text", "copy", () => void copy("message", message.text)));
     const picture = (e.target as Element).closest("figure, dialog")?.querySelector("img");
@@ -87,6 +92,7 @@
     message.files.forEach(({ name }, i) =>
       items.push(action(`Save ${name}`, "download", () => void saveFile(i))),
     );
+    if (pane.server && !pane.server.peer) items.push(pin(pane.server, message));
     if (mine) {
       items.push(
         action(
@@ -94,19 +100,20 @@
           "pencil",
           leaving(() => onedit(message.id)),
         ),
-        { type: "line" },
-        action("Delete", "trash", leaving(remove), true),
       );
+    }
+    if (deletes) {
+      items.push({ type: "line" }, action("Delete", "trash", leaving(remove), true));
     }
     openMenu(e, "Message", items);
   }
 
   function onkeydown(e: KeyboardEvent & { currentTarget: HTMLElement }) {
     if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "r") onreply(message);
+    if (e.key === "r" && onreply) onreply(message);
     else if (e.key === "e" && mine) onedit(message.id);
     else if (e.key === "c" && message.text) void copy("message", message.text);
-    else if ((e.key === "Delete" || e.key === "Backspace") && mine) remove();
+    else if ((e.key === "Delete" || e.key === "Backspace") && deletes) remove();
     else return;
     e.preventDefault();
   }
@@ -153,6 +160,7 @@
           type="button"
           tabindex="-1"
           class="truncate pb-0.5 text-[0.906rem] font-semibold hover:underline"
+          style:color={colourOf(pane.server, message.key)}
           onclick={(e) => personMenu(e, message.key, pane.server, pane)}
         >
           {message.name}
@@ -244,14 +252,16 @@
         aria-haspopup="dialog"
         onclick={(e) => !justClosed() && (picking = e.currentTarget)}
       />
-      <IconButton
-        icon="reply"
-        label="Reply"
-        keys="r"
-        size="sm"
-        corners="sm"
-        onclick={() => onreply(message)}
-      />
+      {#if onreply}
+        <IconButton
+          icon="reply"
+          label="Reply"
+          keys="r"
+          size="sm"
+          corners="sm"
+          onclick={() => onreply(message)}
+        />
+      {/if}
       {#if message.text}
         <IconButton
           icon="copy"
@@ -271,6 +281,8 @@
           corners="sm"
           onclick={() => onedit(message.id)}
         />
+      {/if}
+      {#if deletes}
         <IconButton
           icon="trash"
           label="Delete"

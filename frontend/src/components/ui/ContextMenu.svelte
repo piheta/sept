@@ -4,6 +4,7 @@
   import Icon from "./Icon.svelte";
   import Popover from "./Popover.svelte";
   import ProfileCard from "./ProfileCard.svelte";
+  import Swatch from "./Swatch.svelte";
   import VolumeSlider from "./VolumeSlider.svelte";
 
   /**
@@ -16,7 +17,9 @@
   let node = $state<HTMLElement>();
   let before: Element | null = null;
 
-  const focusable = "[role=menuitem], input";
+  const focusable = "[role^=menuitem], input";
+  const row =
+    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[0.9rem] outline-none hover:bg-lift focus-visible:bg-lift";
 
   // On macOS a context menu opens while the button is still down, and letting go
   // would dismiss an "auto" popover. So this one is dismissed by hand.
@@ -26,11 +29,17 @@
     if (before instanceof HTMLElement) before.focus({ preventScroll: true });
   }
 
+  let openedAt = 0;
   /** Whether the pointer went down in the menu. Dragging its slider can end anywhere. */
   let pressedInside = false;
 
   function onclickcapture(e: MouseEvent) {
-    if (!menu || e.ctrlKey || pressedInside || node?.contains(e.target as Node)) return;
+    if (!menu || e.ctrlKey) return;
+    if (pressedInside || node?.contains(e.target as Node)) {
+      // A double click on a name isn't meant for what the menu then has under the pointer.
+      if (e.detail > 1 && performance.now() - openedAt < 500) e.stopPropagation();
+      return;
+    }
     noteClosed();
     close();
   }
@@ -43,6 +52,7 @@
   }
 
   function opened(menuNode: HTMLElement) {
+    openedAt = performance.now();
     before = document.activeElement;
     const first = menuNode.querySelector<HTMLElement>(focusable);
     // With the pointer, no item is to light up before it gets there.
@@ -74,7 +84,7 @@
       <div
         bind:this={node}
         tabindex="-1"
-        class="scroll-thin max-h-[calc(100vh-1rem)] w-max max-w-72 min-w-52 overflow-y-auto p-1 outline-none"
+        class="scroll-thin max-h-[calc(100vh-1rem)] w-max max-w-72 min-w-52 overflow-x-hidden overflow-y-auto p-1 outline-none"
         {onkeydown}
         {@attach opened}
       >
@@ -82,16 +92,26 @@
           {#if item.type === "line"}
             <div class="my-1 h-px bg-line"></div>
           {:else if item.type === "profile"}
-            <ProfileCard id={item.key} name={item.name} class="-m-1 mb-1 w-72" />
+            <ProfileCard id={item.key} name={item.name} roles={item.roles} class="-m-1 mb-1 w-72" />
           {:else if item.type === "volume"}
             <VolumeSlider id={item.key} of={item.of} />
+          {:else if item.type === "role"}
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={item.has()}
+              class="{row} text-gray-200"
+              onclick={item.run}
+            >
+              <Swatch colour={item.role.colour} />
+              <span class="truncate">{item.role.name}</span>
+              {#if item.has()}<Icon name="check" class="ml-auto" />{/if}
+            </button>
           {:else}
             <button
               type="button"
               role="menuitem"
-              class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[0.9rem] outline-none hover:bg-lift focus-visible:bg-lift {item.danger
-                ? 'text-bad'
-                : 'text-gray-200'}"
+              class="{row} {item.danger ? 'text-bad' : 'text-gray-200'}"
               onclick={() => {
                 close();
                 item.run();

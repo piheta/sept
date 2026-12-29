@@ -38,7 +38,7 @@ var trayIcon []byte
 //go:embed icons/tray-unread.png
 var unreadIcon []byte
 
-// Place is a channel, or the one channel of a private chat.
+// Place is a channel, the one channel of a private chat, or without a Channel a server's page.
 type Place struct {
 	Server  string `json:"server"`
 	Channel string `json:"channel"`

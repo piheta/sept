@@ -240,7 +240,7 @@ func TestStolenDevice(t *testing.T) {
 	receive(t, bob, everything(t, phone)...)
 	want := sight(t, bob, who)
 	t.Log("\n" + want)
-	if must(bob.Icons())(t)[server] == "" {
+	if must(bob.Server(server))(t).Icon == "" {
 		t.Error("what she set at the desk before is gone")
 	}
 	entries := slices.Concat(everything(t, phone), everything(t, desk), everything(t, bob))
@@ -467,6 +467,95 @@ func TestDeviceLeavesQuietly(t *testing.T) {
 	receive(t, olga, signedAt(t, phone.id, time.Now(), Entry{Kind: KindProfile, Type: PartDevice, Name: "Ann", Seal: phone.id.SealKey(), Devices: &list}))
 	if stale := must(olga.Stale())(t); len(stale) != 1 {
 		t.Error("nobody replaces it")
+	}
+}
+
+// A server needs a new key once a device of Ann's leaves, whichever way that goes.
+func TestEveryDeviceThatLeft(t *testing.T) {
+	ago := func(days int) int64 { return time.Now().Add(-time.Duration(days) * 24 * time.Hour).UnixMilli() }
+	for name, leave := range map[string]func(t *testing.T, ann, phone *Store) (steps [][]identity.Link){
+		"she removes it": func(t *testing.T, ann, phone *Store) [][]identity.Link {
+			list := must(ann.Own())(t)
+			return [][]identity.Link{{ann.id.Change(list, identity.Link{Remove: phone.id.Key(), At: ago(0)})}}
+		},
+		"by itself": func(t *testing.T, ann, phone *Store) [][]identity.Link {
+			list := must(ann.Own())(t)
+			return [][]identity.Link{{phone.id.Change(list, identity.Link{Remove: phone.id.Key(), At: ago(7)})}}
+		},
+		"with another one": func(t *testing.T, ann, phone *Store) [][]identity.Link {
+			other, list := newStore(t, "Ann", ""), must(ann.Own())(t)
+			first := phone.id.Change(list, identity.Link{Add: other.id.Key(), Yes: other.id.Join(ann.Me()), At: ago(9)})
+			list.Merge([]identity.Link{first})
+			second := phone.id.Change(list, identity.Link{Remove: other.id.Key(), At: ago(8)})
+			list.Links = append(slices.Clone(list.Links), second)
+			third := phone.id.Change(list, identity.Link{Remove: phone.id.Key(), At: ago(7)})
+			return [][]identity.Link{{first, third}, {second}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			owner := newStore(t, "Olga", "")
+			ann, phone := newStore(t, "Ann", owner.id.Key()), newStore(t, "Ann", owner.id.Key())
+			must(ann.AddChat(ann.Me(), "", ""))(t)
+			must(0, ann.Learn(identity.List{Person: ann.Me(), Links: []identity.Link{
+				ann.id.Change(identity.List{Person: ann.Me()}, identity.Link{Add: phone.id.Key(), Yes: phone.id.Join(ann.Me()), At: ago(10)})}}))(t)
+			show(t, owner)
+			show(t, ann)
+			talk(t, rand.New(rand.NewPCG(1, 2)), owner, ann)
+			if got := must(owner.Stale())(t); len(got) > 0 {
+				t.Errorf("a new key for %v because she is there", got)
+			}
+			for i, links := range leave(t, ann, phone) {
+				list := must(ann.Own())(t)
+				if !list.Merge(links) {
+					t.Fatal("it isn't true")
+				}
+				must(0, ann.Learn(list))(t)
+				show(t, ann)
+				talk(t, rand.New(rand.NewPCG(3, 4)), owner, ann)
+				if !slices.Contains(must(owner.Stale())(t), server) {
+					t.Errorf("step %d: there is no new key", i+1)
+				}
+				for n := 1; slices.Contains(must(owner.Stale())(t), server); n++ {
+					if _, err := owner.Append(server, Entry{Kind: KindKey, Key: &KeyChange{}}); err != nil || n > 1 {
+						t.Fatalf("step %d: %d new keys, %v", i+1, n, err)
+					}
+				}
+				talk(t, rand.New(rand.NewPCG(5, 6)), owner, ann)
+			}
+		})
+	}
+}
+
+// Ann had a phone, then another, and now a third. None of that is news for a server that she
+// comes into later: a new key would only end the links that others still have.
+func TestOldDevicesNeedNoKey(t *testing.T) {
+	owner := newStore(t, "Olga", "")
+	ann, one, two := newStore(t, "Ann", owner.id.Key()), newStore(t, "Ann", ""), newStore(t, "Ann", "")
+	must(ann.AddChat(ann.Me(), "", ""))(t)
+	list := identity.List{Person: ann.Me()}
+	for i, c := range []struct {
+		by   *Store
+		link identity.Link
+	}{
+		{ann, identity.Link{Add: one.id.Key(), Yes: one.id.Join(ann.Me())}},
+		{one, identity.Link{Add: two.id.Key(), Yes: two.id.Join(ann.Me())}},
+		{two, identity.Link{Remove: one.id.Key()}},
+		{ann, identity.Link{Remove: two.id.Key()}},
+	} {
+		c.link.At = time.Now().Add(-time.Duration(100-5*i) * 24 * time.Hour).UnixMilli()
+		if !list.Merge([]identity.Link{c.by.id.Change(list, c.link)}) {
+			t.Fatal("it isn't true")
+		}
+	}
+	must(0, ann.Learn(list))(t)
+	show(t, owner)
+	show(t, ann)
+	talk(t, rand.New(rand.NewPCG(1, 2)), owner, ann)
+	if _, removed := must(ann.Own())(t).Devices(); len(removed) != 2 {
+		t.Fatalf("%d are out", len(removed))
+	}
+	if got := must(owner.Stale())(t); len(got) > 0 {
+		t.Errorf("a new key for %v", got)
 	}
 }
 

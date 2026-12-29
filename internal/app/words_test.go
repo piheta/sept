@@ -63,7 +63,7 @@ func TestWords(t *testing.T) {
 			}
 			must(laptop.JoinServer(bob.inviteTo(server)))(t)
 			eventually(t, "the server is hers", func() bool { return laptop.state(server).Owner && bob.knowsDevice(server, laptop) })
-			must(0, laptop.RenameServer(server, "The Lair"))(t)
+			must(0, laptop.EditServer(server, "The Lair", ""))(t)
 			eventually(t, "it does what she says", func() bool { return bob.state(server).Name == "The Lair" })
 			bob.write(chat, "are you back?")
 			eventually(t, "the chat is there again", func() bool { return laptop.isOn(chat, n) && len(laptop.chatTexts(chat)) == 2 })

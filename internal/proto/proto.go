@@ -22,6 +22,7 @@ const DefaultPort = 7378
 //	1: servers can get a new key
 //	2: people have several devices
 //	3: voices carry a copy of older sound, which is noise to older apps
+//	3: servers have roles
 const (
 	Version = 3
 	Oldest  = 3

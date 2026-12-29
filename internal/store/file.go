@@ -120,10 +120,8 @@ func (s *Store) InUse(server string, f File) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, err := s.db.Query(`SELECT `+said+` FROM messages m JOIN entries e ON e.server = m.server AND e.id = m.id
-		WHERE m.server = ? AND instr(`+said+`, CAST(? AS BLOB))
-			AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.server = m.server AND x.message = m.id
-				AND x.author = m.author AND x.text IS NULL)`, server, string(hashes))
+	rows, err := s.db.Query(`SELECT `+said+` FROM shown m JOIN entries e ON e.server = m.server AND e.id = m.id
+		WHERE m.server = ? AND instr(`+said+`, CAST(? AS BLOB))`, server, string(hashes))
 	if err != nil {
 		return false, err
 	}

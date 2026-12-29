@@ -3,9 +3,9 @@ package store
 import (
 	"bytes"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/piheta/sept/internal/identity"
 )
@@ -28,11 +28,15 @@ func channelNames(t *testing.T, s *Store) (out []string) {
 
 func iconOf(t *testing.T, s *Store) string {
 	t.Helper()
-	icons, err := s.Icons()
-	if err != nil {
-		t.Fatal(err)
+	return must(s.Server(server))(t).Icon
+}
+
+func pinned(t *testing.T, s *Store) (out []string) {
+	t.Helper()
+	for _, m := range must(s.Pinned(server))(t) {
+		out = append(out, m.Text)
 	}
-	return icons[server]
+	return out
 }
 
 func TestChannelOrder(t *testing.T) {
@@ -54,8 +58,10 @@ func TestChannelOrder(t *testing.T) {
 	check(alice, "c", "a", "b")
 	check(bob, "c", "a", "b")
 
-	// Only the owner arranges channels, also on the device of whoever tries.
-	receive(t, alice, add(t, bob, Entry{Kind: KindPart, Type: PartOrder, Order: []string{"b", "a", "c"}}))
+	// Others can't arrange them.
+	forged := signedBy(t, bob.id, Entry{Kind: KindPart, Type: PartOrder, Order: []string{"b", "a", "c"}})
+	receive(t, alice, forged)
+	receive(t, bob, forged)
 	check(alice, "c", "a", "b")
 	check(bob, "c", "a", "b")
 
@@ -67,54 +73,129 @@ func TestChannelOrder(t *testing.T) {
 	check(bob, "c", "b", "d")
 }
 
-func TestServerIcon(t *testing.T) {
+func TestServerPictures(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob := newStore(t, "Bob", alice.id.Key())
-	data := picture(t, 256, 256)
-	receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: data}))
-	id := pictureID(data, nil)
-	for _, s := range []*Store{alice, bob} {
-		if got := iconOf(t, s); got != id {
-			t.Errorf("icon %q, want %q", got, id)
+	for part, shown := range map[string]func(s *Store) string{
+		PartIcon:       func(s *Store) string { return iconOf(t, s) },
+		PartBackground: func(s *Store) string { return must(s.Server(server))(t).Background },
+	} {
+		data := picture(t, 256, 256)
+		receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: part, Data: data}))
+		id := pictureID(data, nil)
+		for _, s := range []*Store{alice, bob} {
+			if got := shown(s); got != id {
+				t.Errorf("%s %q, want %q", part, got, id)
+			}
+			if got, err := s.Picture(id); err != nil || !bytes.Equal(got, data) {
+				t.Errorf("the %s: %d bytes, %v", part, len(got), err)
+			}
 		}
-		if got, err := s.Picture(id); err != nil || !bytes.Equal(got, data) {
-			t.Errorf("the picture: %d bytes, %v", len(got), err)
+
+		// Others can't change it.
+		receive(t, alice, signedBy(t, bob.id, Entry{Kind: KindPart, Type: part, Data: picture(t, 64, 64)}))
+		if got := shown(alice); got != id {
+			t.Errorf("Bob changed the %s to %q", part, got)
 		}
-	}
 
-	// Others can't change it.
-	receive(t, alice, add(t, bob, Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 64, 64)}))
-	if got := iconOf(t, alice); got != id {
-		t.Errorf("Bob changed the icon to %q", got)
-	}
+		// A GIF is listed with the others, as a server's.
+		moving := gifFile("wave.gif", 3000)
+		receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: part, Data: data, Files: []File{*moving}}))
+		if list := must(bob.Moving())(t); len(list) != 1 || !list[0].Owned || list[0].Server != server || list[0].ID != moving.ID() {
+			t.Errorf("GIFs: %+v", list)
+		}
+		if got := shown(bob); got != id+"."+moving.ID() {
+			t.Errorf("%s %q", part, got)
+		}
 
-	// A GIF is listed with the others, as a server's.
-	moving := gifFile("wave.gif", 3000)
-	receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: data, Files: []File{*moving}}))
-	list, err := bob.Moving()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 || !list[0].Icon || list[0].Server != server || list[0].ID != moving.ID() {
-		t.Errorf("GIFs: %+v", list)
-	}
-	if got := iconOf(t, bob); got != id+"."+moving.ID() {
-		t.Errorf("icon %q", got)
-	}
-
-	// Removing it leaves nothing.
-	receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: PartIcon}))
-	if got := iconOf(t, bob); got != "" {
-		t.Errorf("still an icon: %q", got)
-	}
-	if got, err := bob.Picture(id); got != nil || err != nil {
-		t.Errorf("the picture is still there: %d bytes, %v", len(got), err)
+		// Removing it leaves nothing.
+		receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: part}))
+		if got := shown(bob); got != "" {
+			t.Errorf("still a %s: %q", part, got)
+		}
+		if got, err := bob.Picture(id); got != nil || err != nil {
+			t.Errorf("the %s is still there: %d bytes, %v", part, len(got), err)
+		}
 	}
 }
 
-// Versions before parts kept their entries without applying them. Once they
-// know them, they apply what they kept.
-func TestPartsKeptBefore(t *testing.T) {
+func TestServerAbout(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	early := add(t, bob, text("Bob", "by a clock that is behind"))
+	time.Sleep(2 * time.Millisecond)
+	first := add(t, alice, textChannel("general"))
+	made := must(alice.Server(server))(t).Since
+	receive(t, bob, add(t, alice, Entry{Kind: KindPart, Type: PartAbout, Text: "soup on Sundays"}), first)
+	receive(t, alice, early, signedBy(t, bob.id, Entry{Kind: KindPart, Type: PartAbout, Text: "Bob's"}))
+	for _, s := range []*Store{alice, bob} {
+		if v := must(s.Server(server))(t); v.About != "soup on Sundays" || v.Since == 0 || v.Since != made {
+			t.Errorf("%q, since %d, want %d", v.About, v.Since, made)
+		}
+	}
+	carol := newStore(t, "Carol", alice.id.Key())
+	receive(t, carol, early)
+	if v := must(carol.Server(server))(t); v.Since != 0 {
+		t.Errorf("Carol has nothing of Alice yet, but it's from %d", v.Since)
+	}
+}
+
+// Everyone can pin a message and take that back, and the last one to do either counts.
+func TestPins(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob := newStore(t, "Bob", alice.id.Key())
+	receive(t, bob, add(t, alice, textChannel("general")), add(t, alice, textChannel("dev")))
+	in := func(channel, words string) Signed {
+		e := text("Alice", words)
+		e.Channel = channel
+		return add(t, alice, e)
+	}
+	address, password, gone := in("general", "address"), in("dev", "password"), in("general", "gone")
+	pin := func(s *Store, m Signed, on bool) Signed {
+		time.Sleep(2 * time.Millisecond) // two people who pin at the same moment
+		return add(t, s, Entry{Kind: KindPart, Type: PartPin + m.ID(server), Off: !on})
+	}
+	check := func(want ...string) {
+		t.Helper()
+		for _, s := range []*Store{alice, bob} {
+			if got := pinned(t, s); !slices.Equal(got, want) {
+				t.Errorf("%v, want %v", got, want)
+			}
+		}
+	}
+	// It can come before the message.
+	receive(t, bob, pin(alice, address, true), pin(alice, gone, true))
+	receive(t, bob, address, password, gone)
+	receive(t, alice, pin(bob, password, true))
+	check("password", "gone", "address")
+	receive(t, bob, add(t, alice, Entry{Kind: KindEdit, Target: address.ID(server), Text: "left after the red barn"}),
+		add(t, alice, Entry{Kind: KindDelete, Target: gone.ID(server)}))
+	check("password", "left after the red barn")
+
+	off, on := pin(bob, address, false), pin(alice, address, true)
+	receive(t, alice, off)
+	receive(t, bob, on)
+	check("left after the red barn", "password")
+	receive(t, alice, pin(bob, address, false))
+	check("password")
+
+	// Whoever takes it off can have a clock that is behind that of whoever pinned it.
+	ahead := signedAt(t, alice.id, time.Now().Add(10*time.Minute), Entry{Kind: KindPart, Type: PartPin + address.ID(server)})
+	receive(t, alice, ahead)
+	receive(t, bob, ahead)
+	check("left after the red barn", "password")
+	receive(t, alice, pin(bob, address, false))
+	check("password")
+
+	closed := textChannel("dev")
+	closed.Off = true
+	receive(t, bob, add(t, alice, closed))
+	check()
+}
+
+// Up to 0.9.0, the tables were others. The log has all that was in them. What a removed device wrote
+// doesn't count, also if the updater brought 0.9.0 back for a while, which lets everything count.
+func TestDatabaseBeforeRoles(t *testing.T) {
 	dir := t.TempDir()
 	id, err := identity.Load(dir)
 	if err != nil {
@@ -127,71 +208,56 @@ func TestPartsKeptBefore(t *testing.T) {
 	if err := s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: id.Key(), Secret: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
+	notes := must(s.AddChat(s.Me(), "", ""))(t)
 	data := picture(t, 256, 256)
-	add(t, s, Entry{Kind: KindPart, Type: PartIcon, Data: data})
-	if _, err := s.db.Exec(`DELETE FROM server_parts; PRAGMA user_version = 3`); err != nil {
+	for _, e := range []Entry{{Kind: KindServer, Name: "The Lab"}, textChannel("general"), textChannel("dev"),
+		{Kind: KindPart, Type: PartIcon, Data: data}, {Kind: KindPart, Type: PartOrder, Order: []string{"dev", "general"}}} {
+		add(t, s, e)
+	}
+	hello, gone := add(t, s, text("Alice", "hello")).ID(server), add(t, s, text("Alice", "gone")).ID(server)
+	add(t, s, Entry{Kind: KindEdit, Target: hello, Text: "hello there"})
+	add(t, s, Entry{Kind: KindDelete, Target: gone})
+	add(t, s, Entry{Kind: KindPart, Type: PartPin + hello})
+	bob, phone := newStore(t, "Bob", id.Key()), newStore(t, "Bob", id.Key())
+	link(t, bob, phone)
+	receive(t, s, show(t, bob))
+	change(t, bob, identity.Link{Remove: phone.id.Key()})
+	time.Sleep(2 * time.Millisecond)
+	receive(t, s, add(t, phone, text("Bob", "by a removed device")), show(t, bob))
+	if _, err := s.db.Exec(`DROP VIEW now; DROP VIEW listed; DROP VIEW limited; DROP VIEW shown; DROP TABLE parts; ALTER TABLE servers ADD name_ord TEXT NOT NULL DEFAULT '';
+		CREATE TABLE channels (server TEXT, id TEXT); CREATE TABLE server_parts (server TEXT, part TEXT); ALTER TABLE revisions RENAME TO other;
+		CREATE TABLE revisions (server TEXT, message TEXT, author TEXT, ord TEXT, text TEXT, PRIMARY KEY (server, message, author)) WITHOUT ROWID;
+		INSERT INTO revisions SELECT * FROM other UNION ALL SELECT server, id, author, 'x', NULL FROM messages WHERE text = 'gone'; DROP TABLE other;
+		PRAGMA user_version = 7`); err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
-	s, err = Open(dir, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := iconOf(t, s); got != pictureID(data, nil) {
-		t.Errorf("icon %q after opening again", got)
-	}
-}
-
-// Someone goes back to an older version, which keeps what the newer one wrote without
-// applying it. Then the newer one has to do that once it is back.
-func TestBackAndForth(t *testing.T) {
-	dir := t.TempDir()
-	id, err := identity.Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	open := func() *Store {
-		s, err := Open(dir, id)
-		if err != nil {
+	for _, back := range []string{``, `UPDATE entries SET person = author WHERE person = ''; PRAGMA user_version = 7`, ``} {
+		if _, err := s.db.Exec(back); err != nil {
 			t.Fatal(err)
-		}
-		return s
-	}
-	version := func(s *Store) (v int) {
-		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	s := open()
-	current := version(s)
-	if err := s.AddServer(Server{ID: server, Name: "Test", Node: "localhost:7378", Owner: id.Key(), Secret: []byte("x")}); err != nil {
-		t.Fatal(err)
-	}
-	data := picture(t, 256, 256)
-	add(t, s, Entry{Kind: KindPart, Type: PartIcon, Data: data})
-	// As a version from the future would leave it. We are the older one, which has to say so.
-	if _, err := s.db.Exec(`PRAGMA user_version = 99`); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s = open()
-	if got := version(s); got != current {
-		t.Errorf("after going back it is still marked as %d, so the newer version won't look for what it missed", got)
-	}
-	// Now we are the newer one, and the older one had left the icon out.
-	if _, err := s.db.Exec(`DELETE FROM server_parts; PRAGMA user_version = ` + strconv.Itoa(current-1)); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	for range 2 {
-		s = open()
-		if got := iconOf(t, s); got != pictureID(data, nil) || version(s) != current {
-			t.Errorf("icon %q in version %d", got, version(s))
 		}
 		s.Close()
+		if s, err = Open(dir, id); err != nil {
+			t.Fatal(err)
+		}
+		if v := must(s.Server(server))(t); v.Name != "The Lab" || v.Icon != pictureID(data, nil) {
+			t.Errorf("%q with icon %q", v.Name, v.Icon)
+		}
+		if got := channelNames(t, s); !slices.Equal(got, []string{"dev", "general"}) {
+			t.Errorf("channels %q", got)
+		}
+		if got := textsOf(t, s); !slices.Equal(got, []string{"Alice: hello there"}) || !slices.Equal(pinned(t, s), []string{"hello there"}) {
+			t.Errorf("messages %q, pinned %q", got, pinned(t, s))
+		}
+		if got := must(s.Channels(notes))(t); len(got) != 1 || got[0].ID != ChatChannel {
+			t.Errorf("the notes have %+v", got)
+		}
+		var out, old int
+		if err := s.db.QueryRow(`SELECT count(*), (SELECT count(*) FROM revisions WHERE text IS NULL) FROM entries WHERE person = ''`).
+			Scan(&out, &old); err != nil || out != 1 || old != 0 {
+			t.Errorf("%d entries don't count, and %d deletions are still edits (%v)", out, old, err)
+		}
 	}
+	s.Close()
 }
 
 func TestPartValidation(t *testing.T) {
@@ -201,7 +267,14 @@ func TestPartValidation(t *testing.T) {
 		"long channel":  order(strings.Repeat("x", 65)),
 		"too many":      order(slices.Repeat([]string{"a"}, MaxChannels+1)...),
 		"not a JPEG":    {Kind: KindPart, Type: PartIcon, Data: []byte("\x89PNG")},
-		"GIF alone":     {Kind: KindPart, Type: PartIcon, Files: []File{*gifFile("a.gif", 10)}},
+		"GIF alone":     {Kind: KindPart, Type: PartBackground, Files: []File{*gifFile("a.gif", 10)}},
+		"long story":    {Kind: KindPart, Type: PartAbout, Text: strings.Repeat("x", MaxAbout+1)},
+		"no message":    {Kind: KindPart, Type: PartPin},
+		// These need an entry of another kind. As a part, nothing would check them.
+		"a channel": {Kind: KindPart, Type: partChannel + "general", Text: "{"},
+		"a name":    {Kind: KindPart, Type: partName, Text: "{"},
+		"deleting":  {Kind: KindPart, Type: partDelete + "x"},
+		"long pin":  {Kind: KindPart, Type: PartPin + strings.Repeat("x", 65)},
 	} {
 		if e.validate() == nil {
 			t.Errorf("%s was accepted", name)

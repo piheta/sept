@@ -365,10 +365,6 @@ func (a *App) GetState() (State, error) {
 			state.Official = append(state.Official, host)
 		}
 	}
-	icons, err := a.store.Icons()
-	if err != nil {
-		return state, err
-	}
 	// The other person of a chat is online if we see them anywhere.
 	anywhere := map[string]bool{}
 	present := map[string]map[string][]string{}
@@ -385,18 +381,36 @@ func (a *App) GetState() (State, error) {
 		}
 		out := Server{
 			ID: v.ID, Name: v.Name, Node: hostOf(v.Node), Owner: v.Owner == me, Online: s.caughtUp || a.alone(s),
-			Refused: s.link.refused, Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(), Icon: icons[v.ID],
-			Channels: []Channel{}, Members: []Member{}, Calls: []Call{}, Removed: []Member{},
+			Refused: s.link.refused, Peer: v.Peer, Request: v.Peer != "" && s.Request, Asks: s.asks(),
+			Icon: v.Icon, Background: v.Background, About: v.About, Since: v.Since,
+			Plans: []Plan{}, Pinned: []Message{}, Channels: []Channel{}, Roles: []Role{}, Members: []Member{}, Calls: []Call{}, Removed: []Member{},
 		}
 		if v.Removed {
 			out.Out = "removed"
 		} else if v.Out() {
 			out.Out = "key"
 		}
+		var roles store.Roles
 		if v.Peer != "" {
 			if out.Latest, err = a.store.Latest(v.ID); err != nil {
 				return state, err
 			}
+		} else {
+			plans, err := a.store.Plans(v.ID)
+			pinned, err2 := a.store.Pinned(v.ID)
+			var err3 error
+			roles, err3 = a.store.Roles(v.ID)
+			if err := errors.Join(err, err2, err3); err != nil {
+				return state, err
+			}
+			for _, r := range roles.List {
+				r.Can = append([]string{}, r.Can...)
+				out.Roles = append(out.Roles, Role(r))
+			}
+			for _, p := range plans {
+				out.Plans = append(out.Plans, Plan(p))
+			}
+			out.Pinned = describe(pinned)
 		}
 		channels, err := a.store.Channels(v.ID)
 		if err != nil {
@@ -419,7 +433,8 @@ func (a *App) GetState() (State, error) {
 			return state, err
 		}
 		for _, m := range members {
-			member := Member{Key: m.Key, Name: m.Name, Profile: Profile(m.Profile), Online: online[m.Key], Owner: m.Key == v.Owner}
+			member := Member{Key: m.Key, Name: m.Name, Profile: Profile(m.Profile), Online: online[m.Key], Owner: m.Key == v.Owner,
+				Roles: append([]string{}, roles.Has[m.Key]...)}
 			if m.Removed {
 				out.Removed = append(out.Removed, member)
 			} else {
@@ -593,17 +608,6 @@ func (a *App) hangUp(s *server, why string) {
 	}
 }
 
-func (a *App) RenameServer(id, name string) error {
-	name, err := store.CleanName(name)
-	if err != nil {
-		return err
-	}
-	if err := a.requireOwner(id); err != nil {
-		return err
-	}
-	return a.write(id, store.Entry{Kind: store.KindServer, Name: name}, "")
-}
-
 func (a *App) requireOwner(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -614,34 +618,41 @@ func (a *App) requireOwner(id string) error {
 	return err
 }
 
-func (a *App) SaveChannel(server, id, name, kind string) (string, error) {
+// SaveChannel changes a channel, or without an id makes a new one. write are the roles that can write
+// in it besides the owner, or nil if everyone can.
+func (a *App) SaveChannel(server, id, name, kind string, write []string) (string, error) {
 	name, err := store.CleanName(name)
 	if err != nil {
 		return "", err
 	}
-	if err := a.requireOwner(server); err != nil {
-		return "", err
-	}
 	if id == "" {
 		id = newID()
+	} else if _, err := a.channel(server, id); err != nil {
+		return "", err
 	}
-	return id, a.write(server, store.Entry{Kind: store.KindChannel, Channel: id, Name: name, Type: kind}, "")
+	return id, a.write(server, store.Entry{Kind: store.KindChannel, Channel: id, Name: name, Type: kind, Write: write}, "")
 }
 
 func (a *App) DeleteChannel(server, id string) error {
-	if err := a.requireOwner(server); err != nil {
-		return err
-	}
-	channels, err := a.store.Channels(server)
+	c, err := a.channel(server, id)
 	if err != nil {
 		return err
 	}
+	return a.write(server, store.Entry{Kind: store.KindChannel, Channel: id, Name: c.Name, Type: c.Kind, Off: true}, "")
+}
+
+// channel finds a channel, unless someone else deleted it meanwhile.
+func (a *App) channel(server, id string) (store.Channel, error) {
+	channels, err := a.store.Channels(server)
+	if err != nil {
+		return store.Channel{}, err
+	}
 	for _, c := range channels {
 		if c.ID == id {
-			return a.write(server, store.Entry{Kind: store.KindChannel, Channel: id, Name: c.Name, Type: c.Kind, Off: true}, "")
+			return c, nil
 		}
 	}
-	return errors.New("that channel is gone")
+	return store.Channel{}, errors.New("that channel is gone")
 }
 
 // maxPage keeps a single request from loading an entire history.
@@ -692,7 +703,10 @@ func (a *App) flushWith(files []string) func(s *server) {
 }
 
 func (a *App) Edit(server, id, text string) error {
-	channel, err := a.ownMessage(server, id)
+	channel, author, err := a.store.ChannelOf(server, id)
+	if err == nil && author != a.store.Me() {
+		err = errors.New("you can only change your own messages")
+	}
 	if err != nil {
 		return err
 	}
@@ -702,8 +716,9 @@ func (a *App) Edit(server, id, text string) error {
 	return a.write(server, store.Entry{Kind: store.KindEdit, Target: id, Text: text}, channel)
 }
 
+// Remove deletes a message. For those of others that takes a role.
 func (a *App) Remove(server, id string) error {
-	channel, err := a.ownMessage(server, id)
+	channel, _, err := a.store.ChannelOf(server, id)
 	if err != nil {
 		return err
 	}
@@ -713,17 +728,9 @@ func (a *App) Remove(server, id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if s := a.servers[server]; s != nil {
-		a.forget(s, id, a.store.Me())
+		a.forget(s, id, false)
 	}
 	return nil
-}
-
-func (a *App) ownMessage(server, id string) (channel string, err error) {
-	channel, author, err := a.store.ChannelOf(server, id)
-	if err == nil && author != a.store.Me() {
-		err = errors.New("you can only change your own messages")
-	}
-	return channel, err
 }
 
 func (a *App) React(server, id, emote string, on bool) error {
@@ -732,6 +739,40 @@ func (a *App) React(server, id, emote string, on bool) error {
 		return err
 	}
 	return a.write(server, store.Entry{Kind: store.KindReact, Target: id, Emote: emote, Off: !on}, channel)
+}
+
+// Pin shows a message on the server's page, for everyone, or takes it off again.
+func (a *App) Pin(server, id string, on bool) error {
+	if _, _, err := a.store.ChannelOf(server, id); err != nil {
+		return err
+	}
+	return a.write(server, store.Entry{Kind: store.KindPart, Type: store.PartPin + id, Off: !on}, "")
+}
+
+// SavePlan changes one of our plans, or without an ID makes a new one. Then we are coming. Others
+// say so with React, and Remove takes it back.
+func (a *App) SavePlan(server string, plan Plan) error {
+	text, err := store.Plan(plan).Text()
+	if err != nil {
+		return err
+	}
+	if plan.ID != "" {
+		return a.Edit(server, plan.ID, text)
+	}
+	name, err := a.store.Name()
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, err := a.joined(server); err != nil {
+		return err
+	}
+	made, err := a.store.Append(server, store.Entry{Kind: store.KindText, Channel: store.PlanChannel, Name: name, Text: text})
+	if err != nil {
+		return err
+	}
+	return a.writeLocked(server, store.Entry{Kind: store.KindReact, Target: made.ID(server), Emote: store.Going}, "", a.flush)
 }
 
 func (a *App) MarkRead(server, channel string) error {
@@ -785,10 +826,7 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 	if channel != "" {
 		a.emit(EventMessages, MessagesEvent{Server: id, Channel: channel})
 	}
-	// A private chat moves up the list, and may have stopped being a request.
-	if channel == "" || s.Peer != "" {
-		a.touch()
-	}
+	a.touch()
 	return nil
 }
 

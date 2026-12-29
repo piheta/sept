@@ -30,7 +30,7 @@ func TestFromCallToCall(t *testing.T) {
 		joinBy(t, alice, bob, server)
 		eventually(t, "both are on the node", func() bool { return alice.state(server).Online && bob.state(server).Online })
 	}
-	office := must(alice.SaveChannel(den, "", "Office", "voice"))(t)
+	office := must(alice.SaveChannel(den, "", "Office", "voice", nil))(t)
 	lounge := func(server string) string {
 		channels := alice.state(server).Channels
 		return channels[slices.IndexFunc(channels, func(c Channel) bool { return c.Name == "Lounge" })].ID

@@ -114,7 +114,7 @@ func (s *Store) bring(tx *sql.Tx, server string, all bool) error {
 // row of each for MarkSent.
 func (s *Store) Unsent(server string, limit int) ([]Signed, []int64, error) {
 	rows, err := s.db.Query(`SELECT rowid, body, sig, content FROM entries WHERE server = ? AND unsent AND unsent < ? AND person <> ''
-		ORDER BY unsent, at LIMIT ?`, server, parked, limit)
+		ORDER BY unsent, at LIMIT ? + 0`, server, parked, limit)
 	if err != nil {
 		return nil, nil, err
 	}

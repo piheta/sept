@@ -49,29 +49,23 @@ const upload: Backend["upload"] = async (server, file, { width, height }, onprog
   }
 };
 
-/** Uploads a GIF to this device and gives its id to use, which keeps it or not. */
-async function withGif(gif: File, use: (id: string) => Promise<void>) {
+/** Passes a picture on. A GIF goes to this device first, which keeps it or not. */
+async function setPicture(
+  use: (still: string, gif: string) => Promise<void>,
+  picture: Blob | null,
+  gif?: File,
+) {
+  const still = picture ? await base64(picture) : "";
+  if (!gif) return use(still, "");
   const none = { width: 0, height: 0 };
   const id = await upload("", gif, none, () => {}, new AbortController().signal);
   try {
-    await use(id);
+    await use(still, id);
   } catch (err) {
     void App.DropFile(id);
     throw err;
   }
 }
-
-const setPicture: Backend["setPicture"] = async (part, picture, gif) => {
-  const still = picture ? await base64(picture) : "";
-  if (!gif) return App.SetPicture(part, still, "");
-  await withGif(gif, (id) => App.SetPicture(part, still, id));
-};
-
-const setServerIcon: Backend["setServerIcon"] = async (server, picture, gif) => {
-  const still = picture ? await base64(picture) : "";
-  if (!gif) return App.SetServerIcon(server, still, "");
-  await withGif(gif, (id) => App.SetServerIcon(server, still, id));
-};
 
 async function blobUrl(url: string, type: string) {
   const response = await fetch(url);
@@ -94,7 +88,7 @@ export const backend: Backend = {
   newWords: App.NewWords,
   setUp: App.SetUp,
   setAbout: App.SetAbout,
-  setPicture,
+  setPicture: (part, ...rest) => setPicture((...ids) => App.SetPicture(part, ...ids), ...rest),
   pictureUrl: (id) => `/pictures/${id}`,
   // As a blob, all places that show it share one copy.
   fetchGif: async (id) => blobUrl(await App.FetchGIF(id), "image/gif"),
@@ -116,9 +110,14 @@ export const backend: Backend = {
   moveServer: App.MoveServer,
   newKey: App.NewKey,
   leaveServer: App.LeaveServer,
-  renameServer: App.RenameServer,
-  setServerIcon,
+  editServer: App.EditServer,
+  setServerPicture: (server, part, ...rest) =>
+    setPicture((...ids) => App.SetServerPicture(server, part, ...ids), ...rest),
   arrangeChannels: App.ArrangeChannels,
+  saveRole: App.SaveRole,
+  deleteRole: App.DeleteRole,
+  giveRole: App.GiveRole,
+  arrangeRoles: App.ArrangeRoles,
   invite: App.Invite,
 
   openChat: App.OpenChat,
@@ -137,6 +136,8 @@ export const backend: Backend = {
   edit: App.Edit,
   remove: App.Remove,
   react: App.React,
+  pin: App.Pin,
+  savePlan: App.SavePlan,
   markRead: App.MarkRead,
   typing: App.Typing,
   search: (...args) => messages(App.Search(...args)),

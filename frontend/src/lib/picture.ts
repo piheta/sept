@@ -1,11 +1,12 @@
 /** The same limit as in Go. */
 const MAX_BYTES = 45 << 10;
 
-/** Pictures for a profile, in pixels: twice or three times the size they are shown at. */
+/** Pictures of people and servers, in pixels: twice or three times the size they are shown at. */
 export const sizes = {
   picture: { width: 256, height: 256 },
   background: { width: 864, height: 288 },
-  icon: { width: 256, height: 256 },
+  /** Behind the top of a server's page, which can be a lot wider than high. */
+  banner: { width: 1400, height: 350 },
 };
 
 /** The middle part of a picture that has the same shape as a box. */

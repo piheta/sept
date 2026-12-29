@@ -6,6 +6,7 @@ import type {
   Message,
   Participant,
   Profile,
+  Role,
   Server,
   State,
 } from "../types";
@@ -35,20 +36,38 @@ export const people = Object.fromEntries(
 /** Addresses of the pictures in profiles, by id. */
 export const pictures = new Map<string, string>();
 
-// An icon for one of the servers: a moon on the night sky.
-pictures.set(
-  "owls-icon",
-  "data:image/svg+xml," +
-    encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#24305e"/><circle cx="12" cy="14" r="1.5" fill="#fff"/><circle cx="50" cy="48" r="1" fill="#fff"/><circle cx="20" cy="50" r="1" fill="#fff"/><path d="M40 14a18 18 0 1 0 12 30A15 15 0 0 1 40 14Z" fill="#f5d77a"/></svg>`,
-    ),
-);
-
 const drawn = (id: string, width: number, height: number, inside: string) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${inside}</svg>`;
   pictures.set(id, `data:image/svg+xml,${encodeURIComponent(svg)}`);
   return id;
 };
+
+/** A moon on the night sky. */
+const moon = drawn(
+  "owls-icon",
+  64,
+  64,
+  `<rect width="64" height="64" fill="#24305e"/><circle cx="12" cy="14" r="1.5" fill="#fff"/><circle cx="50" cy="48" r="1" fill="#fff"/><circle cx="20" cy="50" r="1" fill="#fff"/><path d="M40 14a18 18 0 1 0 12 30A15 15 0 0 1 40 14Z" fill="#f5d77a"/>`,
+);
+const flask = drawn(
+  "lab-icon",
+  72,
+  72,
+  `<rect width="72" height="72" fill="#e5ae49"/><g fill="none" stroke="#2a2140" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M29 16h14M32 16v16L17.500 54q-2 5 3 5h31q5 0 3-5L40 32V16"/></g><path d="M25 47h22l5 9H20z" fill="#2a2140"/>`,
+);
+/** Stars over some hills, after sunset. */
+const dusk = drawn(
+  "lab-background",
+  1400,
+  350,
+  `<defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#3f4684"/><stop offset=".5" stop-color="#65548f"/><stop offset=".8" stop-color="#b56a7d"/><stop offset="1" stop-color="#c98a74"/></linearGradient><radialGradient id="m"><stop stop-color="#ffd08a" stop-opacity=".9"/><stop offset="1" stop-color="#ffd08a" stop-opacity="0"/></radialGradient></defs><rect width="1400" height="350" fill="url(#s)"/>${Array.from(
+    { length: 70 },
+    (_, i) =>
+      `<circle cx="${(i * 397) % 1400}" cy="${(i * i * 31) % 190}" r="${1 + (i % 3) / 3}" fill="#fff" opacity="${0.25 + (i % 5) / 8}"/>`,
+  ).join(
+    "",
+  )}<circle cx="970" cy="215" r="170" fill="url(#m)"/><circle cx="970" cy="225" r="30" fill="#ffd9b0"/><path d="M0 290 180 235 380 285 560 215 760 270 930 200 1090 265 1400 230V350H0z" fill="#7c5480"/><path d="M0 320 260 262 470 305 640 265 850 312 1100 262 1400 300V350H0z" fill="#40325a"/>`,
+);
 
 const profiles: Record<string, Partial<Profile>> = {
   zydar: {
@@ -132,16 +151,26 @@ const channel = (
   id,
   name,
   kind,
+  write: null,
   unread,
   mentions,
 });
 
-const member = (name: string, online = true, owner = false): Member => ({
+const member = (name: string, online = true, owner = false, ...roles: string[]): Member => ({
   ...people[name],
   profile: profile(name),
   online,
   owner,
+  roles,
 });
+
+/** Every server has it at first. */
+export const admin: Role = {
+  id: "admin",
+  name: "Admin",
+  colour: "amber",
+  can: ["page", "channels", "delete"],
+};
 
 function person(
   name: string,
@@ -352,6 +381,10 @@ messages.set("owls-lobby", [
   message("owls-lobby", "sindre", now - 25 * 60 * MINUTE, "me, after 22"),
   message("owls-lobby", "Liv", now - 50 * MINUTE, "bringing snacks 🍿"),
 ]);
+messages.set("owls-news", [
+  message("owls-news", "Wiktoria", now - 27 * 60 * MINUTE, "new here? tell us when you sleep"),
+  message("owls-news", "Liv", now - 4 * 60 * MINUTE, "campfire on friday, bring a blanket"),
+]);
 messages.set("off-general", [
   message(
     "off-general",
@@ -364,17 +397,80 @@ messages.set("off-general", [
 ]);
 messages.set("fresh-general", []);
 
-type Plain = Omit<
-  Server,
-  "peer" | "request" | "asks" | "latest" | "icon" | "refused" | "out" | "removed"
-> & {
-  icon?: string;
+/** Pinned long after they were written. */
+const pinned = [
+  message(
+    "general",
+    "ingrid",
+    now - 9 * 24 * 60 * MINUTE,
+    "Address for the cabin: turn left after the red barn, key is under the blue pot.",
+  ),
+  message(
+    "dev",
+    "zydar",
+    now - 3 * 24 * 60 * MINUTE,
+    "Game server is back up, same password as before",
+  ),
+];
+for (const m of pinned) messages.get(m.channel)!.unshift(m);
+
+/** A day from today, as in a Plan. */
+const day = (from: number) => {
+  const date = new Date();
+  date.setDate(date.getDate() + from);
+  return date.toLocaleDateString("sv");
 };
+/** In about three weeks, on a Friday. */
+const friday = 21 + ((5 - new Date().getDay() + 7) % 7);
+
+/** What a server or chat has unless it says otherwise. */
+export const bare = {
+  peer: "",
+  request: false,
+  asks: "",
+  latest: 0,
+  icon: "",
+  background: "",
+  about: "",
+  since: 0,
+  plans: [],
+  pinned: [],
+  refused: "",
+  out: "" as const,
+  roles: [],
+  removed: [],
+};
+type Plain = Omit<Server, keyof typeof bare> & Partial<Server>;
 
 const servers: Server[] = (<Plain[]>[
   {
     id: "lab",
     name: "The Lab",
+    icon: flask,
+    background: dusk,
+    about: "Where we build things that mostly work. Games on Fridays, soup on Sundays.",
+    since: Date.UTC(2026, 8, 12),
+    plans: [
+      {
+        id: "game",
+        key: people.piheta.key,
+        name: "Game night",
+        start: new Date(`${day(1)}T20:00`).toISOString(),
+        end: "",
+        channel: "lounge",
+        going: reactors("piheta", "zydar", "tomasz", "bex", "magnus", "Kaja"),
+      },
+      {
+        id: "cabin",
+        key: people.ingrid.key,
+        name: "Cabin trip",
+        start: day(friday),
+        end: day(friday + 2),
+        channel: "",
+        going: reactors("ingrid", "Ola N", "Wiktoria"),
+      },
+    ],
+    pinned,
     node: "node.thelab.example:7378",
     owner: true,
     online: true,
@@ -385,11 +481,12 @@ const servers: Server[] = (<Plain[]>[
       channel("lounge", "Lounge", "voice"),
       channel("focus", "Focus room", "voice"),
     ],
+    roles: [admin, { id: "crew", name: "Crew", colour: "blue", can: ["channels"] }],
     members: [
-      member("piheta", true, true),
-      ...["zydar", "magnus", "Ola N", "ingrid", "tomasz", "bex", "Kaja", "jonas_h", "Wiktoria"].map(
-        (n) => member(n),
-      ),
+      member("piheta", true, true, "admin"),
+      member("zydar", true, false, "admin"),
+      ...["magnus", "ingrid", "Kaja"].map((n) => member(n, true, false, "crew")),
+      ...["Ola N", "tomasz", "bex", "jonas_h", "Wiktoria"].map((n) => member(n)),
       member("sindre", false),
       member("Liv", false),
     ],
@@ -413,19 +510,25 @@ const servers: Server[] = (<Plain[]>[
   {
     id: "owls",
     name: "Night Owls",
-    icon: "owls-icon",
+    icon: moon,
+    since: Date.UTC(2026, 10, 3),
     node: "owls.example:7378",
     owner: false,
     online: true,
     channels: [
       channel("owls-lobby", "lobby", "text", 12, 0),
+      { ...channel("owls-news", "news", "text"), write: ["night"] },
       channel("owls-voice", "Campfire", "voice"),
     ],
+    roles: [
+      { id: "night", name: "Night crew", colour: "purple", can: ["page", "delete"] },
+      { id: "cooks", name: "Cooks", colour: "amber", can: [] },
+    ],
     members: [
-      member("Wiktoria", true, true),
+      member("Wiktoria", true, true, "night"),
       member("piheta"),
       member("sindre", false),
-      member("Liv"),
+      member("Liv", true, false, "night", "cooks"),
     ],
     calls: [
       { channel: "owls-voice", participants: [person("Liv", { screens: 1 }), person("Wiktoria")] },
@@ -434,16 +537,23 @@ const servers: Server[] = (<Plain[]>[
   {
     id: "offline",
     name: "Oslo Devs",
+    since: Date.UTC(2026, 9, 20),
     node: "10.0.4.12:7378",
     owner: false,
     online: false,
     channels: [channel("off-general", "general", "text"), channel("off-voice", "Voice", "voice")],
-    members: [member("jonas_h", false, true), member("piheta", false), member("Kaja", false)],
+    roles: [admin],
+    members: [
+      member("jonas_h", false, true),
+      member("piheta", false, false, "admin"),
+      member("Kaja", false),
+    ],
     calls: [],
   },
   {
     id: "fresh",
     name: "Brettspill",
+    since: now,
     node: "localhost:7378",
     owner: true,
     online: true,
@@ -451,39 +561,26 @@ const servers: Server[] = (<Plain[]>[
       channel("fresh-general", "general", "text"),
       channel("fresh-voice", "Voice", "voice"),
     ],
+    roles: [admin],
     members: [member("piheta", true, true)],
     calls: [],
   },
-]).map((s) => ({
-  ...s,
-  icon: s.icon ?? "",
-  peer: "",
-  request: false,
-  asks: "",
-  latest: 0,
-  refused: "",
-  out: "",
-  removed: [],
-}));
+]).map((s) => ({ ...structuredClone(bare), ...s }));
 
 /** A private chat with someone, with messages in a channel of the same id. */
 export function chat(id: string, who: string, request = false, unread = 0): Server {
   return {
+    ...structuredClone(bare),
     id,
     name: "",
     peer: people[who].key,
     request,
-    asks: "",
     latest: messages.get(id)?.at(-1)?.sentAt ?? 0,
-    icon: "",
     node: "node.thelab.example:7378",
     owner: false,
     online: true,
-    refused: "",
-    out: "",
-    channels: [{ id, name: "", kind: "text", unread, mentions: 0 }],
+    channels: [channel(id, "", "text", unread)],
     members: who === "piheta" ? [member(who)] : [member("piheta"), member(who, who !== "sindre")],
-    removed: [],
     calls: [],
   };
 }

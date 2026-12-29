@@ -214,8 +214,8 @@ func TestRejectsForgeries(t *testing.T) {
 
 	// Validly signed, but only the owner may manage the server.
 	receive(t, alice,
-		add(t, mallory, Entry{Kind: KindChannel, Channel: "evil", Name: "evil", Type: "text"}),
-		add(t, mallory, Entry{Kind: KindServer, Name: "Mallory's"}))
+		signedBy(t, mallory.id, Entry{Kind: KindChannel, Channel: "evil", Name: "evil", Type: "text"}),
+		signedBy(t, mallory.id, Entry{Kind: KindServer, Name: "Mallory's"}))
 	channels, _ := alice.Channels(server)
 	servers, _ := alice.Servers()
 	if len(channels) != 0 || servers[0].Name != "Test" {
@@ -570,11 +570,13 @@ func TestClocks(t *testing.T) {
 		t.Error("accepted a message from the end of time")
 	}
 
-	// Alice's clock was an hour ahead. New messages still come after old ones.
-	receive(t, alice, at(time.Hour))
+	// Alice's clock was an hour ahead. New messages still come after old ones, and so do edits.
+	first := at(time.Hour)
+	receive(t, alice, first, signedAt(t, alice.id, time.Now().Add(time.Hour), Entry{Kind: KindEdit, Target: first.ID(server), Text: "hello"}))
+	add(t, alice, Entry{Kind: KindEdit, Target: first.ID(server), Text: "hello, hello"})
 	add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "newer"})
 	add(t, alice, Entry{Kind: KindText, Channel: "general", Text: "newest"})
-	if m := page(t, alice); m[1].Text != "newer" || m[2].Text != "newest" || m[1].SentAt == m[2].SentAt {
+	if m := page(t, alice); m[0].Text != "hello, hello" || m[1].Text != "newer" || m[2].Text != "newest" || m[1].SentAt == m[2].SentAt {
 		t.Errorf("got %+v", m)
 	}
 }

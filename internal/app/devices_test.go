@@ -55,7 +55,7 @@ func TestTwoDevicesOfTheOwner(t *testing.T) {
 
 	desk.linksTo(phone, n)
 	eventually(t, "the phone has everything", func() bool { return len(phone.texts(server)) == 1 && phone.state(server).Owner })
-	if err := phone.RenameServer(server, "The Lair"); err != nil {
+	if err := phone.EditServer(server, "The Lair", ""); err != nil {
 		t.Fatal(err)
 	}
 	const rounds = 5
@@ -222,4 +222,40 @@ func TestChatByStolenDevice(t *testing.T) {
 		alice.write(chat, "hi")
 		eventually(t, "Bob and Alice go on without the desk", func() bool { return same(chat, alice, phone) && !alice.keyOf(chat).Same(key) })
 	}
+}
+
+// Bob comes into Alice's server and writes to her while he has a phone, which then leaves his list by
+// itself. Both the server and their chat go on without it.
+func TestDeviceThatLeftByItself(t *testing.T) {
+	quickly(t)
+	n := startNode(t, "")
+	alice, bob, phone := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t)
+	bob.linksTo(phone, n)
+	notes := bob.shared().ID
+	eventually(t, "the phone has the notes", func() bool { return phone.isOn(notes, n) && level(notes, bob, phone) })
+	id, dir := phone.id, phone.dir
+	phone.shutdown()
+	server := den(t, n, alice, bob)
+	alice.say(server, "before")
+	eventually(t, "Bob reads it", func() bool { return slices.Contains(bob.texts(server), "before") })
+	chat := must(bob.OpenChat(alice.store.Me()))(t)
+	bob.write(chat, "before")
+	eventually(t, "Alice reads it", func() bool { return len(alice.chatTexts(chat)) == 1 && same(chat, bob, alice) })
+	first := bob.keyOf(chat).N
+
+	itself := must(store.Open(dir, id))(t)
+	defer itself.Close()
+	list := must(itself.Own())(t)
+	list.Links = append(list.Links, id.Change(list, identity.Link{Remove: id.Key(), At: time.Now().Add(-time.Hour).UnixMilli()}))
+	must(0, itself.Learn(list))(t)
+	must(0, itself.ShowDevice(notes))(t)
+	says, _, err := itself.Unsent(notes, 100)
+	if must(0, err)(t); len(says) == 0 {
+		t.Fatal("it says nothing")
+	}
+	bob.locked(func() { bob.accept(bob.servers[notes], says, true) })
+	eventually(t, "Bob's phone is gone", func() bool { return len(bob.me().Devices) == 1 })
+	eventually(t, "both have a new key", func() bool { return together(server, 1, alice, bob) && together(chat, first+1, alice, bob) })
+	alice.say(server, "after")
+	eventually(t, "they go on", func() bool { return slices.Contains(bob.texts(server), "after") })
 }

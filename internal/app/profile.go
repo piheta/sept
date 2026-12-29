@@ -26,33 +26,30 @@ func (a *App) SetAbout(text string) error {
 // base64. Without data it is removed. If it stands for a GIF, gif is the id of
 // that from NewFile, with all pieces added.
 func (a *App) SetPicture(part, data, gif string) error {
-	picture, err := base64.StdEncoding.DecodeString(data)
-	if err != nil {
-		return err
-	}
 	a.mu.Lock() // keeps the GIF from being tidied up before it is in use
 	defer a.mu.Unlock()
-	var file *store.File
-	if gif != "" {
-		list, err := a.finish(moving, []string{gif})
-		if err != nil {
-			return err
-		}
-		a.files.done([]string{gif})
-		file = &list[0]
-		err = checkGIF(a.files.path(moving, file.ID()))
-		if err != nil {
-			a.tidy()
-			return err
-		}
+	defer a.tidy() // the GIF this replaces, or this one if it went wrong
+	e, err := a.pictureFrom(data, gif)
+	if err == nil {
+		err = a.store.SetPicture(part, e)
 	}
-	err = a.store.SetPicture(part, picture, file)
-	a.tidy()
 	if err != nil {
 		return err
 	}
 	a.showProfile()
 	return nil
+}
+
+// pictureFrom reads what the page has for a picture into an entry. Expects a.mu.
+func (a *App) pictureFrom(data, gif string) (e store.Entry, err error) {
+	if e.Data, err = base64.StdEncoding.DecodeString(data); err != nil || gif == "" {
+		return e, err
+	}
+	if e.Files, err = a.finish(moving, []string{gif}); err != nil {
+		return e, err
+	}
+	a.files.done([]string{gif})
+	return e, checkGIF(a.files.path(moving, e.Files[0].ID()))
 }
 
 func checkGIF(path string) error {

@@ -1,13 +1,16 @@
 import type { Attachment } from "svelte/attachments";
+import { on } from "svelte/events";
 import type { IconName } from "./icons";
-import type { Share } from "./types";
+import type { Role, Share } from "./types";
 
 export type Anchor = Element | { x: number; y: number };
 
 export type MenuItem =
   | { type: "action"; label: string; icon: IconName; danger?: boolean; run: () => void }
   | { type: "volume"; key: string; of: Share["kind"] }
-  | { type: "profile"; key: string; name: string }
+  | { type: "profile"; key: string; name: string; roles: Role[] }
+  /** Someone has it or not. A click changes that, and leaves the menu open. */
+  | { type: "role"; role: Role; has: () => boolean; run: () => void }
   | { type: "line" };
 
 export const overlay = $state<{
@@ -58,18 +61,17 @@ export function tip(text: string, keys = ""): Attachment<HTMLElement> {
     };
     const enter = (e: PointerEvent) => e.pointerType === "mouse" && show(350);
     const focus = () => node.matches(":focus-visible") && show(0);
-    node.addEventListener("pointerenter", enter);
-    node.addEventListener("pointerleave", hide);
-    node.addEventListener("pointerdown", hide);
-    node.addEventListener("focus", focus);
-    node.addEventListener("blur", hide);
+    // Svelte may be taking the node away when that loses the focus. With `on`, it can still hide.
+    const off = [
+      on(node, "pointerenter", enter),
+      on(node, "pointerleave", hide),
+      on(node, "pointerdown", hide),
+      on(node, "focus", focus),
+      on(node, "blur", hide),
+    ];
     return () => {
       hide();
-      node.removeEventListener("pointerenter", enter);
-      node.removeEventListener("pointerleave", hide);
-      node.removeEventListener("pointerdown", hide);
-      node.removeEventListener("focus", focus);
-      node.removeEventListener("blur", hide);
+      for (const stop of off) stop();
     };
   };
 }

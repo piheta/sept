@@ -18,8 +18,8 @@ import (
 // Said returns what our devices told each other, and its types in the order in which that
 // happened.
 func (s *Store) Said() (types []string, said map[string]string, err error) {
-	rows, err := s.db.Query(`SELECT p.part, p.value FROM servers v JOIN server_parts p ON p.server = v.id
-		WHERE v.peer = ? ORDER BY p.ord`, s.Me())
+	rows, err := s.db.Query(`SELECT p.part, p.value FROM servers v JOIN now p ON p.server = v.id
+		WHERE v.peer = ? AND (p.part = 'name' OR p.part GLOB 'server/*' OR p.part GLOB 'device/*') ORDER BY p.at, p.id`, s.Me())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -38,8 +38,7 @@ func (s *Store) Said() (types []string, said map[string]string, err error) {
 // MarkJoined has a server that another device of ours told us about count as joined since then,
 // or since we have our notes, if that was later. What others wrote after that is unread.
 func (s *Store) MarkJoined(server string) error {
-	_, err := s.db.Exec(`UPDATE servers AS s SET joined_at = max(e.at, v.joined_at) FROM servers v JOIN server_parts p ON p.server = v.id
-		JOIN entries e ON e.server = v.id AND e.id = substr(p.ord, 18)
+	_, err := s.db.Exec(`UPDATE servers AS s SET joined_at = max(p.at, v.joined_at) FROM servers v JOIN now p ON p.server = v.id
 		WHERE v.peer = ? AND p.part = 'server/' || s.id AND s.id = ?`, s.Me(), server)
 	return err
 }

@@ -1,3 +1,4 @@
+import { inOrder } from "../lists";
 import type {
   Backend,
   Channel,
@@ -9,7 +10,20 @@ import type {
   Server,
   UpdateStatus,
 } from "../types";
-import { broken, chat, files, me, message, messages, newId, people, pictures, state } from "./data";
+import {
+  admin,
+  bare,
+  broken,
+  chat,
+  files,
+  me,
+  message,
+  messages,
+  newId,
+  people,
+  pictures,
+  state,
+} from "./data";
 
 type Handlers = { [K in keyof Events]: Set<(data: Events[K]) => void> };
 const handlers: Handlers = {
@@ -32,7 +46,10 @@ function emit<K extends keyof Events>(event: K, data: Events[K]) {
   for (const handler of handlers[event]) handler(data);
 }
 
-export const changed = () => emit("state", structuredClone(state));
+/** The app sends JSON, too. And what a dialog hands over can be a proxy, which has no clone. */
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+export const changed = () => emit("state", copy(state));
 
 const wait = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -111,6 +128,16 @@ function nodesChanged() {
   changed();
 }
 
+/** Keeps a picture and returns its id. */
+function kept(picture: Blob | null, gif?: File) {
+  if (!picture) return "";
+  const id = `p${nextId++}`;
+  pictures.set(id, URL.createObjectURL(picture));
+  if (!gif) return id;
+  pictures.set(`${id}-gif`, URL.createObjectURL(gif));
+  return `${id}.${id}-gif`;
+}
+
 function show(change: Partial<Profile>) {
   const { key, profile } = state.me ?? me;
   Object.assign(profile, change);
@@ -123,7 +150,7 @@ export const backend: Backend = {
   async getState() {
     await wait();
     if (broken) throw new Error("the database is locked by another copy of Sept");
-    return structuredClone(state);
+    return copy(state);
   },
   async setName(name) {
     await wait();
@@ -150,10 +177,7 @@ export const backend: Backend = {
   },
   async setPicture(part, picture, gif) {
     await wait();
-    const still = picture ? `p${nextId++}` : "";
-    if (picture) pictures.set(still, URL.createObjectURL(picture));
-    if (gif) pictures.set(`${still}-gif`, URL.createObjectURL(gif));
-    show({ [part]: gif ? `${still}.${still}-gif` : still });
+    show({ [part]: kept(picture, gif) });
   },
   pictureUrl: (id) => pictures.get(id) ?? "",
   async fetchGif(id) {
@@ -218,7 +242,9 @@ export const backend: Backend = {
     const s = server(id);
     const all = [...s.members, ...s.removed];
     s.members = all.filter((m) => !without.includes(m.key));
-    s.removed = all.filter((m) => without.includes(m.key)).map((m) => ({ ...m, online: false }));
+    s.removed = all
+      .filter((m) => without.includes(m.key))
+      .map((m) => ({ ...m, online: false, roles: [] }));
     for (const call of s.calls)
       call.participants = call.participants.filter((p) => !without.includes(p.key));
     changed();
@@ -230,6 +256,7 @@ export const backend: Backend = {
       id: `${id}-general`,
       name: "general",
       kind: "text",
+      write: null,
       unread: 0,
       mentions: 0,
     };
@@ -237,26 +264,22 @@ export const backend: Backend = {
       id: `${id}-voice`,
       name: "Voice",
       kind: "voice",
+      write: null,
       unread: 0,
       mentions: 0,
     };
     messages.set(general.id, []);
     state.servers.push({
+      ...structuredClone(bare),
       id,
       name,
-      peer: "",
-      request: false,
-      asks: "",
-      latest: 0,
-      icon: "",
+      since: Date.now(),
       node: state.nodes[0] ?? state.official[0],
       owner: true,
       online: true,
-      refused: "",
-      out: "",
       channels: [general, voice],
-      members: [{ ...state.me!, online: true, owner: true }],
-      removed: [],
+      roles: [admin],
+      members: [{ ...state.me!, online: true, owner: true, roles: [] }],
       calls: [],
     });
     changed();
@@ -272,23 +295,46 @@ export const backend: Backend = {
     state.servers.splice(state.servers.indexOf(server(id)), 1);
     changed();
   },
-  async renameServer(id, name) {
+  async editServer(id, name, about) {
     await wait();
-    server(id).name = name;
+    Object.assign(server(id), { name, about });
     changed();
   },
-  async setServerIcon(id, picture, gif) {
+  async setServerPicture(id, part, picture, gif) {
     await wait();
-    const still = picture ? `p${nextId++}` : "";
-    if (picture) pictures.set(still, URL.createObjectURL(picture));
-    if (gif) pictures.set(`${still}-gif`, URL.createObjectURL(gif));
-    server(id).icon = gif ? `${still}.${still}-gif` : still;
+    server(id)[part] = kept(picture, gif);
     changed();
   },
   async arrangeChannels(id, order) {
     await wait();
-    const place = (c: Channel) => (order.includes(c.id) ? order.indexOf(c.id) : order.length);
-    server(id).channels.sort((a, b) => place(a) - place(b));
+    server(id).channels = inOrder(server(id).channels, order);
+    changed();
+  },
+  async saveRole(s, role) {
+    await wait();
+    const { roles } = server(s);
+    const at = role.id ? roles.findIndex((r) => r.id === role.id) : roles.length;
+    if (at < 0) throw new Error("that role is gone");
+    roles[at] = { ...role, id: role.id || `r${nextId++}` };
+    changed();
+    return roles[at].id;
+  },
+  async deleteRole(s, id) {
+    await wait();
+    const { roles, members } = server(s);
+    server(s).roles = roles.filter((r) => r.id !== id);
+    for (const m of members) m.roles = m.roles.filter((r) => r !== id);
+    changed();
+  },
+  async giveRole(s, person, id, on) {
+    await wait();
+    const target = server(s).members.find((m) => m.key === person)!;
+    target.roles = target.roles.filter((r) => r !== id).concat(on ? id : []);
+    changed();
+  },
+  async arrangeRoles(s, order) {
+    await wait();
+    server(s).roles = inOrder(server(s).roles, order);
     changed();
   },
   async invite(id, alone) {
@@ -324,14 +370,15 @@ export const backend: Backend = {
     state.servers.splice(state.servers.indexOf(server(id)), 1);
     changed();
   },
-  async saveChannel(s, id, name, kind) {
+  async saveChannel(s, id, name, kind, write) {
     await wait();
     const { channels } = server(s);
     const existing = channels.find((c) => c.id === id);
-    if (existing) existing.name = name;
+    if (existing) Object.assign(existing, { name, write });
+    else if (id) throw new Error("that channel is gone");
     else {
       id = `c${nextId++}`;
-      channels.push({ id, name, kind, unread: 0, mentions: 0 });
+      channels.push({ id, name, kind, write, unread: 0, mentions: 0 });
       if (kind === "text") messages.set(id, []);
     }
     changed();
@@ -347,7 +394,7 @@ export const backend: Backend = {
     await wait();
     const list = messages.get(channel) ?? [];
     const end = before ? list.findIndex((m) => m.id === before) : list.length;
-    return structuredClone(list.slice(Math.max(0, end - limit), end));
+    return copy(list.slice(Math.max(0, end - limit), end));
   },
   async upload(_, file, size, onprogress, signal) {
     for (let step = 1; step <= 10; step++) {
@@ -412,17 +459,43 @@ export const backend: Backend = {
     const target = find(id);
     Object.assign(target, { text, edited: true });
     touched(s, target.channel);
+    changed();
   },
   async remove(s, id) {
     await wait();
+    const { plans, pinned } = server(s);
+    server(s).plans = plans.filter((p) => p.id !== id);
+    server(s).pinned = pinned.filter((m) => m.id !== id);
+    changed();
+    if (plans.some((p) => p.id === id)) return;
     const target = find(id);
     const list = messages.get(target.channel)!;
     list.splice(list.indexOf(target), 1);
     for (const m of list) if (m.reply?.id === id) m.reply.text = "";
     touched(s, target.channel);
   },
+  async pin(s, id, on) {
+    await wait();
+    const others = server(s).pinned.filter((m) => m.id !== id);
+    server(s).pinned = on ? [find(id), ...others] : others;
+    changed();
+  },
+  async savePlan(s, plan) {
+    await wait();
+    if (plan.end && plan.end < plan.start.slice(0, 10))
+      throw new Error("the last day is before the first");
+    const others = server(s).plans.filter((p) => p.id !== plan.id);
+    const mine = plan.id ? plan : { ...plan, id: newId(), key: me.key, going: [me.key] };
+    server(s).plans = [...others, mine].sort((a, b) => a.start.localeCompare(b.start));
+    changed();
+  },
   async react(s, id, emote, on) {
     await wait();
+    const plan = server(s).plans.find((p) => p.id === id);
+    if (plan) {
+      plan.going = plan.going.filter((k) => k !== me.key).concat(on ? me.key : []);
+      return changed();
+    }
     const target = find(id);
     let reaction = target.reactions.find((r) => r.emote === emote);
     if (!reaction) target.reactions.push((reaction = { emote, keys: [] }));

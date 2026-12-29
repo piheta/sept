@@ -526,25 +526,29 @@ func (a *App) SaveFile(server, message string, n int) error {
 	return nil
 }
 
-// forget removes the files of a message that its author deleted, from this
-// device unless another message has them too, and, if they were ours, from the
-// node.
-func (a *App) forget(s *server, message, author string) {
+// forget removes the files of a message that was deleted, from this device unless another
+// message has them too, and, if they were ours, from the node. With again, it may have done so
+// before, and skips what isn't here any more.
+func (a *App) forget(s *server, message string, again bool) {
 	list, sender, err := a.store.Files(s.ID, message)
-	if err != nil || sender != author {
-		return // a message we don't have, or that isn't theirs
+	if err != nil {
+		return // a message we don't have
 	}
 	at := s.room()
 	for _, f := range list {
+		path := a.files.path(s.ID, f.ID())
+		if _, err := os.Stat(path); err != nil && again {
+			continue
+		}
 		switch used, err := a.store.InUse(s.ID, f); {
 		case err != nil:
 			slog.Error("find file", "error", err)
 		case !used:
-			if err := os.Remove(a.files.path(s.ID, f.ID())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				slog.Warn("remove file", "error", err)
 			}
 		}
-		if author != a.store.Me() {
+		if sender != a.store.Me() {
 			continue
 		}
 		a.running.Go(func() {

@@ -1,11 +1,11 @@
 import { tick } from "svelte";
 import { app } from "./app.svelte";
-import { channelsOf } from "./lists";
+import { inOrder } from "./lists";
 import { setServerOrder } from "./order.svelte";
 import { markDropped, SLOP } from "./press";
 import { backend } from "./services";
 import { canSplit, carry, dragPlace, type Look } from "./split.svelte";
-import type { Channel, Server, State } from "./types";
+import type { Channel, Role, Server, State } from "./types";
 
 /** Near this many pixels from the edge of the sidebar, it scrolls. */
 const EDGE = 32;
@@ -13,43 +13,43 @@ const EDGE = 32;
 const MS = 180;
 const EASE = "cubic-bezier(0.2, 0, 0, 1)";
 
-/**
- * The order just chosen. It's shown until the app has it: while the app is still
- * writing it (`until` undefined), and then until the app's state changes.
- */
-let chosen = $state.raw<{ server: string; ids: string[]; until?: State | null } | null>(null);
+type Rows = () => HTMLElement[];
 
-/** A server's channels as the sidebar lists them, text before voice. */
-export function arranged(server: Server): Channel[] {
-  const list = channelsOf(server);
-  if (chosen?.server !== server.id) return list;
-  if (chosen.until !== undefined && chosen.until !== app.snapshot) return list;
-  const { ids } = chosen;
-  const place = (c: Channel) => {
-    const at = ids.indexOf(c.id);
-    return at < 0 ? ids.length : at;
-  };
-  return list.sort((a, b) => a.kind.localeCompare(b.kind) || place(a) - place(b));
+/**
+ * The order just chosen for a server's channels or roles. It's shown until the app has it: while the
+ * app is still writing it (`until` undefined), and then until the app's state changes.
+ */
+let chosen = $state.raw<{ of: string; ids: string[]; until?: State | null } | null>(null);
+
+function current<T extends { id: string }>(of: string, list: T[]): T[] {
+  if (chosen?.of !== of) return [...list];
+  if (chosen.until !== undefined && chosen.until !== app.snapshot) return [...list];
+  return inOrder(list, chosen.ids);
 }
 
-const orderOf = (server: Server) => arranged(server).map((c) => c.id);
-
 /** Shows a new order at once, and has the app write it for everyone. */
-function choose(server: Server, ids: string[]) {
-  const mine = { server: server.id, ids };
+function choose(of: string, ids: string[], rows: Rows, what: string, write: Promise<void>) {
+  const mine = { of, ids };
   chosen = mine;
-  void backend.arrangeChannels(server.id, ids).then(
+  void write.then(
     () => {
       if (chosen === mine) chosen = { ...mine, until: app.snapshot };
     },
     (err: unknown) => {
-      void slide(channelRows(server.id), () => {
+      void slide(rows, () => {
         if (chosen === mine) chosen = null;
       });
-      void app.attempt("Couldn't move the channel", () => Promise.reject(err));
+      app.fail(`Couldn't move the ${what}`, err);
     },
   );
 }
+
+/** A server's channels as the sidebar lists them, text before voice. */
+export const arranged = (server: Server) =>
+  current(server.id, server.channels).sort((a, b) => a.kind.localeCompare(b.kind));
+
+const rolesId = (server: Server) => `roles of ${server.id}`;
+export const arrangedRoles = (server: Server) => current(rolesId(server), server.roles);
 
 /** The rows of one server's channels, in each list that shows them. */
 const channelRows = (server: string) => () =>
@@ -61,6 +61,8 @@ const channelRows = (server: string) => () =>
 const serverRows = () => [
   ...document.querySelectorAll<HTMLElement>("[data-servers] > [data-server]"),
 ];
+
+const roleRows = () => [...document.querySelectorAll<HTMLElement>("[data-role]")];
 
 function place(row: HTMLElement, y: number, animate: boolean) {
   row.style.transition = animate ? `transform ${MS}ms ${EASE}` : "none";
@@ -77,7 +79,7 @@ function settle(rows: HTMLElement[]) {
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Makes a change to the order, and slides each row from where it was to where it is now. */
-async function slide(rowsNow: () => HTMLElement[], change: () => void) {
+async function slide(rowsNow: Rows, change: () => void) {
   const before = new Map(rowsNow().map((r) => [r, r.getBoundingClientRect().top]));
   change();
   await tick();
@@ -97,33 +99,52 @@ async function slide(rowsNow: () => HTMLElement[], change: () => void) {
   for (const row of moved) if (!row.style.transform) row.style.transition = "";
 }
 
-/** Moves a channel one place up or down among those of its kind. */
-export function moveChannel(server: Server, channel: Channel, by: -1 | 1) {
-  const ids = orderOf(server);
-  const from = ids.indexOf(channel.id);
-  [ids[from], ids[from + by]] = [ids[from + by], ids[from]];
-  void slide(channelRows(server.id), () => choose(server, ids));
+/** Lists that people put in order. */
+type Ordered = { ids: string[]; rows: Rows; choose: (ids: string[]) => void };
+
+const serversNow = (): Ordered => ({
+  ids: app.servers.map((s) => s.id),
+  rows: serverRows,
+  choose: setServerOrder,
+});
+
+const channelsNow = (server: Server): Ordered => {
+  const { id } = server;
+  const rows = channelRows(id);
+  return {
+    ids: arranged(server).map((c) => c.id),
+    rows,
+    choose: (ids) => choose(id, ids, rows, "channel", backend.arrangeChannels(id, ids)),
+  };
+};
+
+const rolesNow = (server: Server): Ordered => ({
+  ids: arrangedRoles(server).map((r) => r.id),
+  rows: roleRows,
+  choose: (ids) =>
+    choose(rolesId(server), ids, roleRows, "role", backend.arrangeRoles(server.id, ids)),
+});
+
+/** What moves something one place up or down, or null if nothing is there. */
+function step({ ids, rows, choose }: Ordered, id: string, by: -1 | 1) {
+  const from = ids.indexOf(id);
+  if (from < 0 || !ids[from + by]) return null;
+  return () => {
+    [ids[from], ids[from + by]] = [ids[from + by], ids[from]];
+    void slide(rows, () => choose(ids));
+  };
 }
 
-/** Whether a channel can move one place up or down among those of its kind. */
-export function canMove(server: Server, channel: Channel, by: -1 | 1) {
+export const serverStep = (server: Server, by: -1 | 1) => step(serversNow(), server.id, by);
+
+export const roleStep = (server: Server, role: Role, by: -1 | 1) =>
+  step(rolesNow(server), role.id, by);
+
+/** Channels stay among those of their kind. */
+export function channelStep(server: Server, channel: Channel, by: -1 | 1) {
   const list = arranged(server);
-  return list[list.findIndex((c) => c.id === channel.id) + by]?.kind === channel.kind;
-}
-
-/** Moves a server one place up or down in this person's sidebar. */
-export function moveServer(server: Server, by: -1 | 1) {
-  const ids = app.servers.map((s) => s.id);
-  const from = ids.indexOf(server.id);
-  if (!canMoveServer(server, by)) return;
-  [ids[from], ids[from + by]] = [ids[from + by], ids[from]];
-  void slide(serverRows, () => setServerOrder(ids));
-}
-
-/** Whether a server can move one place up or down in the sidebar. */
-export function canMoveServer(server: Server, by: -1 | 1) {
-  const at = app.servers.findIndex((s) => s.id === server.id);
-  return at >= 0 && !!app.servers[at + by];
+  const other = list[list.findIndex((c) => c.id === channel.id) + by];
+  return other?.kind === channel.kind ? step(channelsNow(server), channel.id, by) : null;
 }
 
 /** Moves `id` to just before or after `other` in `ids`. */
@@ -140,7 +161,7 @@ type Pointer = { pointerId: number; clientX: number; clientY: number };
 /** What sets one list apart from another for `reorder`. */
 type List = {
   /** Its rows, in order. */
-  rows: () => HTMLElement[];
+  rows: Rows;
   /** The first and last of the rows that the one at `from` can move among. */
   span: (rows: HTMLElement[], from: number) => [number, number] | null;
   /** Takes a press that goes sideways, or a row that can't move. Without it, the row moves anyway. */
@@ -156,7 +177,7 @@ type List = {
  * it passes slide out of its way. A press that doesn't move is an ordinary click.
  */
 function reorder(e: PointerEvent, handle: HTMLElement, row: HTMLElement, list: List) {
-  const scroller = row.closest("nav");
+  const scroller = row.closest("nav, dialog");
   const startX = e.clientX;
   const startY = e.clientY;
   const startScroll = scroller?.scrollTop ?? 0;
@@ -296,8 +317,10 @@ function reorder(e: PointerEvent, handle: HTMLElement, row: HTMLElement, list: L
   const oncancel = () => void finish(false);
   function onkey(k: KeyboardEvent) {
     if (k.key !== "Escape") return;
+    k.preventDefault(); // or it closes the dialog
     k.stopPropagation();
     void finish(false);
+    addEventListener("pointerup", markDropped, { once: true }); // which is no click, either
   }
   addEventListener("pointermove", onmove);
   addEventListener("pointerup", onup);
@@ -307,8 +330,8 @@ function reorder(e: PointerEvent, handle: HTMLElement, row: HTMLElement, list: L
 
 /**
  * Lets a channel be dragged. Sideways, or out of the sidebar, it is carried to
- * the main area to show next to what is open. Otherwise the owner moves it up
- * or down among the channels of its kind.
+ * the main area to show next to what is open. Otherwise it moves up or down
+ * among the channels of its kind, for those who may change them.
  */
 export function dragChannel(
   e: PointerEvent,
@@ -319,7 +342,7 @@ export function dragChannel(
   if (e.button !== 0 || busy) return;
   const spot = { server: server.id, channel: channel.id };
   const look: Look = { name: channel.name, icon: channel.kind === "text" ? "hash" : "volume" };
-  if (!reorderable || !server.owner) return dragPlace(e, spot, look);
+  if (!reorderable || !app.can(server, "channels")) return dragPlace(e, spot, look);
   const handle = e.currentTarget as HTMLElement;
   const row = handle.closest<HTMLElement>("li[data-channel]");
   const list = row?.parentElement;
@@ -335,7 +358,8 @@ export function dragChannel(
     aside: (at) => carry(at, handle, spot, look),
     away: (x) => !!sidebar && canSplit() && x > sidebar.getBoundingClientRect().right + EDGE,
     drop(other, after) {
-      choose(server, moveNextTo(orderOf(server), channel.id, other.dataset.channel!, after));
+      const { ids, choose } = channelsNow(server);
+      choose(moveNextTo(ids, channel.id, other.dataset.channel!, after));
     },
   });
 }
@@ -350,8 +374,24 @@ export function dragServer(e: PointerEvent, server: Server) {
     rows: serverRows,
     span: (rows) => [0, rows.length - 1],
     drop(other, after) {
-      const ids = app.servers.map((s) => s.id);
-      setServerOrder(moveNextTo(ids, server.id, other.dataset.server!, after));
+      const { ids, choose } = serversNow();
+      choose(moveNextTo(ids, server.id, other.dataset.server!, after));
+    },
+  });
+}
+
+/** Lets a role be dragged up or down the list of them. */
+export function dragRole(e: PointerEvent, server: Server, role: Role) {
+  if (e.button !== 0 || busy) return;
+  const handle = e.currentTarget as HTMLElement;
+  const row = handle.closest<HTMLElement>("[data-role]");
+  if (!row) return;
+  reorder(e, handle, row, {
+    rows: roleRows,
+    span: (rows) => [0, rows.length - 1],
+    drop(other, after) {
+      const { ids, choose } = rolesNow(server);
+      choose(moveNextTo(ids, role.id, other.dataset.role!, after));
     },
   });
 }

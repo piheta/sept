@@ -231,7 +231,10 @@ func follows(tx *sql.Tx, v Server, key invite.Key) (yes bool, err error) {
 // say so, its first secret, for an invite back, and what we are in it. That we got no copy
 // of a new key is no reason for this: the owner may just not know us.
 func (s *Store) wipe(tx *sql.Tx, server string) error {
-	for _, table := range []string{"entries", "channels", "messages", "revisions", "reactions", "profiles", "server_parts", "reads"} {
+	if _, err := tx.Exec(`UPDATE servers AS v SET name = p.value FROM now p WHERE v.id = ?1 AND p.server = ?1 AND p.part = 'server'`, server); err != nil {
+		return err
+	}
+	for _, table := range []string{"entries", "messages", "revisions", "reactions", "profiles", "parts", "reads"} {
 		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE server = ?`, server); err != nil {
 			return err
 		}
@@ -318,11 +321,10 @@ func (s *Store) Stale() (out []string, err error) {
 				if stale || link.Remove == "" || v.Peer != "" && list.Person != me || slices.Contains(known, link.ID(list.Person)) {
 					continue
 				}
-				// It counts if they were there when they removed it, or if it was. A stolen one could
-				// say that it left long ago.
+				// It counts if they were there when they removed it, or if it was.
 				if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM members m JOIN entries e ON e.server = m.server
 					AND e.person IN (m.key, '') AND (e.author = ?4 OR e.person = m.key AND e.at <= ?3)
-					WHERE m.server = ?1 AND m.key = ?2 AND m.until IS NULL AND m.name <> '')`, v.ID, list.Person, link.At, link.Remove).Scan(&stale); err != nil {
+					WHERE m.server = ?1 AND m.key = ?2 AND m.until IS NULL AND m.name <> '')`, v.ID, list.Person, list.KnownBy(link), link.Remove).Scan(&stale); err != nil {
 					return nil, err
 				}
 			}

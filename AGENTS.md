@@ -20,42 +20,27 @@ released, and what to keep in mind while doing it.
   - tunnel URLs
   - personal email addresses
   Placeholders such as `203.0.113.7` and `sept.example.com` are fine.
-- **Old and new versions meet.** Friends update at different times, so a new app
-  talks to old apps and old nodes, and the reverse.
-  - Keep old databases readable. `store.prepare` adds missing columns before
-    `schema.sql` runs. The node's `recount` counts old databases again when the cost
-    per row changes (`user_version` holds it), and removes what no longer fits.
-  - People go back, too: a new version that doesn't work makes way for the one before it.
-    So a database that a new version has touched has to work with the release before it.
-    Only add tables and columns, and give new columns a default. Take something away one
-    release after nothing uses it any more. If that can't be, work on a copy, as `takeOver`
-    does with the database of 0.8 and before. It copies that at every start, until the new
-    version has shown that it works (`Updates.Works`).
-  - Raise `current` in `store.prepare` when a version applies entries that older ones only
-    keep. An older one puts its own number back, and then the newer one applies what was
-    missed. So every step in `prepare` has to work on a database that already had it.
-  - Make new protocol fields and frame types optional. Nodes from 0.1.3 on log
-    frames they don't know at debug level and carry on, and `encoding/json`
-    skips unknown fields.
-  - Never refuse an entry, a part or a link because it has a kind or a field that you don't
-    know. Keep it as it came, and pass it on. Otherwise people compare forever.
-  - What everyone has to agree on can't change without raising `Oldest`: which links of a list
-    of devices count, which of two keys, and what an entry's id is.
-  - Raise `proto.Version` when an app has to know what its node can do, or the reverse.
-    Both say theirs when they connect.
-  - Raise `proto.Oldest` when older ones can't keep up any more. Nodes and apps turn away
-    whatever has a lower `Version`. An app that is too old says so, and calls `App.TooOld`.
-    It takes an update for everyone, so do it rarely.
-  - Release notes say which side needs the new version.
+- **No backwards compatibility until version 1.** Assume that everyone has the newest version,
+  apps and nodes alike. Prefer clean code: change the protocol, the formats and the database
+  when that makes it simpler, and take out what only served older versions.
+  - What people have comes along: who they are, their servers and their messages. A new version
+    changes the database at its first start. The one before doesn't have to open it afterwards.
+  - Raise `proto.Version` and `proto.Oldest` with every change that older apps or nodes can't
+    follow. That includes what everyone has to agree on: which links of a list of devices
+    count, which of two keys, and what an entry's id is. Nodes and apps turn away whatever has
+    a lower `Version`. An app that is too old says so, and calls `App.TooOld`.
+  - Release notes say who has to update.
 - **Look and feel.** Keep the original minimal, translucent design:
   - one sidebar with three icon tabs (people, servers, settings)
   - a search field and folding lists
   - then the chat and the composer
 
   The design is inspired by Discord, and a little by Slack, but keeps this
-  layout: no server rail on the left and no member list on the right. New
+  layout: no server rail on the left and no member list next to a chat. New
   features find a place inside it. Private messages, for example, made each
   person in the People tab the chat with them, with no separate list of chats.
+  What a server has besides its channels is on its page. The house beside its name opens that,
+  and so does its picture above a chat. A click on the name only folds the channels.
 - **Writing.** Comments, UI text, docs and release notes use short sentences and
   plain words. Error messages say what happened in words a person can act on,
   in lower case without a full stop, such as "you can't write to yourself".
@@ -126,11 +111,36 @@ released, and what to keep in mind while doing it.
   members still have the same entries. What is large or private belongs in there, and
   what decides how an entry counts doesn't.
 
-  Entries that change the server itself (channels, name, node, key, icon, channel order)
-  count only when the owner wrote them. The icon and the order are `part` entries. Only
-  pictures (a profile's picture and background, a server's icon) may carry data or files,
-  because only they are checked. Other parts are text, and apps keep the ones they don't
-  know without applying them.
+  Entries that change the server itself (channels, name, node, key, icon, background,
+  description, channel order, roles) count when the owner wrote them. For all but the node, the
+  key and the roles, a role can allow it, too. The last five are `part` entries. Only pictures
+  (someone's picture, a server's icon, and the background of either) may carry data or files,
+  because only they are checked. Other parts are text, and apps keep the ones they don't know
+  without applying them.
+- **Roles** (`internal/store/roles.go`, `internal/app/roles.go`, and `lib/roles.ts` in the page).
+  The owner makes them and gives them to people:
+  - One `part` entry has all roles, in their order, and who has which. The newest counts.
+  - The table `parts` has everything that was ever said about a server, by whom, and the right
+    that it `needs`. What holds now is the view `now`: the newest of each part that `counts`.
+    That is early in the table's key. So queries ask for `counts = 1`, and what doesn't count is
+    never in the way.
+  - What someone changes for everyone counts by what they may do now, as they could choose its
+    date. So before the owner changes roles, their app names what others did with theirs, in
+    `keep` entries. `weigh` works out what counts.
+  - Who can write in a channel goes by the date of the message, or old ones would disappear.
+    Whatever shows messages reads the view `shown`, which has the ones that count.
+  - What we change gets a date after what counts there about the same (`date`). So the owner can
+    always change it back, whatever the clocks of others say. Roles, and who can write, also come
+    after messages, but only where not everyone can write. Otherwise one clock that is ahead
+    would move everyone's dates.
+  - What doesn't count is refused if we write it (`counts`), and no news if others did. So the
+    app needs no checks of its own. The page only leaves out what someone can't do.
+- **A server's page** (`ServerPage.svelte`) has what everyone can add to:
+  - A pin is a `part` entry with the message's id in its name. The last one to pin the message
+    or take it off counts.
+  - A plan is a message in the channel `plans`, which no list of channels has, with JSON as its
+    text (`internal/store/plans.go`). So whoever made it can change it or take it back, as with
+    any message, and a reaction says who is coming. It goes from the page after its last day.
 - **New keys** (`internal/store/key.go`, `internal/app/key.go`) are how the owner
   removes someone, or makes a leaked invite useless. The page says it in these words, and
   never "key". Both are `App.NewKey`. Someone whom it no longer lists as removed can come
@@ -145,6 +155,8 @@ released, and what to keep in mind while doing it.
     who came first count, so invented people can only take the room of whoever joins later.
   - When a member removes a device, that still has the secret. So the owner's app makes a new
     key by itself (`renewSoon`).
+  - `List.KnownBy` says which date counts for what a device signed that is gone now. It could have
+    written any.
   - Friends can hear of two devices that remove each other in different orders, or of two people
     who say that a device is theirs. `Links` in the newest key settles that for everyone in the
     server.

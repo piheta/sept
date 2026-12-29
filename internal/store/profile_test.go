@@ -48,7 +48,7 @@ func TestOwnProfile(t *testing.T) {
 	if n := count(t, s); n != 0 {
 		t.Fatalf("an empty profile wrote %d entries", n)
 	}
-	for _, err := range []error{s.SetPicture(PartPicture, data, nil), s.SetAbout("  hello\nthere ")} {
+	for _, err := range []error{s.SetPicture(PartPicture, Entry{Data: data}), s.SetAbout("  hello\nthere ")} {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestOwnProfile(t *testing.T) {
 		t.Fatalf("text was served as a picture: %q %v", got, err)
 	}
 
-	if err := s.SetPicture(PartPicture, nil, nil); err != nil {
+	if err := s.SetPicture(PartPicture, Entry{}); err != nil {
 		t.Fatal(err)
 	}
 	show()
@@ -87,13 +87,13 @@ func TestOwnProfile(t *testing.T) {
 
 	for name, err := range map[string]error{
 		"too long":     s.SetAbout(strings.Repeat("ø", MaxAbout+1)),
-		"unknown part": s.SetPicture(PartAbout, data, nil),
-		"not a JPEG":   s.SetPicture(PartPicture, []byte("<svg/>"), nil),
-		"too wide":     s.SetPicture(PartPicture, picture(t, maxPictureSide+1, 1), nil),
-		"too heavy":    s.SetPicture(PartPicture, append(bytes.Clone(data), make([]byte, MaxPicture)...), nil),
-		"a GIF alone":  s.SetPicture(PartPicture, nil, gifFile("a.gif", 1)),
-		"a huge GIF":   s.SetPicture(PartPicture, data, gifFile("a.gif", MaxMoving+1)),
-		"not a GIF":    s.SetPicture(PartPicture, data, &File{Name: "a", Type: "image/svg+xml", Size: 1, Key: make([]byte, 32), Hashes: make([]byte, 32)}),
+		"unknown part": s.SetPicture(PartAbout, Entry{Data: data}),
+		"not a JPEG":   s.SetPicture(PartPicture, Entry{Data: []byte("<svg/>")}),
+		"too wide":     s.SetPicture(PartPicture, Entry{Data: picture(t, maxPictureSide+1, 1)}),
+		"too heavy":    s.SetPicture(PartPicture, Entry{Data: append(bytes.Clone(data), make([]byte, MaxPicture)...)}),
+		"a GIF alone":  s.SetPicture(PartPicture, Entry{Files: []File{*gifFile("a.gif", 1)}}),
+		"a huge GIF":   s.SetPicture(PartPicture, Entry{Data: data, Files: []File{*gifFile("a.gif", MaxMoving+1)}}),
+		"not a GIF":    s.SetPicture(PartPicture, Entry{Data: data, Files: []File{{Name: "a", Type: "image/svg+xml", Size: 1, Key: make([]byte, 32), Hashes: make([]byte, 32)}}}),
 	} {
 		if err == nil {
 			t.Errorf("%s was accepted", name)
@@ -189,7 +189,7 @@ func TestGIFsFromBeforeUpdating(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := errors.Join(
-		s.SetName("Alice"), s.SetAbout("mine"), s.SetPicture(PartPicture, picture(t, 9, 9), nil),
+		s.SetName("Alice"), s.SetAbout("mine"), s.SetPicture(PartPicture, Entry{Data: picture(t, 9, 9)}),
 		s.AddServer(Server{ID: server, Name: "Test", Node: "localhost", Owner: id.Key(), Secret: []byte("x")}), s.ShowProfile(server),
 	); err != nil {
 		t.Fatal(err)

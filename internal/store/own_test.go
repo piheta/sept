@@ -71,6 +71,29 @@ func TestWhatARemovedDeviceSaid(t *testing.T) {
 	}
 }
 
+// The clock of Ann's phone was an hour ahead when she removed it. What the desk says from then on
+// comes after that, and in order.
+func TestRemovedDeviceWithFastClock(t *testing.T) {
+	desk, phone := newStore(t, "Ann", ""), newStore(t, "Ann", "")
+	link(t, desk, phone)
+	notes := must(desk.Own())(t).Person
+	if err := desk.db.QueryRow(`SELECT id FROM servers WHERE peer = ?`, notes).Scan(&notes); err != nil {
+		t.Fatal(err)
+	}
+	ahead := Entry{Kind: KindPart, Type: "server/a", Text: "phone", Device: phone.id.Key(), SentAt: time.Now().Add(time.Hour).UnixMilli()}
+	if _, _, err := desk.Receive(notes, must(sign(phone.id, notes, ahead))(t)); err != nil {
+		t.Fatal(err)
+	}
+	change(t, desk, identity.Link{Remove: phone.id.Key(), At: ahead.SentAt})
+	want := []string{"server/a", "name", "server/f", "server/c", "server/e", "server/b", "server/d"}
+	for _, name := range want {
+		must(desk.Append(notes, Entry{Kind: KindPart, Type: name, Text: "desk"}))(t)
+	}
+	if types, values, err := desk.Said(); err != nil || !slices.Equal(types, want) || values["server/a"] != "desk" {
+		t.Errorf("it said %q (%q, %v), want %q", types, values, err, want)
+	}
+}
+
 // Ann changed her profile at the desk, which hasn't been in one of her servers since. The phone
 // hears of both, and shows the new one.
 func TestProfileOfAnotherDevice(t *testing.T) {

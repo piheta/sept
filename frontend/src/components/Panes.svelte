@@ -79,7 +79,7 @@
   const otherName = $derived.by(() => {
     const s = other?.server;
     if (!s) return "";
-    return s.peer ? app.nameOf(s.peer, s) : (other?.channel?.name ?? "");
+    return s.peer ? app.nameOf(s.peer, s) : (other?.channel?.name ?? s.name);
   });
 
   const slide = $derived(

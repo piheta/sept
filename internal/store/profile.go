@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -51,6 +52,19 @@ func pictureID(data []byte, moving *File) string {
 		id += "." + moving.ID()
 	}
 	return id
+}
+
+// picture returns what the tables keep of an entry with one, besides the picture itself: its id,
+// and the File of its moving version in JSON.
+func (e Entry) picture() (id string, file []byte) {
+	if len(e.Files) == 0 {
+		return pictureID(e.Data, nil), nil
+	}
+	return pictureID(e.Data, &e.Files[0]), []byte(asJSON(e.Files[0]))
+}
+
+func validShown(e Entry) error {
+	return cmp.Or(validPicture(e.Data), validMoving(e.Data, e.Files))
 }
 
 func validMoving(still []byte, files []File) error {
@@ -121,29 +135,21 @@ func (s *Store) SetAbout(text string) error {
 	return s.setPart(PartAbout, text, nil, nil)
 }
 
-// SetPicture changes our own picture or background, or removes it without data.
-// moving is the GIF it stands for, if any.
-func (s *Store) SetPicture(part string, data []byte, moving *File) error {
+// SetPicture changes our own picture or background to that of an entry, or removes it if that
+// has none.
+func (s *Store) SetPicture(part string, e Entry) error {
 	if part != PartPicture && part != PartBackground {
 		return errors.New("no such picture")
 	}
-	if err := validPicture(data); err != nil {
+	if err := validShown(e); err != nil {
 		return err
 	}
-	if moving != nil {
-		if err := validMoving(data, []File{*moving}); err != nil {
-			return err
-		}
-	}
-	return s.setPart(part, pictureID(data, moving), data, moving)
+	id, file := e.picture()
+	return s.setPart(part, id, e.Data, file)
 }
 
-func (s *Store) setPart(part, value string, data []byte, moving *File) error {
-	file, err := json.Marshal(moving) // "null" without one
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`INSERT INTO own_profile (part, value, data, file) VALUES (?1, ?2, ?3, ?4)
+func (s *Store) setPart(part, value string, data, file []byte) error {
+	_, err := s.db.Exec(`INSERT INTO own_profile (part, value, data, file) VALUES (?1, ?2, ?3, ?4)
 		ON CONFLICT DO UPDATE SET value = ?2, data = ?3, file = ?4`, part, value, data, file)
 	return err
 }
@@ -153,14 +159,18 @@ func (s *Store) setPart(part, value string, data []byte, moving *File) error {
 type Moving struct {
 	Server, ID string
 	File       File
-	Icon       bool // of the server, rather than of a person in it
+	Owned      bool // by the server, rather than by a person in it
 }
 
-// Moving lists the GIFs in all profiles, and in the icons of servers.
+// pictures are the icons and backgrounds that servers have now, and their entries, in SQL.
+const pictures = `servers v JOIN now p ON p.server = v.id AND p.part IN ('icon', 'background')
+	JOIN entries e ON e.server = p.server AND e.id = p.id WHERE p.value <> ''`
+
+// Moving lists the GIFs in all profiles, and in the icons and backgrounds of servers.
 func (s *Store) Moving() ([]Moving, error) {
 	rows, err := s.db.Query(`SELECT '', substr(value, ?1), file, false FROM own_profile WHERE length(value) >= ?1 AND part IN ('picture', 'background')
 		UNION ALL SELECT server, substr(value, ?1), file, false FROM profiles WHERE length(value) >= ?1 AND part IN ('picture', 'background')
-		UNION ALL SELECT server, substr(value, ?1), file, true FROM server_parts WHERE length(value) >= ?1 AND part = 'icon'`, idSize+2)
+		UNION ALL SELECT p.server, substr(p.value, ?1), `+said+`, true FROM `+pictures+` AND length(p.value) >= ?1`, idSize+2)
 	if err != nil {
 		return nil, err
 	}
@@ -169,10 +179,15 @@ func (s *Store) Moving() ([]Moving, error) {
 	for rows.Next() {
 		var m Moving
 		var file []byte
-		if err := rows.Scan(&m.Server, &m.ID, &file, &m.Icon); err != nil {
+		if err := rows.Scan(&m.Server, &m.ID, &file, &m.Owned); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(file, &m.File); err != nil {
+		if !m.Owned {
+			err = json.Unmarshal(file, &m.File)
+		} else if files := filesOf(file); len(files) > 0 {
+			m.File = files[0]
+		}
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -229,19 +244,22 @@ func (s *Store) ShowProfile(server string) error {
 }
 
 // Picture returns the JPEG with the given id, without a part for a moving one, or
-// nil if nobody shows it (any more). It may be a profile's or a server's icon.
+// nil if nobody shows it (any more). It may be a profile's or a server's.
 func (s *Store) Picture(id string) ([]byte, error) {
-	rows, err := s.db.Query(`SELECT data FROM own_profile WHERE part IN ('picture', 'background') AND substr(value, 1, ?2) = ?1
-		UNION ALL SELECT data FROM profiles WHERE part IN ('picture', 'background') AND substr(value, 1, ?2) = ?1
-		UNION ALL SELECT data FROM server_parts WHERE part = 'icon' AND substr(value, 1, ?2) = ?1`, id, idSize)
+	rows, err := s.db.Query(`SELECT data, NULL FROM own_profile WHERE part IN ('picture', 'background') AND substr(value, 1, ?2) = ?1
+		UNION ALL SELECT data, NULL FROM profiles WHERE part IN ('picture', 'background') AND substr(value, 1, ?2) = ?1
+		UNION ALL SELECT NULL, `+said+` FROM `+pictures+` AND substr(p.value, 1, ?2) = ?1`, id, idSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var data []byte
-		if err := rows.Scan(&data); err != nil {
+		var data, entry []byte
+		if err := rows.Scan(&data, &entry); err != nil {
 			return nil, err
+		}
+		if c := (content{}); len(entry) > 0 && json.Unmarshal(entry, &c) == nil {
+			data = c.Data
 		}
 		// The id is made from the picture, so nobody can show theirs under another's.
 		if len(data) > 0 && pictureID(data, nil) == id {

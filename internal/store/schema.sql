@@ -15,8 +15,7 @@ CREATE TABLE IF NOT EXISTS own_profile (
 
 CREATE TABLE IF NOT EXISTS servers (
     id        TEXT PRIMARY KEY, -- room id derived from the secret
-    name      TEXT NOT NULL,
-    name_ord  TEXT NOT NULL DEFAULT '',
+    name      TEXT NOT NULL,            -- from the invite, for as long as parts has none
     node      TEXT NOT NULL,            -- where it is now
     node_ord  TEXT NOT NULL DEFAULT '', -- of the entry that moved it there, if it ever moved
     home      TEXT NOT NULL DEFAULT '', -- where it was before the first of those
@@ -85,17 +84,6 @@ CREATE INDEX IF NOT EXISTS entries_waiting ON entries (server, unsent, at) WHERE
 DROP INDEX IF EXISTS entries_by_time;
 DROP INDEX IF EXISTS entries_unsent;
 
-CREATE TABLE IF NOT EXISTS channels (
-    server   TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
-    id       TEXT NOT NULL,
-    ord      TEXT NOT NULL,
-    name     TEXT NOT NULL,
-    kind     TEXT NOT NULL,
-    created  INTEGER NOT NULL,
-    deleted  INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (server, id)
-) WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS messages (
     arrival INTEGER PRIMARY KEY AUTOINCREMENT, -- local order, used for unread counts
     server  TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
@@ -109,14 +97,13 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_by_time ON messages (server, channel, sent_at, id);
 
--- Edits and deletions (text is NULL). Kept apart from messages because they can
--- arrive before the message they change.
+-- Edits. Kept apart from messages because they can arrive before the message they change.
 CREATE TABLE IF NOT EXISTS revisions (
     server  TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     message TEXT NOT NULL,
     author  TEXT NOT NULL,
     ord     TEXT NOT NULL,
-    text    TEXT,
+    text    TEXT NOT NULL,
     PRIMARY KEY (server, message, author)
 ) WITHOUT ROWID;
 
@@ -144,16 +131,52 @@ CREATE TABLE IF NOT EXISTS profiles (
 );
 CREATE INDEX IF NOT EXISTS profiles_by_person ON profiles (key, part, ord, value);
 
--- What the owner set about a server, like its icon. See parts.go.
-CREATE TABLE IF NOT EXISTS server_parts (
+-- What was said about a server itself: its name, its channels, its roles and more, see parts.go.
+-- All of it stays, as messages go by what held at their date, and as someone can lose the right to
+-- say it. "needs" is that right, or empty if nobody can take it from them. "counts" is 1 or 0, and
+-- goes by the rights that people have now, see weigh in roles.go. It comes early in the key, so that
+-- what doesn't count is never in the way, however much there is.
+CREATE TABLE IF NOT EXISTS parts (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    counts INTEGER NOT NULL,
     part   TEXT NOT NULL,
-    ord    TEXT NOT NULL,
-    value  TEXT NOT NULL,
-    data   BLOB,
-    file   BLOB,
-    PRIMARY KEY (server, part)
-);
+    at     INTEGER NOT NULL,
+    id     TEXT NOT NULL, -- of the entry. The channel of a private chat has none
+    person TEXT NOT NULL,
+    needs  TEXT NOT NULL,
+    value  TEXT NOT NULL, -- empty if there is none any more
+    PRIMARY KEY (server, counts, part, at, id)
+) WITHOUT ROWID;
+
+-- What holds now: the newest of each part that counts.
+DROP VIEW IF EXISTS now;
+CREATE VIEW now AS SELECT * FROM parts p WHERE counts = 1
+    AND NOT EXISTS (SELECT 1 FROM parts n WHERE n.server = p.server AND n.counts = 1 AND n.part = p.part AND (n.at, n.id) > (p.at, p.id));
+
+-- The channels that there are. Later versions may have other kinds, which we can't show.
+DROP VIEW IF EXISTS listed;
+CREATE VIEW listed AS SELECT server, part, substr(part, 9) AS id, value FROM now
+    WHERE part GLOB 'channel/*' AND nullif(value, '') ->> 'kind' IN ('text', 'voice');
+
+-- Those in which not everyone can write, or once couldn't. Dates decide there what counts.
+DROP VIEW IF EXISTS limited;
+CREATE VIEW limited AS SELECT DISTINCT server, substr(part, 9) AS channel FROM parts
+    WHERE counts = 1 AND part GLOB 'channel/*' AND nullif(value, '') ->> 'write' IS NOT NULL;
+
+-- The messages that count. Nobody who may do that has deleted them. And whoever wrote them could do
+-- that at their date: either everyone could in that channel, or they own the server or had one of the
+-- roles in "write".
+DROP VIEW IF EXISTS shown;
+CREATE VIEW shown AS SELECT * FROM messages m
+    WHERE NOT EXISTS (SELECT 1 FROM parts d WHERE d.server = m.server AND d.counts = 1 AND d.part = 'delete/' || m.id)
+    AND NOT EXISTS (
+        SELECT 1 FROM (SELECT nullif(value, '') ->> 'write' AS write FROM parts c WHERE c.server = m.server AND c.counts = 1
+            AND c.part = 'channel/' || m.channel AND c.at <= m.sent_at ORDER BY c.at DESC, c.id DESC LIMIT 1)
+        WHERE write IS NOT NULL AND m.author <> (SELECT owner FROM servers WHERE id = m.server)
+        AND NOT EXISTS (
+            SELECT 1 FROM json_each((SELECT value -> ('$.has."' || m.author || '"') FROM parts r WHERE r.server = m.server AND r.counts = 1
+                AND r.part = 'roles' AND r.at <= m.sent_at ORDER BY r.at DESC, r.id DESC LIMIT 1)) h
+            WHERE h.value IN (SELECT w.value FROM json_each(write) w)));
 
 CREATE TABLE IF NOT EXISTS reads (
     server  TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
@@ -179,8 +202,10 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- Up to 0.8, people could connect to each other without the node, and up to 0.7,
--- left_nodes was what left_rooms is now.
+-- Up to 0.9, parts was these two. Up to 0.8, people could connect to each other without the
+-- node, and up to 0.7, left_nodes was what left_rooms is now.
+DROP TABLE IF EXISTS channels;
+DROP TABLE IF EXISTS server_parts;
 DROP TABLE IF EXISTS addresses;
 DROP TABLE IF EXISTS left_nodes;
 DELETE FROM settings WHERE name = 'direct';
