@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -483,16 +484,16 @@ func TestOddEntries(t *testing.T) {
 		"deep":      `"kind":"text","text":"hi","x":` + deep,
 		"two lists": `"kind":"text","text":"hi","files":"odd","Files":[]`,
 		"bad file":  `"kind":"text","text":"hi","files":[{"size":"big"}],"FILES":null`,
+		"two kinds": `"kind":"text","text":"hi","x":{"kind":"key"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStore(t, "Alice", "")
-			mallory, err := identity.Load(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			odd := handmade(t, mallory, fields)
+			odd := handmade(t, s.id, fields) // from the owner, whose entries can do the most
 			_, _, _ = s.Receive(server, odd) // taken or refused, both are fine
 			add(t, s, Entry{Kind: KindText, Channel: "general", Text: "a reply", Target: odd.ID(server)})
+			if err := s.tx(func(tx *sql.Tx) error { return s.settle(tx, server) }); err != nil {
+				t.Errorf("the tables can't be made again: %v", err)
+			}
 			if _, err := s.Messages(server, "general", "", 100); err != nil {
 				t.Errorf("the channel can't be read: %v", err)
 			}

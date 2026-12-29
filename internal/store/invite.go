@@ -33,7 +33,7 @@ func (s *Store) Invite(server string) (invite.Invite, error) {
 	} else if errors.Is(err, sql.ErrNoRows) {
 		err = nil // it's still where it was created
 	}
-	person, err2 := s.whose(s.db, server, makers[0], v.Key.At, nil)
+	person, err2 := s.whose(s.db, server, makers[0], v.Key.At, nil, nil)
 	list, err3 := listOf(s.db, server, person)
 	if list = list.Shown(makers...); len(list.Links) > 0 {
 		inv.List = &list
@@ -109,7 +109,7 @@ func (s *Store) take(tx *sql.Tx, v Server, list *identity.List) (news bool, err 
 		}
 	}
 	if v.Key.N > 0 { // nobody else can make one
-		by, err := s.whose(tx, v.ID, v.Key.Maker(v.Owner), v.Key.At, nil)
+		by, err := s.whose(tx, v.ID, v.Key.Maker(v.Owner), v.Key.At, nil, nil)
 		if err != nil || by == "" || v.Peer == "" && by != v.Owner {
 			return false, cmp.Or(err, invite.ErrInvalid)
 		}

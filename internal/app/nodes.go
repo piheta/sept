@@ -240,9 +240,13 @@ func (a *App) follow(s *server) {
 			a.cleanUp(s.ID)
 		}
 	}
+	read := s.caughtUp
 	a.away(s)
 	old := s.link
 	s.Server, s.keys = now, keys
+	if !read {
+		a.missed(s) // the old room may have had more, and whoever left it could be gone before the new one has that
+	}
 	s.link = a.linkTo(a.addressFor(now))
 	a.release(old)
 	a.enter(s)

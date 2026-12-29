@@ -43,11 +43,18 @@ func level(server string, a, b *testApp) bool {
 	return bytes.Equal(must(a.store.Digest(server))(a.t), must(b.store.Digest(server))(b.t))
 }
 
+// ready tells whether someone's app has compared a server with somebody. Whoever that is could be gone
+// before they answer, and then the next one is only asked two minutes later.
+func (a *testApp) ready(server string) (yes bool) {
+	a.locked(func() { yes = a.servers[server].ready() == nil })
+	return yes
+}
+
 // newKey gives a server a new key, which someone who was removed before doesn't get
 // either.
 func (a *testApp) newKey(server string, without ...*testApp) {
 	a.t.Helper()
-	eventually(a.t, "connected", func() bool { return a.state(server).Online })
+	eventually(a.t, "ready", func() bool { return a.ready(server) })
 	var keys []string
 	for _, m := range a.state(server).Removed {
 		keys = append(keys, m.Key)
@@ -488,7 +495,8 @@ func TestWritingDuringRemoval(t *testing.T) {
 	if got := bob.texts(server); !slices.Equal(got, []string{"in time"}) {
 		t.Errorf("Bob keeps %q", got)
 	}
-	if !bob.saw(func(e any) bool { m, ok := e.(MessagesEvent); return ok && m.Channel == bob.general(server) }) {
+	general := bob.general(server)
+	if !bob.saw(func(e any) bool { m, ok := e.(MessagesEvent); return ok && m.Channel == general }) {
 		t.Error("the page still shows it")
 	}
 }

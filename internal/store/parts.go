@@ -18,7 +18,7 @@ const (
 	PartOrder   = "order"    // the order of the channels
 	PartPin     = "pin/"     // and the id of a message, which is on the server's page unless it's Off
 	PartRoles   = "roles"    // see Roles
-	PartKeep    = "keep"     // see Store.keep
+	partKeep    = "keep/"    // and the type of a list that takes a right, from entries of kind "keep", see keep.go
 )
 
 // MaxChannels is how many channels an order can list.
@@ -34,13 +34,8 @@ func validPart(e Entry) error {
 		return validIDs(e.Order, MaxChannels)
 	case PartRoles:
 		return e.Roles.validate()
-	case PartKeep:
-		if len(e.Keep) == 0 {
-			return errors.New("nothing to keep")
-		}
-		return validIDs(e.Keep, maxKeep)
 	}
-	for _, other := range []string{partName, partChannel, partDelete} {
+	for _, other := range []string{partName, partChannel, partDelete, partKeep} {
 		if e.Type == other || strings.HasSuffix(other, "/") && strings.HasPrefix(e.Type, other) {
 			return errors.New("bad part") // that takes an entry of another kind
 		}
@@ -89,12 +84,16 @@ func (e Entry) part() (part, value, needs string) {
 			value, needs = asJSON(e.Order), CanChannels
 		case part == PartRoles:
 			value, needs = asJSON(e.Roles), onlyOwner
-		case part == PartKeep:
-			value, needs = asJSON(e.Keep), onlyOwner
 		case !strings.HasPrefix(part, PartPin): // what our devices tell each other, or something of a later version
 			value, needs = e.Text, onlyOwner
 		case !e.Off:
 			value = "on"
+		}
+	case KindKeep:
+		if e.Type == keepRoles {
+			part, needs = partKeep+e.Type, onlyOwner
+		} else if strings.HasPrefix(e.Type, keepChannel) {
+			part, needs = partKeep+e.Type, CanChannels
 		}
 	}
 	return part, value, needs
@@ -111,6 +110,9 @@ func asJSON(v any) string {
 // themselves. Whether the rest counts is up to weigh.
 func (s *Store) applyPart(tx *sql.Tx, server string, e Entry) error {
 	part, value, needs := e.part()
+	if part == "" { // a list that takes no right
+		return nil
+	}
 	_, err := tx.Exec(`INSERT INTO parts (server, counts, part, at, id, person, needs, value)
 		SELECT ?1, needs = '', ?2, ?3, ?4, ?5, needs, ?7 FROM (SELECT iif(?5 = iif(peer = ?8, peer, owner)
 			OR ?2 GLOB 'delete/*' AND EXISTS (SELECT 1 FROM messages WHERE server = ?1 AND id = substr(?2, 8) AND author = ?5), '', ?6) AS needs

@@ -81,6 +81,7 @@ type server struct {
 	fetch    *fetch            // what we are getting from another member, if anything
 	present  map[string]string // which other devices are on the node, by session. See person
 	calls    []proto.Call
+	met      bool            // someone had nothing that we lack, so we know who is in there
 	fresh    bool            // a chat that we only just heard of
 	early    []invite.Invite // to chats, from people we don't know yet, see answer
 	told     map[string]bool // what we said about it since we started, see reachOut and shareNews
@@ -257,6 +258,9 @@ func (a *App) enter(s *server) {
 	if found := s.link.storage; found != "" && s.Storage != found {
 		if s.Storage != store.Before+found {
 			s.Cursor = 0
+			if s.Storage != "" && !strings.HasPrefix(s.Storage, store.Before) {
+				a.missed(s) // the node lost what it had for us
+			}
 		} else if err := a.store.LacksNothing(s.ID); err != nil {
 			slog.Error("enter after moving", "error", err)
 		}
@@ -524,6 +528,11 @@ func (a *App) CreateServer(name string) (string, error) {
 			return "", err
 		}
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.servers[id]; s != nil {
+		a.whole(s) // nobody has anything else
+	}
 	return id, nil
 }
 
@@ -630,7 +639,7 @@ func (a *App) SaveChannel(server, id, name, kind string, write []string) (string
 	} else if _, err := a.channel(server, id); err != nil {
 		return "", err
 	}
-	return id, a.write(server, store.Entry{Kind: store.KindChannel, Channel: id, Name: name, Type: kind, Write: write}, "")
+	return id, a.write(server, store.Entry{Kind: store.KindChannel, Channel: id, Name: name, Type: kind, Write: write}, id)
 }
 
 func (a *App) DeleteChannel(server, id string) error {
@@ -810,6 +819,9 @@ func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *se
 // writeLocked is writeAnd for those that hold a.mu already.
 func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s *server)) error {
 	s, err := a.joined(id)
+	if err == nil && (e.Write != nil || e.Roles != nil) { // which our app also lists something for
+		err = s.ready()
+	}
 	if err != nil {
 		return err
 	}

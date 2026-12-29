@@ -106,8 +106,8 @@ func TestRoleTaken(t *testing.T) {
 	forges := func(s *Store, at time.Time, entries ...Entry) { // with an app that was changed
 		t.Helper()
 		var ids []string
-		for i, e := range append(entries, Entry{Kind: KindPart, Type: PartKeep}) {
-			if e.Type == PartKeep {
+		for i, e := range append(entries, Entry{Kind: KindKeep, Type: keepRoles}) {
+			if e.Kind == KindKeep {
 				e.Keep = ids // all of that
 			}
 			signed := signedAt(t, s.id, at.Add(time.Duration(i)*time.Millisecond), e)
@@ -200,7 +200,8 @@ func TestRolesOnTwoDevices(t *testing.T) {
 	same(t, who, all, "Test: ", "# general []", "# one []", "# two []", "Admin can [page channels delete]", "Dave has [admin]")
 }
 
-// Who can write in a channel goes by the date of a message.
+// Who can write in a channel goes by the rights that people have now. What is there when someone
+// limits that stays.
 func TestWhoCanWrite(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob, dave := newStore(t, "Bob", alice.Me()), newStore(t, "Dave", alice.Me())
@@ -242,11 +243,11 @@ func TestWhoCanWrite(t *testing.T) {
 			t.Fatalf("there is %q, want %q", got, want)
 		}
 		same(t, who, all, look(t, dave, who)...)
-		if c := must(alice.Channels(server))(t); c[0].Unread != len(want)-3 { // those after hers
+		if c := must(alice.Channels(server))(t); c[0].Unread != len(want)-1-slices.Index(want, "Alice 3") { // those after hers
 			t.Errorf("%d of %q are unread", c[0].Unread, want)
 		}
-		if found := must(alice.Search(server, "no", 10))(t); len(found) > 0 {
-			t.Errorf("she finds %q", found[0].Text)
+		if found := must(alice.Search(server, "no", 10))(t); len(found) != strings.Count(strings.Join(want, "|"), " no") {
+			t.Errorf("she finds %+v", found)
 		}
 	}
 	does(alice, textChannel("general"))
@@ -265,20 +266,56 @@ func TestWhoCanWrite(t *testing.T) {
 	cant(bob)
 	texts("Dave 1", "Bob 2", "Alice 3")
 
-	// Someone else may write, and what wasn't allowed doesn't come back.
+	// Someone else may write. What he said before that shows up as well, as he could say it again.
 	gives(dave, "admin")
 	does(alice, writable("general", "crew", "admin"))
 	does(dave, text("Dave", "4"))
-	texts("Dave 1", "Bob 2", "Alice 3", "Dave 4")
+	texts("Dave 1", "Dave no", "Bob 2", "Alice 3", "Dave 4")
 
 	// An admin changes who can. That stays without the role, as everything else.
 	does(dave, writable("general"))
 	cant(dave)
 	gives(dave)
-	texts("Dave 1", "Bob 2", "Alice 3", "Dave 4")
+	texts("Dave 1", "Dave no", "Bob 2", "Alice 3", "Dave 4")
+
+	// Now he can't list what he writes any more, not even if his list is on one of hers.
+	no := signedAt(t, dave.id, time.Now(), text("Dave", "no"))
+	list := signedAt(t, dave.id, time.Now(), Entry{Kind: KindKeep, Type: keepChannel + "general", Keep: []string{no.ID(server)}})
+	for _, s := range all {
+		receive(t, s, no, list)
+	}
+	does(alice, Entry{Kind: KindKeep, Type: keepRoles, Keep: []string{list.ID(server)}})
+	texts("Dave 1", "Dave no", "Bob 2", "Alice 3", "Dave 4")
 	does(alice, textChannel("general"))
 	does(dave, text("Dave", "5"))
-	texts("Dave 1", "Bob 2", "Alice 3", "Dave 4", "Dave 5")
+	texts("Dave 1", "Dave no", "Bob 2", "Alice 3", "Bob no", "Dave 4", "Dave no", "Dave no", "Dave 5")
+}
+
+// Dave may change channels. With an old date his app says who can write in one, and doesn't list what is there.
+// That hides Bob's message, and Bob can't list it himself. But it's only until someone opens the channel again.
+func TestOldRule(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob, dave := newStore(t, "Bob", alice.Me()), newStore(t, "Dave", alice.Me())
+	who, all := map[string]string{alice.Me(): "Alice", bob.Me(): "Bob", dave.Me(): "Dave"}, []*Store{alice, bob, dave}
+	add(t, alice, textChannel("general"))
+	give(t, alice, dave.Me(), "admin")
+	early := time.Now()
+	time.Sleep(3 * time.Millisecond)
+	hello := add(t, bob, text("Bob", "hello"))
+	hear(t, alice, all...)
+	hear(t, bob, all...)
+	limits := signedAt(t, dave.id, early.Add(time.Millisecond), writable("general", "admin"))
+	lists := signedAt(t, bob.id, time.Now(), Entry{Kind: KindKeep, Type: keepChannel + "general", Keep: []string{hello.ID(server)}})
+	for _, s := range all {
+		receive(t, s, limits, lists)
+	}
+	const admin, has = "Admin can [page channels delete]", "Dave has [admin]"
+	same(t, who, all, "Test: ", "# general [admin]", admin, has)
+	give(t, alice, dave.Me())
+	add(t, alice, textChannel("general"))
+	add(t, alice, writable("general"))
+	hear(t, alice, all...)
+	same(t, who, all, "Test: ", "# general []", admin, "Dave has []", "Bob: hello")
 }
 
 // An app doesn't write what wouldn't count, such as when someone just lost a role.
@@ -382,8 +419,7 @@ func TestOwnersClockIsBehind(t *testing.T) {
 }
 
 // Bob's message has a date from tomorrow, so it comes last until then. Everyone else still writes
-// today, whatever Alice changes. But who can write goes by the date. So if she changes that where his
-// message is, it comes after that, and so does what they write there.
+// today, whatever Alice changes.
 func TestMessageFromTomorrow(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob, dave := newStore(t, "Bob", alice.Me()), newStore(t, "Dave", alice.Me())
@@ -422,10 +458,10 @@ func TestMessageFromTomorrow(t *testing.T) {
 	give(t, alice, dave.Me(), "admin")
 	today("general", "news", "other")
 	add(t, alice, writable("general", "admin"))
-	today("news", "other")
+	today("general", "news", "other")
 	give(t, alice, dave.Me(), "admin", "crew")
-	today("other")
-	if m := page(t, dave); len(m) != 7 || m[2].Text != "first" {
+	today("general", "news", "other")
+	if m := page(t, dave); len(m) != 7 || m[6].Text != "first" {
 		t.Errorf("Dave sees %+v", m)
 	}
 }
@@ -544,7 +580,7 @@ func TestManyParts(t *testing.T) {
 func TestManyKept(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob := newStore(t, "Bob", alice.Me())
-	kept := Entry{Kind: KindPart, Type: PartKeep}
+	kept := Entry{Kind: KindKeep, Type: keepRoles}
 	for i := range maxKeep {
 		kept.Keep = append(kept.Keep, strconv.Itoa(i))
 	}
@@ -582,13 +618,15 @@ func TestRoleValidation(t *testing.T) {
 		}
 	}
 	for name, e := range map[string]Entry{
-		"nothing to keep":  {Kind: KindPart, Type: PartKeep},
-		"too much to keep": {Kind: KindPart, Type: PartKeep, Keep: slices.Repeat([]string{"x"}, maxKeep+1)},
+		"too much to keep": {Kind: KindKeep, Type: keepRoles, Keep: slices.Repeat([]string{"x"}, maxKeep+1)},
 		"too many writers": writable("general", slices.Repeat([]string{"x"}, MaxRoles+1)...),
 	} {
 		if _, err := alice.Append(server, e); err == nil {
 			t.Error("accepted: " + name)
 		}
+	}
+	if _, _, err := alice.Receive(server, signedAt(t, alice.id, time.Now(), Entry{Kind: KindKeep, Type: keepRoles, Text: "x"})); err == nil {
+		t.Error("accepted: a list with content, which can be dropped")
 	}
 	// What a later version adds stays when the owner changes something else.
 	mods := Role{ID: "mods", Name: "Mods", Colour: "mauve", Can: []string{"fly"}}

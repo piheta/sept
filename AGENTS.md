@@ -124,17 +124,29 @@ released, and what to keep in mind while doing it.
     that it `needs`. What holds now is the view `now`: the newest of each part that `counts`.
     That is early in the table's key. So queries ask for `counts = 1`, and what doesn't count is
     never in the way.
-  - What someone changes for everyone counts by what they may do now, as they could choose its
-    date. So before the owner changes roles, their app names what others did with theirs, in
-    `keep` entries. `weigh` works out what counts.
-  - Who can write in a channel goes by the date of the message, or old ones would disappear.
-    Whatever shows messages reads the view `shown`, which has the ones that count.
+  - What someone changes for everyone counts by what they may do now, and so does what they write in a
+    channel. What stays once they may not is on a list, see below. `weigh` works out what counts of
+    the changes. Whatever shows messages reads the view `shown`, which has those that count.
   - What we change gets a date after what counts there about the same (`date`). So the owner can
-    always change it back, whatever the clocks of others say. Roles, and who can write, also come
-    after messages, but only where not everyone can write. Otherwise one clock that is ahead
-    would move everyone's dates.
+    always change it back, whatever the clocks of others say.
   - What doesn't count is refused if we write it (`counts`), and no news if others did. So the
     app needs no checks of its own. The page only leaves out what someone can't do.
+- **What stays** (`internal/store/keep.go`). The date of an entry is what its device says. So it can't
+  tell what someone did before they lost a role, or were removed, from what they sign after that. An
+  app only refuses what is more than a day ahead. Whoever ends someone's say has their app list what
+  stays, in `keep` entries:
+  - Before the owner changes roles, that's what others did with theirs. Before someone changes who
+    can write in a channel, it's the messages there.
+  - Once a device is out, it's what that wrote, and once the owner removed a person, what they wrote.
+    When that list is complete, nothing else of theirs counts. Until then the rest goes by the date.
+  - No list is on another one. So those of a stolen device end with the one about it. Whoever makes that
+    one first lists again what counts by then, so that nothing else changes.
+  - What an app doesn't have by then is gone for everyone. So it only makes a list about a device or
+    a person if it lacks nothing (`server.whole`): it compared with someone, and since then it was
+    never away for longer than nodes keep things. On a new device that takes a week, or another one
+    of ours, as whoever it meets first could lie (`agreed`). Before it met anyone, it changes no
+    roles or keys, and not who can write (`ready`).
+  - In their own name, someone can still date back what they say, or up to a day ahead.
 - **A server's page** (`ServerPage.svelte`) has what everyone can add to:
   - A pin is a `part` entry with the message's id in its name. The last one to pin the message
     or take it off counts.

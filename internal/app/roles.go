@@ -65,17 +65,13 @@ func (a *App) ArrangeRoles(server string, order []string) error {
 	})
 }
 
-// changeRoles has change do that, and tells everyone unless nothing is different. It takes a
-// connection, as our app also names what others did with their roles until now, see store.keep.
+// changeRoles has change do that, and tells everyone unless nothing is different.
 func (a *App) changeRoles(server string, change func(*store.Roles) error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, err := a.server(server)
 	if err != nil {
 		return err
-	}
-	if !s.caughtUp {
-		return errors.New("not connected to this server's node")
 	}
 	before, err := a.store.Roles(server)
 	roles, err2 := a.store.Roles(server)

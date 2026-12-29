@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -22,7 +23,7 @@ import (
 // node no longer has:
 //
 //	A to B: Digest, a summary of everything A has
-//	B to A: IDs, what B has in the Buckets where the two differ
+//	B to A: IDs, what B has in the Buckets where the two differ, and whether that is All of it
 //	A to B: IDs, what B turns out to lack there
 //
 // Each then asks the other for the entries it lacks, one Want at a time.
@@ -42,6 +43,9 @@ const (
 )
 
 var resyncEvery = 2 * time.Minute
+
+// newFor is how long a device is new in a server, see agreed.
+var newFor = 7 * 24 * time.Hour
 
 // profile is how the others in a room know who we are: the node only passes it on, sealed
 // for them. Key is this device, and signs it.
@@ -65,8 +69,11 @@ type packet struct {
 	Digest  []byte   `json:"digest,omitempty"`
 	Buckets []byte   `json:"buckets,omitempty"`
 	IDs     []string `json:"ids,omitempty"`
-	Want    []string `json:"want,omitempty"`
-	Typing  string   `json:"typing,omitempty"`
+	All     bool     `json:"all,omitempty"`
+	// Whole says, next to a Digest or All, that whoever sends this lacks nothing, see agreed.
+	Whole  bool     `json:"whole,omitempty"`
+	Want   []string `json:"want,omitempty"`
+	Typing string   `json:"typing,omitempty"`
 	// Knock tells someone about a private chat, see chats.go.
 	Knock *chatKnock `json:"knock,omitempty"`
 }
@@ -75,6 +82,8 @@ type packet struct {
 type fetch struct {
 	from   string // their session
 	ids    []string
+	all    bool // they have nothing else that we lack
+	whole  bool // and nobody else does either, as far as they know
 	gained bool
 	asked  time.Time
 }
@@ -274,6 +283,9 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 	}
 	if d.Done && !s.caughtUp {
 		s.caughtUp, s.fresh = true, false
+		if s.whole() {
+			a.whole(s)
+		}
 		a.introduce(s) // only now do we know what is already there
 		a.renewSoon()
 		a.sharePictures(s)
@@ -368,11 +380,11 @@ func (a *App) onNode(s *server, key string) bool {
 // with someone before, so one is enough. But if someone brings the history of a chat,
 // all devices of the other person may lack that.
 func (a *App) compare(s *server) {
-	if s.fetch != nil && time.Since(s.fetch.asked) < giveUp {
+	if s.fetch != nil && time.Since(s.fetch.asked) < giveUp && a.person(s, s.fetch.from) != "" {
 		return
 	}
 	s.fetch = nil
-	sessions := slices.Collect(maps.Keys(s.present))
+	sessions := slices.Concat(slices.Collect(maps.Values(a.people(s)))...) // others have no say
 	if !s.caughtUp || len(sessions) == 0 {
 		return
 	}
@@ -385,18 +397,18 @@ func (a *App) compare(s *server) {
 	if s.Peer != "" {
 		to = ""
 	}
-	a.relay(s, to, packet{Digest: digest})
+	a.relay(s, to, packet{Digest: digest, Whole: s.whole()})
 }
 
 // compared answers a digest with what we have where it differs from ours.
-func (a *App) compared(s *server, from string, digest []byte) error {
+func (a *App) compared(s *server, from string, asks packet) error {
 	ours, err := a.store.Digest(s.ID)
-	if err != nil || len(digest) != len(ours) {
+	if err != nil || len(asks.Digest) != len(ours) {
 		return err
 	}
-	differing := store.Differing(ours, digest)
+	differing := store.Differing(ours, asks.Digest)
 	if len(differing) == 0 {
-		return nil
+		a.agreed(s, a.person(s, from), asks.Whole) // both of us know now
 	}
 	lists, err := a.store.IDs(s.ID, differing)
 	if err != nil {
@@ -412,6 +424,7 @@ func (a *App) compared(s *server, from string, digest []byte) error {
 		}
 		p.Buckets, p.IDs = append(p.Buckets, b), append(p.IDs, lists[b]...)
 	}
+	p.All, p.Whole = len(p.Buckets) == len(differing), s.whole()
 	a.relay(s, from, p)
 	return nil
 }
@@ -447,7 +460,7 @@ func (a *App) listed(s *server, from string, p packet) error {
 	if err != nil {
 		return err
 	}
-	s.fetch = &fetch{from: from, ids: lacking}
+	s.fetch = &fetch{from: from, ids: lacking, all: p.All, whole: p.Whole}
 	a.want(s)
 	return nil
 }
@@ -463,6 +476,78 @@ func (a *App) want(s *server) {
 	s.fetch = nil
 	if f.gained {
 		a.compare(s) // there may be more than one comparison covers
+	} else if f.all {
+		a.agreed(s, a.person(s, f.from), f.whole)
+	}
+}
+
+// agreed is for when someone has nothing that we lack. That could be a lie. So a device that is new goes
+// by another one of ours, or waits for a week, in which it asks many others. whole is whether they say that
+// they lack nothing: two new devices of ours can lack the same. In our notes there is nobody else to ask.
+func (a *App) agreed(s *server, who string, whole bool) {
+	if who == "" || who == a.store.Me() && !whole && s.Whole == 0 && s.Peer != who {
+		return // they have no say here, see person, or don't know either
+	}
+	if !s.met {
+		s.met = true
+		a.renewSoon() // that waited for it
+	}
+	if !s.wasWhole(24*time.Hour) && (who == a.store.Me() || time.Since(time.UnixMilli(s.Joined)) > newFor) {
+		a.whole(s)
+	}
+}
+
+// ready tells why we can't change something yet for which our app also says who is in a server, or what
+// stays there. A device that hasn't met anyone would leave out all that it hasn't heard of.
+func (s *server) ready() error {
+	if !s.caughtUp {
+		return errors.New("not connected to this server's node")
+	} else if s.Peer == "" && s.Whole == 0 && !s.met {
+		return errors.New("this device is new here. Try again when someone else is online")
+	}
+	return nil
+}
+
+// missed is for when the node may not have all that others wrote while we were away. That is as if we had
+// been away for longer than it keeps things.
+func (a *App) missed(s *server) {
+	a.setWhole(s, min(s.Whole, time.Now().Add(-store.KeepFor).UnixMilli()))
+}
+
+// whole tells whether we have everything of a server that others have. What they wrote while we were away
+// waits on the node for a month.
+func (s *server) whole() bool { return s.caughtUp && s.wasWhole(store.KeepFor) }
+
+// wasWhole tells whether we had everything not longer ago than that. A date that is ahead says nothing:
+// our clock was wrong then.
+func (s *server) wasWhole(ago time.Duration) bool {
+	since := time.Since(time.UnixMilli(s.Whole))
+	return since > -time.Minute && since < ago
+}
+
+func (a *App) whole(s *server) {
+	a.setWhole(s, time.Now().UnixMilli())
+	a.keep(s)
+}
+
+func (a *App) setWhole(s *server, at int64) {
+	s.Whole = at
+	if err := a.store.SetWhole(s.ID, at); err != nil {
+		slog.Error("save whether we have everything", "error", err)
+	}
+}
+
+// keep lists what stays of the devices and people who are out, as far as that's up to us.
+func (a *App) keep(s *server) {
+	if !s.whole() {
+		return
+	}
+	news, err := a.store.Keep(s.ID)
+	if err != nil {
+		slog.Error("list what stays", "server", s.Name, "error", err)
+	} else if news {
+		a.recount(s)
+		a.flush(s)
 	}
 }
 
@@ -604,9 +689,9 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 		a.emit(EventTyping, TypingEvent{Server: s.ID, Channel: p.Typing, Key: key})
 	}
 	if p.Digest != nil {
-		err = a.compared(s, from, p.Digest)
+		err = a.compared(s, from, p)
 	}
-	if err == nil && (len(p.Buckets) > 0 || len(p.IDs) > 0) {
+	if err == nil && (p.All || len(p.Buckets) > 0 || len(p.IDs) > 0) {
 		err = a.listed(s, from, p)
 	}
 	if err == nil && len(p.Want) > 0 {
@@ -681,7 +766,7 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 		switch e.Kind {
 		case store.KindNode, store.KindKey:
 			moves = true
-		case store.KindChannel:
+		case store.KindChannel, store.KindKeep:
 			rules = true
 		case store.KindText:
 			refresh(e.Channel)
@@ -703,9 +788,7 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 		case store.KindProfile, store.KindPart:
 			a.tidy() // it may have replaced a GIF
 			ours = ours || e.Kind == store.KindPart && a.notes(s)
-			if e.Roles != nil || len(e.Keep) > 0 {
-				rules = true
-			}
+			rules = rules || e.Roles != nil
 		}
 	}
 	for _, id := range deleted {

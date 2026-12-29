@@ -18,9 +18,9 @@ import (
 // quickly has apps do without waiting what would take a test too long. That isn't for resync: whatever
 // only works with that takes people two minutes, and a test should notice.
 func quickly(t *testing.T) {
-	settled, renew, tell := identity.Settled, renewWithin, tellEvery
-	identity.Settled, renewWithin, tellEvery = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}
-	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery = settled, renew, tell })
+	settled, renew, tell, week := identity.Settled, renewWithin, tellEvery, newFor
+	identity.Settled, renewWithin, tellEvery, newFor = 0, 50*time.Millisecond, [2]time.Duration{time.Second, time.Second}, 0
+	t.Cleanup(func() { identity.Settled, renewWithin, tellEvery, newFor = settled, renew, tell, week })
 }
 
 // removes takes b off the list of a's devices. The app that b has is a thief's, and goes on as if

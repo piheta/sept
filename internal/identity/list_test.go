@@ -562,6 +562,9 @@ func TestNewDeviceWaits(t *testing.T) {
 	}
 	friend.Merge(phone.list.Links)
 	expect(t, "she noticed", friend, desk, phone)
+	if !friend.Early(List{Links: []Link{phone.Change(phone.list, Link{At: now + 100*hour, Remove: phone.Key()})}}) {
+		t.Error("the phone can stay until a day that it chose")
+	}
 
 	// A device can always remove itself.
 	desk.hears(phone)

@@ -272,7 +272,9 @@ func (a *App) RemoveDevices(keys []string) error {
 	// The new keys and what they are for go out together. Otherwise another device of ours could
 	// make some as well, before it hears of these.
 	for _, s := range a.servers {
+		a.keep(s) // first, as it sends what is there
 		a.introduce(s)
+		a.compare(s) // the one that we asked last may just have been removed
 	}
 	a.renew()
 	_, now, err := a.store.Said()

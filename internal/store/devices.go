@@ -211,22 +211,32 @@ func disputed(db querier, server string) (out []identity.List, err error) {
 }
 
 // whose tells in SQL whose the entry e is: the person's that the device belongs to. But it
-// is nobody's, and doesn't count, if the device or the person had been removed by then, if we
-// were, or if it's in a private chat of two others. What a removed device told our others in
-// our notes doesn't count at all: they do what it says, and whoever has it can choose the
-// date. @me is who we are.
-const whose = `(SELECT iif(
-	EXISTS (SELECT 1 FROM devices d JOIN servers v ON v.id = d.server WHERE d.server = e.server AND d.key = e.author
-		AND (d.until < e.at OR d.until IS NOT NULL AND v.peer = @me AND instr(e.body, CAST('"kind":"part"' AS BLOB))))
-	OR EXISTS (SELECT 1 FROM members m WHERE m.server = e.server
-		AND (m.key = p.person AND m.until < e.at OR m.key = @me AND m.until IS NOT NULL))
-	OR EXISTS (SELECT 1 FROM servers v WHERE v.id = e.server AND v.peer <> '' AND p.person NOT IN (v.peer, @me)), '', p.person)
-	FROM (SELECT coalesce((SELECT d.person FROM devices d WHERE d.server = e.server AND d.key = e.author), e.author) AS person) p)`
+// is nobody's, and doesn't count, if the device or the person is out, and neither they nor the owner
+// have listed it, see keep.go. Nor if we are out, or if it's in a private chat of two others. What a
+// removed device told our others in our notes doesn't count at all: they do what it says. @me is who
+// we are.
+const whose = `(SELECT iif(` + over + `
+		AND NOT EXISTS (SELECT 1 FROM kept k WHERE k.server = v.id AND k.id = e.id AND k.who IN (v.owner, ` + person + `) AND NOT ` + isKeep + `)
+	OR d.until IS NOT NULL AND v.peer = @me AND instr(e.body, CAST('"kind":"part"' AS BLOB))
+	OR v.peer <> '' AND ` + person + ` NOT IN (v.peer, @me)
+	OR EXISTS (SELECT 1 FROM members WHERE server = v.id AND key = @me AND until IS NOT NULL), '', ` + person + `)
+	FROM servers v LEFT JOIN devices d ON d.server = v.id AND d.key = e.author LEFT JOIN members m ON m.server = v.id AND m.key = ` + person + `
+	WHERE v.id = e.server)`
 
-// whose does that for something that isn't in the database. It has no body if it's no entry.
-func (s *Store) whose(db querier, server, device string, at int64, body []byte) (person string, err error) {
-	err = db.QueryRow(`SELECT `+whose+` FROM (SELECT @server AS server, @device AS author, @at AS at, @body AS body) e`,
-		sql.Named("server", server), sql.Named("device", device), sql.Named("at", at), sql.Named("body", body), sql.Named("me", s.Me())).Scan(&person)
+const person = `coalesce(d.person, e.author)`
+
+// whose does that for something that isn't in the database. The last two are nil if it's no entry.
+// Everything that comes in goes through this, so it's prepared once.
+func (s *Store) whose(db querier, server, device string, at int64, id any, body []byte) (person string, err error) {
+	stmt, err := s.db.stmt(`SELECT ` + whose + ` FROM (SELECT @server AS server, @device AS author, @at AS at, @id AS id, @body AS body) e`)
+	if err != nil {
+		return "", err
+	}
+	if tx, ok := db.(*sql.Tx); ok {
+		stmt = tx.Stmt(stmt)
+	}
+	err = stmt.QueryRow(sql.Named("server", server), sql.Named("device", device), sql.Named("at", at), sql.Named("id", id), sql.Named("body", body),
+		sql.Named("me", s.Me())).Scan(&person)
 	return person, err
 }
 
@@ -244,6 +254,15 @@ func (s *Store) Person(server, device string) (person string, err error) {
 func (s *Store) settle(tx *sql.Tx, server string, heard ...identity.List) error {
 	args := []any{sql.Named("server", server), sql.Named("me", s.Me())}
 	changed := false
+	again := func(which string) (news bool, err error) {
+		res, err := tx.Exec(`UPDATE entries AS e SET person = `+whose+` WHERE server = @server AND `+which+` AND person <> `+whose, args...)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		changed = changed || n > 0
+		return n > 0, err
+	}
 	// A key names links, and those decide which key counts. Someone who means harm could have
 	// that go round in circles, in a server of their own.
 	for range 3 {
@@ -255,15 +274,18 @@ func (s *Store) settle(tx *sql.Tx, server string, heard ...identity.List) error 
 			AND key IN (SELECT key FROM devices WHERE server = @server AND person <> key)`, args...); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE entries AS e SET person = `+whose+` WHERE server = @server AND person <> `+whose, args...)
+		// Lists of what stays decide about each other, and then about the rest. So they come first, until nothing
+		// changes. That ends, as none can decide about one that decides about it, see the view closed.
+		news, err := true, error(nil)
+		for news && err == nil {
+			news, err = again(isKeep)
+		}
+		if err == nil {
+			_, err = again(`TRUE`)
+		}
 		if err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		changed = changed || n > 0
 		rekeyed := false
 		if err := each(tx, server, isKey, func(e Entry) error {
 			counts, err := s.rekey(tx, server, e)

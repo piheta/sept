@@ -12,9 +12,8 @@ import (
 )
 
 // Roles let people do more in a server than write. What someone changes for everyone counts while
-// they may do that: it can't go by the date, as they choose it. So before the owner changes roles,
-// their app names what others did with theirs until then, see keep. Who could write in a channel
-// does go by the date of the message, or old ones would vanish.
+// they may do that. So before the owner changes roles, their app lists what others did with theirs
+// until then, see keep.go.
 
 // Roles are all of a server, and who has which. Each change by the owner has all of it, and the
 // newest counts. The first role that someone has in the list gives their name its colour.
@@ -39,10 +38,7 @@ const (
 	onlyOwner   = "owner"
 )
 
-const (
-	MaxRoles = 50
-	maxKeep  = 4500 // as many as an entry has room for
-)
+const MaxRoles = 50
 
 // Admin is there in every server until its owner changes something about roles.
 var Admin = Role{ID: "admin", Name: "Admin", Colour: "amber", Can: []string{CanPage, CanChannels, CanDelete}}
@@ -101,11 +97,8 @@ func rolesOf(db querier, server string) (Roles, error) {
 	return r, err
 }
 
-// kept are the entries that the owner's app named, in SQL.
-const kept = `SELECT e.value FROM parts k, json_each(k.value) e WHERE k.server = ?1 AND k.counts = 1 AND k.part = '` + PartKeep + `'`
-
 // weigh works out what counts of those parts that take a right: what someone said who has it now,
-// and what the owner's app named. which tells in SQL what to look at. Its arguments start at ?3.
+// and what the owner's app listed. which tells in SQL what to look at. Its arguments start at ?3.
 func weigh(tx *sql.Tx, server, which string, args ...any) error {
 	roles, err := rolesOf(tx, server)
 	if err != nil {
@@ -117,8 +110,8 @@ func weigh(tx *sql.Tx, server, which string, args ...any) error {
 			can = append(can, person+" "+what)
 		}
 	}
-	_, err = tx.Exec(`UPDATE parts SET counts = NOT counts WHERE server = ?1 AND needs <> '' AND `+which+`
-		AND counts <> (person || ' ' || needs IN (SELECT value FROM json_each(?2)) OR id IN (`+kept+`))`,
+	_, err = tx.Exec(`UPDATE parts AS p SET counts = NOT counts WHERE server = ?1 AND needs <> '' AND `+which+`
+		AND counts <> (person || ' ' || needs IN (SELECT value FROM json_each(?2)) OR part NOT GLOB '`+partKeep+`*' AND `+stays(`s.part = 'keep/roles'`)+`)`,
 		append([]any{server, asJSON(can)}, args...)...)
 	return err
 }
@@ -134,32 +127,11 @@ func (s *Store) dismiss(tx *sql.Tx, server string, people map[string]int64) erro
 	return err
 }
 
-// keep names what others did with their roles until now, so that it goes on to count when they lose
-// them.
-func (s *Store) keep(tx *sql.Tx, server string) error {
-	var list []byte
-	var ids []string
-	err := tx.QueryRow(`SELECT json_group_array(id) FROM parts WHERE server = ?1 AND needs <> '' AND counts = 1 AND id NOT IN (`+kept+`)`,
-		server).Scan(&list)
-	if err == nil {
-		err = json.Unmarshal(list, &ids)
-	}
-	for some := range slices.Chunk(ids, maxKeep) {
-		if err == nil {
-			_, err = s.append(tx, server, Entry{Kind: KindPart, Type: PartKeep, Keep: some})
-		}
-	}
-	return err
-}
-
 // Deleted lists the messages with files that were deleted.
 func (s *Store) Deleted(server string) (ids []string, err error) {
-	var list []byte
-	if err := s.db.QueryRow(`SELECT json_group_array(DISTINCT e.id) FROM parts d JOIN entries e ON e.server = d.server AND e.id = substr(d.part, 8)
-		WHERE d.server = ? AND d.counts = 1 AND d.part GLOB 'delete/*' AND instr(`+said+`, CAST('"files":' AS BLOB))`, server).Scan(&list); err != nil {
-		return nil, err
-	}
-	return ids, json.Unmarshal(list, &ids)
+	err = find(s.db, &ids, `SELECT json_group_array(DISTINCT e.id) FROM parts d JOIN entries e ON e.server = d.server AND e.id = substr(d.part, 8)
+		WHERE d.server = ? AND d.counts = 1 AND d.part GLOB 'delete/*' AND instr(`+said+`, CAST('"files":' AS BLOB))`, server)
+	return ids, err
 }
 
 // counts tells whether a message is shown, or whether what an entry says about the server counts.

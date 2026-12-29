@@ -48,9 +48,9 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - **Removing someone** gives the server a new key. Everyone else gets it, sealed for
   each of them, and moves along by themselves, even if they were offline for up to
   180 days. Whoever was removed can't read what comes after, and their Sept deletes its
-  copy of the server. Invites from before stop working. The owner finds this by clicking
-  on someone's name. It goes for all of their devices, and can't be undone: whoever was
-  removed stays out, also with a new invite.
+  copy of the server. What they wrote stays. Invites from before stop working. The owner
+  finds this by clicking on someone's name. It goes for all of their devices, and can't be
+  undone: whoever was removed stays out, also with a new invite.
   **Reset invites** gives a server a new key without removing anyone, for when an invite
   got into the wrong hands.
 - **Messages** are signed by their author, encrypted with the server's key and
@@ -77,8 +77,9 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   your servers, private messages and notes. What is unread or muted is still up to each
   device, and so are your own nodes. In the same place you remove a device that you lost or
   gave away. It can't read what comes after, and invites to your servers from before stop
-  working. A new device can remove others after a day. Someone who set up Sept twice is two
-  people. To become one, delete everything on one of the two, and add it.
+  working. What it wrote stays. A new device can remove others after a day. Someone who set
+  up Sept twice is two people. To become one, delete everything on one of the two, and add
+  it.
 - **12 words** show your friends that it's still you if you lose all your devices. The setup
   shows them once, and you can't get any later. Enter them on a new device, under
   **I already use Sept**, and ask for new invites. The servers that you own are yours again,
@@ -142,7 +143,13 @@ restarts by itself. Only the `.deb` has to be updated by hand.
 - Whoever has your words can become you, and you can't get others. So keep them secret. Each
   time you use them, they add a device to those you have. That works nine times.
 - Whoever has one of your devices, unlocked, is you until you remove it on another one.
-  They can also add devices, and remove yours.
+  They can also add devices, and remove yours. If you had no other one and came back with
+  your 12 words, they can still say something in your name for up to a week, with a date
+  from before.
+- When you remove a device or a person, what they wrote stays as far as your app has it by
+  then. The same goes for what is in a channel when you change who can write there.
+- The date of a message is the one that its author's device gave it. With a changed Sept,
+  someone can put a message of theirs between older ones, or date it up to a day ahead.
 - A malicious node could cut off messages or calls, and replay sound or video
   from earlier in the same voice channel to someone who just joined. It can't
   make up messages. But if whoever runs it is also a member of the server, they

@@ -29,6 +29,7 @@ const (
 	KindKey     = "key"
 	KindProfile = "profile"
 	KindPart    = "part"
+	KindKeep    = "keep"
 )
 
 const (
@@ -61,8 +62,8 @@ type Entry struct {
 	Text    string `json:"text,omitempty"`    // text, edit, profile
 	Target  string `json:"target,omitempty"`  // edit, delete, react; the quoted message for text
 	Emote   string `json:"emote,omitempty"`   // react
-	Off     bool   `json:"off,omitempty"`     // react: withdrawn, channel: deleted, part: no longer pinned
-	Type    string `json:"type,omitempty"`    // channel: "text", "voice" or what later versions have; profile, part: which part
+	Off     bool   `json:"off,omitempty"`     // react: withdrawn, channel: deleted, part: no longer pinned, keep: not all of it
+	Type    string `json:"type,omitempty"`    // channel: "text", "voice" or what later versions have; profile, part: which part; keep: of what
 	Files   []File `json:"files,omitempty"`   // text; profile, part: the moving version of a picture
 	Data    []byte `json:"data,omitempty"`    // profile, part: a picture
 	// Nodes is where the server is from now on, as [token@]host:port. So far it is
@@ -73,9 +74,10 @@ type Entry struct {
 	// Write is the ids of the roles that can write in a channel, besides the owner. If it's nil,
 	// everyone can.
 	Write []string `json:"write,omitzero"`
-	// Roles are those of the server, and Keep is the ids of entries, see roles.go.
-	Roles *Roles   `json:"roles,omitempty"`
-	Keep  []string `json:"keep,omitempty"`
+	// Roles are those of the server, see roles.go.
+	Roles *Roles `json:"roles,omitempty"`
+	// Keep is the ids of entries that stay, see keep.go.
+	Keep []string `json:"keep,omitempty"`
 	// Key is the server's new key, see key.go.
 	Key *KeyChange `json:"key,omitempty"`
 	// Seal is what others seal things for this device with (identity.SealKey), and Devices
@@ -154,8 +156,15 @@ func sign(id *identity.Identity, server string, e Entry) (s Signed, err error) {
 
 // parse reads an entry without checking who signed it.
 func parse(s Signed) (e Entry, err error) {
-	if err := json.Unmarshal(s.Body, &e); err != nil || len(e.Sum) == 0 {
+	if err := json.Unmarshal(s.Body, &e); err != nil {
 		return e, err
+	}
+	// The database looks for its kind like that, see whose and isKey. So there can't be another one in there.
+	if kind := []byte(`"kind":"`); bytes.Count(s.Body, kind) != 1 || !bytes.Contains(s.Body, append(kind, e.Kind+`"`...)) {
+		return e, errors.New("odd kind")
+	}
+	if len(e.Sum) == 0 {
+		return e, nil
 	}
 	var c content
 	if e.Gone = len(s.Content) == 0; !e.Gone {
@@ -182,9 +191,6 @@ func open(server string, s Signed) (Entry, error) {
 	}
 	if !e.fits(s) {
 		return Entry{}, errors.New("entry too large")
-	}
-	if !bytes.Contains(s.Body, []byte(`"kind":"`+e.Kind+`"`)) { // the database looks for it like that, see whose
-		return Entry{}, errors.New("odd entry")
 	}
 	if !identity.Verify(e.Device, entryContext, s.Sig, []byte(server), s.Body) {
 		return Entry{}, errors.New("bad signature")
@@ -262,6 +268,8 @@ func (e Entry) validate() error {
 		}
 	case KindPart:
 		return validPart(e)
+	case KindKeep:
+		return validKeep(e)
 	}
 	// Unknown kinds are kept and passed on, so newer versions of the app can
 	// add features without older ones breaking the log.

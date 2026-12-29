@@ -18,8 +18,7 @@ var renewWithin = 5 * time.Second
 // NewKey gives a server of ours a new key. Everyone in it gets that, except those in
 // without, by their keys: they are removed. Older invites stop working.
 //
-// It takes a connection, so that we know about everyone, and about a key that
-// another copy of our app made.
+// We have to know about everyone for that, and about a key that another device of ours made, see ready.
 func (a *App) NewKey(id string, without []string) error {
 	if err := a.requireOwner(id); err != nil {
 		return err
@@ -30,14 +29,19 @@ func (a *App) NewKey(id string, without []string) error {
 	if err != nil {
 		return err
 	}
-	if !s.caughtUp {
-		return errors.New("not connected to this server's node")
+	if err := s.ready(); err != nil {
+		return err
 	}
 	removed := map[string]int64{}
 	for _, key := range without {
 		removed[key] = 0 // the store knows until when they count
 	}
-	return a.relocate(s, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{Removed: removed}})
+	whole := s.whole()
+	if err := a.relocate(s, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{Removed: removed}}); err != nil || !whole {
+		return err
+	}
+	_, err = a.store.Keep(s.ID) // at once, before someone passes on more of theirs
+	return err
 }
 
 // renewSoon is for when someone may have removed a device, which still has the keys of the
@@ -64,13 +68,16 @@ func (a *App) renewSoon() {
 // Those that we aren't connected to have their turn once we are. Then those who are online hear
 // where our chats are, and our other devices where our servers are. Expects a.mu.
 func (a *App) renew() {
+	for _, s := range a.servers {
+		a.keep(s)
+	}
 	stale, err := a.store.Stale()
 	if err != nil {
 		slog.Error("find old keys", "error", err)
 	}
 	for _, id := range stale {
 		s := a.servers[id]
-		if s == nil || !s.caughtUp {
+		if s == nil || s.ready() != nil {
 			continue
 		}
 		node := s.Node

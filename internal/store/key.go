@@ -234,7 +234,7 @@ func (s *Store) wipe(tx *sql.Tx, server string) error {
 	if _, err := tx.Exec(`UPDATE servers AS v SET name = p.value FROM now p WHERE v.id = ?1 AND p.server = ?1 AND p.part = 'server'`, server); err != nil {
 		return err
 	}
-	for _, table := range []string{"entries", "messages", "revisions", "reactions", "profiles", "parts", "reads"} {
+	for _, table := range []string{"entries", "keeps", "messages", "revisions", "reactions", "profiles", "parts", "reads"} {
 		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE server = ?`, server); err != nil {
 			return err
 		}

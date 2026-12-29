@@ -224,7 +224,7 @@ func TestDatabaseBeforeRoles(t *testing.T) {
 	change(t, bob, identity.Link{Remove: phone.id.Key()})
 	time.Sleep(2 * time.Millisecond)
 	receive(t, s, add(t, phone, text("Bob", "by a removed device")), show(t, bob))
-	if _, err := s.db.Exec(`DROP VIEW now; DROP VIEW listed; DROP VIEW limited; DROP VIEW shown; DROP TABLE parts; ALTER TABLE servers ADD name_ord TEXT NOT NULL DEFAULT '';
+	if _, err := s.db.Exec(`DROP VIEW now; DROP VIEW listed; DROP VIEW shown; DROP VIEW stays; DROP VIEW closed; DROP VIEW kept; DROP TABLE parts; DROP TABLE keeps; ALTER TABLE servers ADD name_ord TEXT NOT NULL DEFAULT '';
 		CREATE TABLE channels (server TEXT, id TEXT); CREATE TABLE server_parts (server TEXT, part TEXT); ALTER TABLE revisions RENAME TO other;
 		CREATE TABLE revisions (server TEXT, message TEXT, author TEXT, ord TEXT, text TEXT, PRIMARY KEY (server, message, author)) WITHOUT ROWID;
 		INSERT INTO revisions SELECT * FROM other UNION ALL SELECT server, id, author, 'x', NULL FROM messages WHERE text = 'gone'; DROP TABLE other;
@@ -239,8 +239,8 @@ func TestDatabaseBeforeRoles(t *testing.T) {
 		if s, err = Open(dir, id); err != nil {
 			t.Fatal(err)
 		}
-		if v := must(s.Server(server))(t); v.Name != "The Lab" || v.Icon != pictureID(data, nil) {
-			t.Errorf("%q with icon %q", v.Name, v.Icon)
+		if v := must(s.Server(server))(t); v.Name != "The Lab" || v.Icon != pictureID(data, nil) || v.Whole == 0 {
+			t.Errorf("%q with icon %q, new here: %v", v.Name, v.Icon, v.Whole == 0)
 		}
 		if got := channelNames(t, s); !slices.Equal(got, []string{"dev", "general"}) {
 			t.Errorf("channels %q", got)

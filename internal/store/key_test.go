@@ -553,6 +553,7 @@ func TestRemovedKeepsNothing(t *testing.T) {
 		add(t, alice, Entry{Kind: KindServer, Name: "The Lab"}),
 		add(t, alice, Entry{Kind: KindChannel, Channel: "general", Name: "general", Type: "text"}),
 		add(t, alice, Entry{Kind: KindPart, Type: PartIcon, Data: picture(t, 20, 20)}),
+		add(t, alice, Entry{Kind: KindKeep, Type: keepRoles, Keep: []string{"x"}}),
 		add(t, bob, text("Bob", "hi")),
 		add(t, bob, Entry{Kind: KindEdit, Target: hello.ID(server), Text: "not Bob's to edit"}),
 		add(t, bob, Entry{Kind: KindReact, Target: hello.ID(server), Emote: "KEKW"}),
@@ -699,7 +700,7 @@ func TestDatabaseWithoutKeys(t *testing.T) {
 	}
 	receive(t, alice, show(t, s))
 	receive(t, s, add(t, alice, movedTo("new.example:443")))
-	if _, err := s.db.Exec(`DROP TABLE left_rooms;
+	if _, err := s.db.Exec(`DROP TABLE left_rooms; DROP VIEW closed;
 		ALTER TABLE servers DROP COLUMN key; ALTER TABLE servers DROP COLUMN key_n; ALTER TABLE servers DROP COLUMN key_at; ALTER TABLE servers DROP COLUMN key_sig;
 		ALTER TABLE servers DROP COLUMN key_by; ALTER TABLE servers DROP COLUMN key_ord;
 		ALTER TABLE members DROP COLUMN until; PRAGMA user_version = 5`); err != nil {

@@ -142,6 +142,9 @@ const (
 // a removal a later date, so it doesn't count before our own clock is there.
 var Settled = 24 * time.Hour
 
+// MaxAhead is how far someone's clock may be ahead of ours.
+const MaxAhead = 24 * time.Hour
+
 // now is a little ahead, as clocks differ.
 func now() int64 { return time.Now().Add(10 * time.Minute).UnixMilli() }
 
@@ -341,11 +344,15 @@ func (l *List) settle() {
 }
 
 // Early tells whether what we hear says that a new device removed another. That may only count
-// tomorrow, so it has to come again.
+// tomorrow, so it has to come again. So does a removal that is dated more than a day ahead, or a stolen
+// device could say that it leaves in ten years, and count until then.
 func (l List) Early(heard List) bool {
 	l.Merge(heard.Links)
 	joined := l.joined()
-	return slices.ContainsFunc(heard.Links, func(link Link) bool { return link.At > now() && !link.settled(joined) })
+	return slices.ContainsFunc(heard.Links, func(link Link) bool {
+		ahead := link.At - now()
+		return ahead > 0 && !link.settled(joined) || link.Remove != "" && ahead > MaxAhead.Milliseconds()
+	})
 }
 
 // Devices returns the devices on the list, those first that we heard of first, and those that

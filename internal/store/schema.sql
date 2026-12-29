@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS servers (
     storage   TEXT NOT NULL DEFAULT '',   -- the node's database that cursor belongs to
     cursor    INTEGER NOT NULL DEFAULT 0, -- last stored payload fetched from the node
     joined_at INTEGER NOT NULL,
+    whole     INTEGER NOT NULL DEFAULT 0, -- when we last knew that we lack nothing of it
     -- For a private chat, the other person. Its owner is empty, so nobody can change
     -- it, and its only channel is ChatChannel.
     peer      TEXT NOT NULL DEFAULT '',
@@ -81,6 +82,7 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE INDEX IF NOT EXISTS entries_by_person ON entries (server, person, at);
 CREATE INDEX IF NOT EXISTS entries_waiting ON entries (server, unsent, at) WHERE unsent;
+CREATE INDEX IF NOT EXISTS entries_keeping ON entries (server) WHERE instr(body, CAST('"kind":"keep"' AS BLOB));
 DROP INDEX IF EXISTS entries_by_time;
 DROP INDEX IF EXISTS entries_unsent;
 
@@ -132,10 +134,9 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE INDEX IF NOT EXISTS profiles_by_person ON profiles (key, part, ord, value);
 
 -- What was said about a server itself: its name, its channels, its roles and more, see parts.go.
--- All of it stays, as messages go by what held at their date, and as someone can lose the right to
--- say it. "needs" is that right, or empty if nobody can take it from them. "counts" is 1 or 0, and
--- goes by the rights that people have now, see weigh in roles.go. It comes early in the key, so that
--- what doesn't count is never in the way, however much there is.
+-- All of it stays, as someone can lose the right to say it, and get it back. "needs" is that right, or
+-- empty if nobody can take it from them. "counts" is 1 or 0, and goes by the rights that people have now,
+-- see weigh in roles.go. It comes early in the key, so that what doesn't count is never in the way.
 CREATE TABLE IF NOT EXISTS parts (
     server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     counts INTEGER NOT NULL,
@@ -148,6 +149,37 @@ CREATE TABLE IF NOT EXISTS parts (
     PRIMARY KEY (server, counts, part, at, id)
 ) WITHOUT ROWID;
 
+-- What people listed so that it stays, see keep.go. "id" is that of an entry, or what the list is about,
+-- which says that it's complete. "by" is the entry that has the list.
+CREATE TABLE IF NOT EXISTS keeps (
+    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    id     TEXT NOT NULL,
+    by     TEXT NOT NULL,
+    PRIMARY KEY (server, id, by)
+) WITHOUT ROWID;
+
+-- The same for those lists that count: who made them and when, and until when that device was there, if it's
+-- out. CROSS is for SQLite here, or it would look through all that someone wrote first.
+DROP VIEW IF EXISTS kept;
+CREATE VIEW kept AS SELECT k.*, e.at, e.person AS who, (SELECT until FROM devices d WHERE d.server = k.server AND d.key = e.author) AS until
+    FROM keeps k CROSS JOIN entries e ON e.server = k.server AND e.id = k.by AND e.person <> '';
+
+-- Those that are complete, about a device or a person who is out, and by someone who may say what stays of
+-- them. One from before that is nothing to go by, or whoever has a device for a moment could leave an empty
+-- one about another. Nor is one by a device that is out itself, unless it was there for longer. So no two can
+-- decide about each other.
+DROP VIEW IF EXISTS closed;
+CREATE VIEW closed AS SELECT k.* FROM devices o CROSS JOIN kept k ON k.server = o.server AND k.id = 'device/' || o.key
+        AND k.at >= o.until AND k.who = o.person AND (k.until IS NULL OR k.until > o.until)
+    UNION ALL SELECT k.* FROM members o CROSS JOIN kept k ON k.server = o.server AND k.id = 'person/' || o.key
+        AND k.at >= o.until AND k.who = (SELECT owner FROM servers WHERE id = k.server);
+
+-- What goes on to count without the right that it took, as it's on a list which counts. "part" is that of the
+-- list. SQLite has to begin with those, so that lists which don't count are never in the way.
+DROP VIEW IF EXISTS stays;
+CREATE VIEW stays AS SELECT l.server, l.part, l.needs, k.id FROM parts l CROSS JOIN keeps k ON k.server = l.server AND k.by = l.id
+    WHERE l.counts = 1 AND l.part GLOB 'keep/*';
+
 -- What holds now: the newest of each part that counts.
 DROP VIEW IF EXISTS now;
 CREATE VIEW now AS SELECT * FROM parts p WHERE counts = 1
@@ -158,25 +190,20 @@ DROP VIEW IF EXISTS listed;
 CREATE VIEW listed AS SELECT server, part, substr(part, 9) AS id, value FROM now
     WHERE part GLOB 'channel/*' AND nullif(value, '') ->> 'kind' IN ('text', 'voice');
 
--- Those in which not everyone can write, or once couldn't. Dates decide there what counts.
-DROP VIEW IF EXISTS limited;
-CREATE VIEW limited AS SELECT DISTINCT server, substr(part, 9) AS channel FROM parts
-    WHERE counts = 1 AND part GLOB 'channel/*' AND nullif(value, '') ->> 'write' IS NOT NULL;
-
--- The messages that count. Nobody who may do that has deleted them. And whoever wrote them could do
--- that at their date: either everyone could in that channel, or they own the server or had one of the
--- roles in "write".
+-- The messages that count. Nobody who may do that has deleted them. And whoever wrote them can do that
+-- now: either everyone can in that channel, or they own the server or have one of the roles in "write".
+-- Or someone listed the message before that changed, see keep.go.
 DROP VIEW IF EXISTS shown;
 CREATE VIEW shown AS SELECT * FROM messages m
     WHERE NOT EXISTS (SELECT 1 FROM parts d WHERE d.server = m.server AND d.counts = 1 AND d.part = 'delete/' || m.id)
     AND NOT EXISTS (
-        SELECT 1 FROM (SELECT nullif(value, '') ->> 'write' AS write FROM parts c WHERE c.server = m.server AND c.counts = 1
-            AND c.part = 'channel/' || m.channel AND c.at <= m.sent_at ORDER BY c.at DESC, c.id DESC LIMIT 1)
+        SELECT 1 FROM (SELECT nullif(value, '') ->> 'write' AS write FROM now c WHERE c.server = m.server AND c.part = 'channel/' || m.channel)
         WHERE write IS NOT NULL AND m.author <> (SELECT owner FROM servers WHERE id = m.server)
         AND NOT EXISTS (
-            SELECT 1 FROM json_each((SELECT value -> ('$.has."' || m.author || '"') FROM parts r WHERE r.server = m.server AND r.counts = 1
-                AND r.part = 'roles' AND r.at <= m.sent_at ORDER BY r.at DESC, r.id DESC LIMIT 1)) h
-            WHERE h.value IN (SELECT w.value FROM json_each(write) w)));
+            SELECT 1 FROM json_each((SELECT value -> ('$.has."' || m.author || '"') FROM now r WHERE r.server = m.server AND r.part = 'roles')) h
+            WHERE h.value IN (SELECT w.value FROM json_each(write) w))
+        AND NOT EXISTS (
+            SELECT 1 FROM stays s WHERE s.server = m.server AND s.id = m.id AND s.part IN ('keep/roles', 'keep/channel/' || m.channel)));
 
 CREATE TABLE IF NOT EXISTS reads (
     server  TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
