@@ -711,6 +711,8 @@ func (n *Node) joinCall(s *session, d proto.CallJoin) error {
 	if c == nil {
 		c = &call{sfu: n.cfg.SFU.NewCall()}
 	}
+	// Before anything can be offered, or the app misses that and hears nobody.
+	s.send(proto.TJoined, struct{}{})
 	peer, err := c.sfu.Join(func(sdp string) { s.send(proto.TRTC, proto.RTC{Target: proto.TargetSub, SDP: sdp}) })
 	if err != nil {
 		slog.Error("join call", "error", err)
@@ -719,7 +721,6 @@ func (n *Node) joinCall(s *session, d proto.CallJoin) error {
 	s.room, s.call, s.peer, s.shares, s.status = d.Room, d.Call, peer, nil, proto.Status{}
 	c.participants = append(c.participants, s)
 	r.calls[d.Call] = c
-	s.send(proto.TJoined, struct{}{})
 	s.owed += n.announceCalls(d.Room)
 	return nil
 }
