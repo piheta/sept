@@ -292,6 +292,25 @@ test("a voice has no holes when packets get lost in a row", async ({ world }) =>
   await expect.poll(() => ann.madeUp()).toBeLessThan(0.02);
 });
 
+test("gaps make a voice wait longer, but not for what got lost", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await expect.poll(async () => [await ann.stores(), await bob.stores()]).toEqual([[0], [0]]);
+  bob.line!.gap = 10; // more than the copies make up for
+  await expect.poll(() => ann.stores()).toEqual([100]);
+  await ann.page.waitForTimeout(3000);
+  expect(await ann.stores()).toEqual([100]);
+  bob.line!.gap = 0;
+  await expect
+    .poll(() => {
+      bob.line!.pause += 50; // or the browser gets used to them by itself
+      return bob.stores();
+    })
+    .toEqual([160]);
+});
+
 test("the app says so when nothing arrives any more", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
   await world.server(ann, bob);

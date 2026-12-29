@@ -13,11 +13,26 @@ const UNTOLD = 3000;
  */
 const HEAD_START = 150;
 const HEAD_START_FOR = 2500;
+/**
+ * After that it goes back to almost nothing, and has forgotten a gap when the next one comes. So
+ * each gap makes us ask for more, until there was none for a minute. When packets got lost, that's
+ * only what their copies need: waiting longer doesn't bring back the others.
+ */
+const MORE = 60;
+const MOST = 160;
+const FOR_COPIES = 100;
+const QUIET = 60_000;
 /** How softly volumes change, in seconds. */
 const FADE = 0.03;
 
 /** Plays one remote audio track, with volume up to 200%. */
 export class Player {
+  #receiver: RTCRtpReceiver;
+  /** How much it has to buffer, and since when. */
+  #store = 0;
+  #since = Infinity;
+  /** When we last looked, and how many samples and packets were missing until then. */
+  #seen = { at: 0, samples: 0, packets: 0 };
   #element = new Audio();
   #stream: MediaStream;
   #context: AudioContext;
@@ -29,6 +44,7 @@ export class Player {
 
   constructor(receiver: RTCRtpReceiver, context: AudioContext, output: string) {
     const { track } = receiver;
+    this.#receiver = receiver;
     this.#stream = new MediaStream([track]);
     this.#context = context;
     this.#output = output;
@@ -42,10 +58,28 @@ export class Player {
         this.#settled = true;
         this.#apply();
       }, wait);
-      setTimeout(() => (receiver.jitterBufferTarget = null), wait + HEAD_START_FOR);
+      setTimeout(() => this.#keep(this.#store), wait + HEAD_START_FOR);
     };
     settle(track.muted ? UNTOLD : SETTLING);
     track.addEventListener("unmute", () => settle(SETTLING), { once: true });
+  }
+
+  /** Learns from gaps, once a second. It takes how many samples and packets were missing so far. */
+  learn(samples: number, packets: number) {
+    const now = performance.now();
+    const before = this.#seen;
+    if (now - before.at < 1000) return;
+    this.#seen = { at: now, samples, packets };
+    const past = now - this.#since;
+    const most = packets > before.packets ? FOR_COPIES : MOST;
+    if (samples - before.samples > 240 && past > 0)
+      this.#keep(Math.max(this.#store, Math.min(most, this.#store + MORE)));
+    else if (past > QUIET) this.#keep(0);
+  }
+
+  #keep(store: number) {
+    this.#receiver.jitterBufferTarget = this.#store = store;
+    this.#since = performance.now();
   }
 
   set volume(volume: number) {

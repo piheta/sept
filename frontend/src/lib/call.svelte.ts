@@ -1040,18 +1040,24 @@ class Call implements CallEngine {
     const reports = await Promise.all(connections.map((pc) => pc.getStats()));
     if (generation !== this.#generation) return;
     const levels = new Map<string, number>();
+    const missing = new Map<string, [samples: number, packets: number]>();
     let own = 0;
     connections.forEach((pc, i) => {
       // By line, because WebKit gives every track the name of the first.
       const tracks = new Map(pc.getTransceivers().map((t) => [t.mid, t.receiver.track.id]));
       for (const report of reports[i].values()) {
         if (report.kind !== "audio") continue;
-        if (report.type === "inbound-rtp")
-          levels.set(tracks.get(report.mid) ?? report.trackIdentifier, report.audioLevel ?? 0);
-        else if (report.type === "media-source" && report.trackIdentifier === this.#mic?.id)
+        if (report.type === "inbound-rtp") {
+          const track = tracks.get(report.mid) ?? report.trackIdentifier;
+          levels.set(track, report.audioLevel ?? 0);
+          const samples = report.concealedSamples - report.silentConcealedSamples;
+          missing.set(track, [samples, report.packetsLost]);
+        } else if (report.type === "media-source" && report.trackIdentifier === this.#mic?.id)
           own = Math.max(own, report.audioLevel ?? 0);
       }
     });
+    for (const { track, player } of [...this.#incoming.values()].flat())
+      if (missing.has(track.id)) player?.learn(...missing.get(track.id)!);
     const speaking: Record<string, boolean> = {};
     for (const { session, muted, shares } of this.#participants()) {
       const mic = shares.find((s) => s.kind === "mic");

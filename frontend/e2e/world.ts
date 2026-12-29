@@ -43,6 +43,8 @@ class Line {
   gap = 0;
   /** What fits through in kbit/s. The rest is lost. */
   speed = Infinity;
+  /** How long nothing arrives every two seconds, in ms, as on bad Wi-Fi. Then all comes at once. */
+  pause = 0;
   #sent = 0;
   #room = 0;
   #at = 0;
@@ -59,8 +61,14 @@ class Line {
       if (!way) {
         this.#ways.set(from, (way = createSocket("udp4")));
         way.on("message", (answer) => {
-          if (Math.random() >= this.loss && this.#fits(answer.length))
-            this.#socket.send(answer, from, "127.0.0.1");
+          if (!this.#fits(answer.length)) return;
+          const wait = this.pause - (performance.now() % 2000);
+          setTimeout(
+            () => {
+              if (Math.random() >= this.loss) this.#socket.send(answer, from, "127.0.0.1");
+            },
+            Math.max(0, wait),
+          );
         });
       }
       if (this.loss < 1 && this.#sent++ % 20 >= this.gap) way.send(packet, node, "127.0.0.1");
@@ -80,6 +88,7 @@ class Line {
   }
 
   close() {
+    this.loss = 1; // for what still waits
     for (const socket of [this.#socket, ...this.#ways.values()]) socket.close();
   }
 }
@@ -270,6 +279,17 @@ export class Person {
     await this.page.waitForTimeout(2500);
     const after = await read();
     return Object.keys(after).filter((id) => after[id] - (before[id] ?? 0) > 1e-4).length;
+  }
+
+  /** How much of each sound that arrives the browser has to keep in store, in ms. */
+  stores(): Promise<(number | null)[]> {
+    return this.page.evaluate(() =>
+      window.connections
+        .filter((c) => c.connectionState === "connected")
+        .flatMap((c) => c.getTransceivers())
+        .filter((t) => t.currentDirection === "recvonly" && t.receiver.track.kind === "audio")
+        .map((t) => t.receiver.jitterBufferTarget),
+    );
   }
 
   /** How much of the sound in the last two seconds was made up, because it was missing, from 0 to 1. */
