@@ -25,6 +25,7 @@ export default defineConfig({
         "--use-fake-ui-for-media-stream",
         "--use-fake-device-for-media-stream",
         "--mute-audio",
+        "--js-flags=--expose-gc", // for tests to tidy up when it hurts the most
       ],
     },
   },

@@ -17,6 +17,22 @@ test("everyone hears everyone, but nobody who is muted", async ({ world }) => {
   await expect.poll(() => bob.hearing()).toBe(2);
 });
 
+test("a voice plays although the browser tidies up as it begins", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  // Chromium does so by itself every few seconds. That can hit the moment before a voice is set up.
+  const [worker] = ann.page.workers();
+  await worker.evaluate(() => {
+    const { gc } = self as unknown as { gc(how: object): void };
+    self.addEventListener("rtctransform", () =>
+      setTimeout(() => gc({ type: "major", execution: "async" })),
+    );
+  });
+  await bob.join();
+  await expect.poll(() => ann.hearing()).toBe(1);
+});
+
 test("a screen can be watched, stopped and shared again", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

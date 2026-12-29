@@ -136,8 +136,11 @@ function decryptor(options: TransformOptions) {
 
 (
   self as unknown as { onrtctransform: (event: { transformer: Transformer }) => void }
-).onrtctransform = ({ transformer: { options, readable, writable } }) => {
-  options.next.onmessage = ({ data }: MessageEvent<string>) => (options.key = data);
+).onrtctransform = ({ transformer }) => {
+  const { options, readable, writable } = transformer;
+  // The port has to keep the whole transformer. Chromium sets it up a moment later, and forgets
+  // it if it tidies up before that and nobody holds it. Then nothing ever comes out of it.
+  options.next.onmessage = ({ data }: MessageEvent<string>) => (transformer.options.key = data);
   const transform = options.op === "encrypt" ? encryptor(options) : decryptor(options);
   readable
     .pipeThrough(new TransformStream({ transform }))
