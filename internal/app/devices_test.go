@@ -189,6 +189,42 @@ func TestRemovedDeviceIsLockedOut(t *testing.T) {
 	}
 }
 
+// The last thing that the page of a removed device hears is that it was removed, also if it still takes in
+// something from before.
+func TestRemovedDeviceSaysSo(t *testing.T) {
+	quickly(t)
+	bob, tablet := startApp(t, "Bob"), newDevice(t)
+	bob.linksTo(tablet, startNode(t, ""))
+	tablet.shutdown()
+	busy, heard := make(chan bool, 1<<10), make(chan bool, 1<<10) // for each state whether it says so
+	tablet.App = must(New(tablet.dir, func(_ string, data any) {
+		if state, ok := data.(State); ok {
+			busy <- state.Me.Removed
+			if !state.Me.Removed {
+				time.Sleep(200 * time.Millisecond)
+			}
+			heard <- state.Me.Removed
+		}
+	}))(t)
+	if err := tablet.Start(); err != nil {
+		t.Fatal(err)
+	}
+	tablet.touch()
+	<-busy
+	if err := bob.RemoveDevices([]string{tablet.id.Key()}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the tablet is out", func() bool { return tablet.ctx.Err() != nil })
+	tablet.shutdown()
+	close(heard)
+	last := false
+	for last = range heard {
+	}
+	if !last {
+		t.Error("the page doesn't know that it was removed")
+	}
+}
+
 // Whoever has Bob's stolen desk starts a chat with Alice in his name, and says nothing there. Bob had never
 // written to her. He hears of it on his phone, and once he removed the desk, it has no say there, whether that
 // was after the knock or before.

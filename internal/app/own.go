@@ -325,22 +325,14 @@ func (a *App) relisted(heard identity.List) {
 	}
 }
 
-// lockOut stops everything here once another device of ours removed this one. What it has stays
-// until someone deletes that: a thief may have removed it.
+// lockOut stops everything here once another device of ours removed this one, and publishState says so.
+// What it has stays until someone deletes that: a thief may have removed it.
 func (a *App) lockOut() {
 	for _, s := range a.servers {
 		a.hangUp(s, "This device was removed.")
 	}
 	clear(a.servers)
 	a.stop()
-	a.running.Go(func() {
-		state, err := a.GetState()
-		if err != nil {
-			slog.Error("read state", "error", err)
-			return
-		}
-		a.emit(EventState, state)
-	})
 }
 
 // setCalls takes note of the calls in a server. If another device of ours just joined one, the

@@ -307,29 +307,39 @@ func (a *App) touch() {
 	}
 }
 
+// publishState tells the page how things are now, whenever they changed. Nothing else does that, or it could hear
+// something old last.
 func (a *App) publishState() {
 	for {
 		select {
 		case <-a.changed:
 		case <-a.ctx.Done():
+			// Either Sept quits, or another device of ours removed this one, see lockOut.
+			if removed, err := a.store.Removed(); err == nil && removed {
+				a.sendState()
+			}
 			return
 		}
 		select {
 		case <-time.After(25 * time.Millisecond):
 		case <-a.ctx.Done():
-			return
+			continue
 		}
 		select {
 		case <-a.changed:
 		default:
 		}
-		state, err := a.GetState()
-		if err != nil {
-			slog.Error("read state", "error", err)
-			continue
-		}
-		a.emit(EventState, state)
+		a.sendState()
 	}
+}
+
+func (a *App) sendState() {
+	state, err := a.GetState()
+	if err != nil {
+		slog.Error("read state", "error", err)
+		return
+	}
+	a.emit(EventState, state)
 }
 
 func (a *App) GetState() (State, error) {
