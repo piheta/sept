@@ -421,6 +421,7 @@ func TestAllHaveMet(t *testing.T) {
 	alice, bob, tablet, carol, dave := startApp(t, "Alice"), startApp(t, "Bob"), newDevice(t), startApp(t, "Carol"), startApp(t, "Dave")
 	server := den(t, n, alice, bob, carol, dave)
 	bob.linksTo(tablet, n)
+	must(0, alice.GiveRole(server, bob.store.Me(), store.Admin.ID, true))(t)
 	alice.newKey(server, dave) // who isn't one of them any more
 	eventually(t, "all are there", func() bool {
 		return same(server, alice, bob, tablet, carol) && alice.lists(server, "person/"+dave.store.Me()) && level(server, alice, tablet) && alice.sent(server)
@@ -439,7 +440,7 @@ func TestAllHaveMet(t *testing.T) {
 	for _, a := range there {
 		a.start()
 	}
-	gives := func() error { return alice.GiveRole(server, bob.store.Me(), store.Admin.ID, true) }
+	takes := func() error { return alice.GiveRole(server, bob.store.Me(), store.Admin.ID, false) }
 	compare := func() (met int) {
 		for _, a := range there { // instead of waiting for two minutes
 			a.locked(func() { a.compare(a.servers[server]) })
@@ -448,11 +449,11 @@ func TestAllHaveMet(t *testing.T) {
 		return met
 	}
 	eventually(t, "Alice has met both", func() bool { return compare() == 2 })
-	if err := gives(); err == nil || !strings.Contains(err.Error(), "may not have everything") {
-		t.Errorf("without the tablet, she gives a role: %v", err)
+	if err := takes(); err == nil || !strings.Contains(err.Error(), "may not have everything") {
+		t.Errorf("without the tablet, she takes his role: %v", err)
 	}
 	tablet.start()
-	eventually(t, "she can give a role", func() bool { compare(); return gives() == nil })
+	eventually(t, "she can take his role", func() bool { compare(); return takes() == nil })
 	if texts := alice.texts(server); !slices.Equal(texts, []string{"only here"}) {
 		t.Errorf("she reads %q", texts)
 	}
@@ -905,4 +906,74 @@ func TestMovedWhileOff(t *testing.T) {
 		}
 		a.shutdown()
 	}
+}
+
+// What takes nothing from anyone doesn't wait, such as right after a server left a node that is gone.
+func TestTakesNothing(t *testing.T) {
+	quickly(t)
+	n, other := startNode(t, ""), startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	server, his := den(t, n, alice, bob), bob.store.Me()
+	eventually(t, "both have everything", func() bool { return same(server, alice, bob) && level(server, alice, bob) })
+	bob.shutdown()
+	searchFor = 7 * 24 * time.Hour
+	n.stop()
+	eventually(t, "the node is gone", func() bool { return !alice.state(server).Online })
+	alice.move(server, other)
+	eventually(t, "it's on the other one", func() bool { return alice.isOn(server, other) && alice.sent(server) })
+	role := Role{Name: "Mod", Colour: "red", Can: []string{store.CanPage}}
+	role.ID = must(alice.SaveRole(server, role))(t)
+	must(0, alice.GiveRole(server, his, role.ID, true))(t)
+	role.Name, role.Can = "Helper", []string{store.CanPage, store.CanDelete}
+	must(alice.SaveRole(server, role))(t)
+	news := must(alice.SaveChannel(server, "", "news", "text", []string{role.ID}))(t)
+	limits := func(channel string) error {
+		_, err := alice.SaveChannel(server, channel, "general", "text", []string{role.ID})
+		return err
+	}
+	role.Can = role.Can[1:]
+	_, less := alice.SaveRole(server, role)
+	for what, err := range map[string]error{
+		"takes the role": alice.GiveRole(server, his, role.ID, false), "deletes it": alice.DeleteRole(server, role.ID), "takes a right from it": less,
+		"limits a channel": limits(alice.general(server)), "limits one again": limits(news),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "may not have everything") {
+			t.Errorf("she %s: %v", what, err)
+		}
+	}
+}
+
+// Alice's phone gave Bob a role while her desk was off, and the node lost that. So the desk gives nobody
+// a role before it has heard of it, or Bob would lose his.
+func TestOtherDeviceGave(t *testing.T) {
+	quickly(t)
+	n := startNode(t, "")
+	desk, phone, bob, carol := startApp(t, "Alice"), newDevice(t), startApp(t, "Bob"), startApp(t, "Carol")
+	server := den(t, n, desk, bob, carol)
+	desk.linksTo(phone, n)
+	eventually(t, "all are there", func() bool {
+		return same(server, desk, phone, bob, carol) && phone.ready(server) && level(server, desk, phone) && level(server, desk, bob) && level(server, desk, carol)
+	})
+	desk.shutdown()
+	carol.shutdown()
+	phone.gives(server, store.Admin.ID, true, bob)
+	eventually(t, "Bob has it", func() bool { return bob.can(server) > 0 && level(server, phone, bob) })
+	phone.shutdown()
+	bob.shutdown()
+	n.forgets("")
+	searchFor = 7 * 24 * time.Hour
+	desk.start()
+	carol.start()
+	met := func() bool {
+		desk.locked(func() { desk.compare(desk.servers[server]) }) // instead of waiting for two minutes
+		return desk.ready(server)
+	}
+	gives := func() error { return desk.GiveRole(server, carol.store.Me(), store.Admin.ID, true) }
+	eventually(t, "the desk has met Carol", met)
+	if err := gives(); err == nil || !strings.Contains(fmt.Sprint(err), "may not have everything") {
+		t.Errorf("the desk gives a role: %v", err)
+	}
+	bob.start()
+	eventually(t, "it can once Bob is there", func() bool { return met() && gives() == nil })
+	eventually(t, "both have a role", func() bool { return level(server, desk, bob) && bob.can(server) > 0 && carol.can(server) > 0 })
 }

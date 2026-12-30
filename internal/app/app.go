@@ -834,7 +834,10 @@ func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *se
 func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s *server)) error {
 	s, err := a.joined(id)
 	if err == nil && (e.Write != nil || e.Roles != nil) { // which our app also lists something for
-		err = s.ready(true)
+		var takes bool
+		if takes, err = a.takes(id, e); err == nil {
+			err = s.ready(takes)
+		}
 	}
 	if err != nil {
 		return err
@@ -854,6 +857,33 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 	}
 	a.touch()
 	return nil
+}
+
+// takes tells whether someone may lose something by a change to roles, or to who can write in a channel. Only then
+// it matters whether our list of what they did lacks something. Another device of ours, also one that is gone by
+// now, may have given them more than we know of.
+func (a *App) takes(server string, e store.Entry) (bool, error) {
+	if e.Roles == nil { // nobody wrote in a new channel yet
+		channels, err := a.store.Channels(server)
+		return slices.ContainsFunc(channels, func(c store.Channel) bool { return c.ID == e.Channel }), err
+	}
+	before, err := a.store.Roles(server)
+	own, err2 := a.store.Own()
+	if err := errors.Join(err, err2); err != nil {
+		return true, err
+	}
+	on, out := own.Devices()
+	if len(on)+len(out) > 1 {
+		return true, nil
+	}
+	for person, had := range before.Has {
+		has, can := e.Roles.Has[person], e.Roles.Can(person)
+		if slices.ContainsFunc(had, func(id string) bool { return !slices.Contains(has, id) }) ||
+			slices.ContainsFunc(before.Can(person), func(what string) bool { return !slices.Contains(can, what) }) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func newID() string { return uuid.NewString() }

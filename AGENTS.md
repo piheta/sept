@@ -151,7 +151,8 @@ released, and what to keep in mind while doing it.
     anyone will do (`agreed`). A new device only goes by another one of ours at first, as others could lie.
   - Until then, removing a device or a person works, but the list about them waits (`server.whole`). So do the
     roles of whoever is removed, as taking those comes with a list, too. Other changes to roles, and to who
-    can write, have to wait (`ready`). A new device that hasn't met anyone makes no new keys either.
+    can write, have to wait (`ready`) if someone may lose something by them (`takes`). A new device that
+    hasn't met anyone makes no new keys either.
   - Whoever brings a server to another room only leaves the old one once the node has word of that there
     (`relocate`), and so gets everything that the others wrote before they read it. Whoever was off then finds
     all of it in the new room, but maybe nobody to ask. So there is word of that as well (`vouch`).
