@@ -1,5 +1,4 @@
 import { app, type Pane } from "./app.svelte";
-import { channelStep, roleStep, serverStep } from "./arrange.svelte";
 import { isMuted, setMuted } from "./muted.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
 import { canPopOut, copyImage, copyText } from "./platform";
@@ -26,15 +25,6 @@ function mute(what: "server" | "channel" | "chat", server: string, channel = "")
   );
 }
 
-/** Moves something up or down, as far as `step` finds that it can. */
-function moves(step: (by: -1 | 1) => (() => void) | null): MenuItem[] {
-  const [up, down] = [step(-1), step(1)];
-  return [
-    ...(up ? [action("Move up", "arrow-up", up)] : []),
-    ...(down ? [action("Move down", "arrow-down", down)] : []),
-  ];
-}
-
 export function serverMenu(event: MouseEvent, server: Server, below = false) {
   const items: MenuItem[] = [];
   if (!server.out && !below) {
@@ -53,15 +43,9 @@ export function serverMenu(event: MouseEvent, server: Server, below = false) {
         "server",
         () => (app.dialog = { kind: "move-server", server: server.id }),
       ),
-      action(
-        "Reset invites",
-        "reset",
-        () => (app.dialog = { kind: "reset-invites", server: server.id }),
-      ),
     );
   }
   items.push(
-    ...moves((by) => serverStep(server, by)),
     mute("server", server.id),
     { type: "line" },
     server.out
@@ -114,7 +98,6 @@ export function channelMenu(event: MouseEvent, server: Server, channel: Channel)
   if (app.can(server, "channels")) {
     items.push(
       action("Edit channel", "pencil", () => (app.dialog = { kind: "channel", ...about })),
-      ...moves((by) => channelStep(server, channel, by)),
       action(
         "Delete channel",
         "trash",
@@ -127,12 +110,11 @@ export function channelMenu(event: MouseEvent, server: Server, channel: Channel)
   openMenu(event, channel.name, items);
 }
 
-/** For a role in the list of them, which is also in order. */
+/** For a role in the list of them. */
 export function roleMenu(event: MouseEvent, server: Server, role: Role) {
   const about = { server: server.id, role };
   openMenu(event, role.name, [
     action("Edit role", "pencil", () => (app.dialog = { kind: "role", ...about })),
-    ...moves((by) => roleStep(server, role, by)),
     action("Delete role", "trash", () => (app.dialog = { kind: "delete-role", ...about }), true),
   ]);
 }

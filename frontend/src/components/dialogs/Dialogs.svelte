@@ -42,20 +42,6 @@
       <MoveServer {server} {onclose} />
     {:else if dialog.kind === "remove-member" && server}
       <RemoveMember {server} person={dialog.person} {onclose} />
-    {:else if dialog.kind === "reset-invites" && server}
-      <Confirm
-        title="Reset invites for {server.name}?"
-        confirm="Reset"
-        look="main"
-        onconfirm={async () => {
-          const removed = server.removed.map((m) => m.key);
-          await backend.newKey(server.id, removed);
-          app.toast("info", "Invites reset", "Old ones don't work any more.");
-        }}
-        {onclose}
-      >
-        All invites so far stop working, whoever made them. Everyone here stays.
-      </Confirm>
     {:else if dialog.kind === "channel" && server}
       <EditChannel {server} channel={dialog.channel} {onclose} />
     {:else if dialog.kind === "delete-channel"}

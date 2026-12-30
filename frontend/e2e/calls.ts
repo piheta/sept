@@ -655,7 +655,7 @@ test("someone who is removed is out of the call, and the others go on", async ({
 
 test("a call goes on with a new key, also for someone with a slow page", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
-  await world.server(ann, bob);
+  await world.server(ann, bob, await world.person("Cat"));
   for (const person of [ann, bob]) await person.join();
   for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
 
@@ -664,10 +664,7 @@ test("a call goes on with a new key, also for someone with a slow page", async (
     await ann.page.waitForTimeout(1500);
     await route.continue();
   });
-  await ann.button("Den").click({ button: "right" });
-  await ann.page.getByRole("menuitem", { name: "Reset invites" }).click();
-  await ann.button("Reset").click();
-  await expect(ann.page.getByText("Old ones don't work any more.")).toBeVisible();
+  await ann.remove("Cat");
   for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
 
   // Whoever joins now only knows the new key, so the others have to use it too.

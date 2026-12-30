@@ -230,6 +230,15 @@ export class Person {
     await this.button(`${server}'s page`).first().click();
   }
 
+  /** Removes someone from a server of ours, which gives it a new key. */
+  async remove(who: string, server = "Den") {
+    await this.openPage(server);
+    await this.button(who).first().click();
+    await this.page.getByRole("menuitem", { name: `Remove from ${server}` }).click();
+    await this.page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(this.page.getByText(`${who} is out of ${server}.`)).toBeVisible();
+  }
+
   async newChannel(server = "Den") {
     await this.button(server).click({ button: "right" });
     await this.page.getByRole("menuitem", { name: "New channel" }).click();

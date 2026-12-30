@@ -98,7 +98,7 @@ several devices, the 12 words, private messages and calls.
 
 - **The design has not been audited.**
 - Whoever opens an invite link in time can read the server, including its history, until
-  the owner resets the invites.
+  the owner removes someone.
 - The messages and files on your device are not encrypted there. Use disk encryption.
 - If you lose all your devices, your notes are gone. The 12 words only bring back who you
   are.

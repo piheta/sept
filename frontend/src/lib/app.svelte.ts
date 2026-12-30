@@ -50,7 +50,6 @@ export type Dialog =
   | { kind: "edit-server"; server: string }
   | { kind: "move-server"; server: string }
   | { kind: "remove-member"; server: string; person: string }
-  | { kind: "reset-invites"; server: string }
   | { kind: "leave-server"; server: string }
   | { kind: "channel"; server: string; channel?: Channel }
   | { kind: "delete-channel"; server: string; channel: Channel }

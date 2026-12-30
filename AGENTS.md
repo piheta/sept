@@ -156,9 +156,8 @@ released, and what to keep in mind while doing it.
     text (`internal/store/plans.go`). So whoever made it can change it or take it back, as with
     any message, and a reaction says who is coming. It goes from the page after its last day.
 - **New keys** (`internal/store/key.go`, `internal/app/key.go`) are how the owner
-  removes someone, or makes a leaked invite useless. The page says it in these words, and
-  never "key". Both are `App.NewKey`. Someone whom it no longer lists as removed can come
-  back with a new invite, but the page doesn't offer that:
+  removes someone (`App.NewKey`). The page never says "key". Someone whom a newer one no longer
+  lists as removed can come back with a new invite, but the page doesn't offer that:
   - `s.ID` never changes, and is for entries, files and the page. Everything for a node
     uses `s.keys.Room()`. The two are the same until the first new key.
   - A `key` entry has the new secret for each device of each member, sealed for it, and lists

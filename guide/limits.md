@@ -4,16 +4,17 @@
 
 ## Invites and people who were removed
 
-- Whoever opens an invite in time can read the server, including its history, until the
-  owner resets the invites. Those from Sept 0.8 and older have the server's key itself in
-  them, so reset them once everyone in the server has a newer version.
+- Whoever opens an invite in time can read the server, including its history, until it gets
+  a new key. That's when the owner removes someone, or when someone removes a device.
+  Invites from Sept 0.8 and older have the key itself in them, so with a changed Sept they
+  work until then, too.
 - Someone who was removed keeps what they saved, and with a changed Sept their whole copy.
   With one they can also keep a member who was offline from hearing of the new key, and
   read what that member writes meanwhile. The owner's Sept tells them again once a day,
   while it runs.
 - Through such a member they can even get a message or a made-up member into the server. A
-  new key goes to everyone on the server's page, so look there before you reset invites or
-  remove someone else, and remove whoever you don't know.
+  new key goes to everyone on the server's page, so look there before you remove
+  someone else, and remove whoever you don't know.
 - If you remove the person who runs the server's node, move the server to another node
   first.
 - Someone who was removed still knows the access token of the node, if it has one, and can

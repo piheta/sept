@@ -30,9 +30,6 @@ wrote stays. Invites from before stop working.
 The owner finds this by clicking on someone's name. It goes for all of their devices, and
 can't be undone: whoever was removed stays out, also with a new invite.
 
-**Reset invites** gives a server a new key without removing anyone, for when an invite got
-into the wrong hands.
-
 ## Messages, files and profiles
 
 - **Messages** are signed by their author, encrypted with the server's key and stored in a

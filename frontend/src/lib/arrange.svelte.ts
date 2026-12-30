@@ -99,59 +99,10 @@ async function slide(rowsNow: Rows, change: () => void) {
   for (const row of moved) if (!row.style.transform) row.style.transition = "";
 }
 
-/** Lists that people put in order. */
-type Ordered = { ids: string[]; rows: Rows; choose: (ids: string[]) => void };
-
-const serversNow = (): Ordered => ({
-  ids: app.servers.map((s) => s.id),
-  rows: serverRows,
-  choose: setServerOrder,
-});
-
-const channelsNow = (server: Server): Ordered => {
-  const { id } = server;
-  const rows = channelRows(id);
-  return {
-    ids: arranged(server).map((c) => c.id),
-    rows,
-    choose: (ids) => choose(id, ids, rows, "channel", backend.arrangeChannels(id, ids)),
-  };
-};
-
-const rolesNow = (server: Server): Ordered => ({
-  ids: arrangedRoles(server).map((r) => r.id),
-  rows: roleRows,
-  choose: (ids) =>
-    choose(rolesId(server), ids, roleRows, "role", backend.arrangeRoles(server.id, ids)),
-});
-
-/** What moves something one place up or down, or null if nothing is there. */
-function step({ ids, rows, choose }: Ordered, id: string, by: -1 | 1) {
-  const from = ids.indexOf(id);
-  if (from < 0 || !ids[from + by]) return null;
-  return () => {
-    [ids[from], ids[from + by]] = [ids[from + by], ids[from]];
-    void slide(rows, () => choose(ids));
-  };
-}
-
-export const serverStep = (server: Server, by: -1 | 1) => step(serversNow(), server.id, by);
-
-export const roleStep = (server: Server, role: Role, by: -1 | 1) =>
-  step(rolesNow(server), role.id, by);
-
-/** Channels stay among those of their kind. */
-export function channelStep(server: Server, channel: Channel, by: -1 | 1) {
-  const list = arranged(server);
-  const other = list[list.findIndex((c) => c.id === channel.id) + by];
-  return other?.kind === channel.kind ? step(channelsNow(server), channel.id, by) : null;
-}
-
 /** Moves `id` to just before or after `other` in `ids`. */
 function moveNextTo(ids: string[], id: string, other: string, after: boolean) {
   ids.splice(ids.indexOf(id), 1);
   ids.splice(ids.indexOf(other) + (after ? 1 : 0), 0, id);
-  return ids;
 }
 
 let busy = false;
@@ -358,8 +309,10 @@ export function dragChannel(
     aside: (at) => carry(at, handle, spot, look),
     away: (x) => !!sidebar && canSplit() && x > sidebar.getBoundingClientRect().right + EDGE,
     drop(other, after) {
-      const { ids, choose } = channelsNow(server);
-      choose(moveNextTo(ids, channel.id, other.dataset.channel!, after));
+      const { id } = server;
+      const ids = arranged(server).map((c) => c.id);
+      moveNextTo(ids, channel.id, other.dataset.channel!, after);
+      choose(id, ids, channelRows(id), "channel", backend.arrangeChannels(id, ids));
     },
   });
 }
@@ -374,8 +327,9 @@ export function dragServer(e: PointerEvent, server: Server) {
     rows: serverRows,
     span: (rows) => [0, rows.length - 1],
     drop(other, after) {
-      const { ids, choose } = serversNow();
-      choose(moveNextTo(ids, server.id, other.dataset.server!, after));
+      const ids = app.servers.map((s) => s.id);
+      moveNextTo(ids, server.id, other.dataset.server!, after);
+      setServerOrder(ids);
     },
   });
 }
@@ -390,8 +344,9 @@ export function dragRole(e: PointerEvent, server: Server, role: Role) {
     rows: roleRows,
     span: (rows) => [0, rows.length - 1],
     drop(other, after) {
-      const { ids, choose } = rolesNow(server);
-      choose(moveNextTo(ids, role.id, other.dataset.role!, after));
+      const ids = arrangedRoles(server).map((r) => r.id);
+      moveNextTo(ids, role.id, other.dataset.role!, after);
+      choose(rolesId(server), ids, roleRows, "role", backend.arrangeRoles(server.id, ids));
     },
   });
 }

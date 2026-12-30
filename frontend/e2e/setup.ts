@@ -91,7 +91,8 @@ test("someone new sets Sept up once, and nothing stays on", async ({ world }) =>
 
 test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
-  await world.server(ann, bob);
+  const cat = await world.person("Cat");
+  await world.server(ann, bob, cat);
   await ann.button("Add a server").click();
   await ann.page.getByRole("textbox", { name: "Name" }).fill("Shed");
   await ann.button("Create").click();
@@ -108,10 +109,9 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   await bob.page.keyboard.press("Escape");
 
   await ann.page.keyboard.press("Escape");
-  await ann.button("Shed options").click();
-  await ann.page.getByRole("menuitem", { name: "Reset invites" }).click();
-  await ann.button("Reset").click();
-  await expect(ann.page.getByText("Old ones don't work any more.")).toBeVisible();
+  await accept(cat, invite);
+  await expect(cat.button("Shed's page")).toBeVisible();
+  await ann.remove("Cat", "Shed");
 
   await accept(bob, invite);
   const notice = bob.page.getByRole("heading", { name: "You need a new invite to Shed" });
@@ -132,7 +132,7 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   await laptop.page.getByPlaceholder("Name").fill("Liv");
   await laptop.button("Continue").click();
   await laptop.button("Skip").click();
-  await world.server(ann, liv, laptop);
+  await world.server(ann, liv, laptop, await world.person("Cat"));
   await ann.channel("general").click();
   await ann.page.getByRole("textbox", { name: "Message general" }).fill("soup at six");
   await ann.page.keyboard.press("Enter");
@@ -144,7 +144,7 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   const dialog = (name: string) => ann.page.getByRole("dialog", { name });
   const item = (name: string) => ann.page.getByRole("menuitem", { name });
   await ann.openPage();
-  await expect(ann.page.getByRole("heading", { name: "Members 3" })).toBeVisible();
+  await expect(ann.page.getByRole("heading", { name: "Members 4" })).toBeVisible();
   await expect(ann.button("Liv")).toHaveCount(2);
   await ann.button("Liv").first().click();
   const question = dialog("Remove Liv from Den?");
@@ -166,7 +166,7 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   }
 
   // A new invite is no way back, whether it has the same key or a newer one.
-  await expect(ann.page.getByRole("heading", { name: "Members 1" })).toBeVisible();
+  await expect(ann.page.getByRole("heading", { name: "Members 2" })).toBeVisible();
   const invite = async () => {
     await ann.button("Invite").click();
     const text = await dialog("Invite people to Den")
@@ -177,9 +177,7 @@ test("someone who set Sept up twice is removed as both, and stays out", async ({
   };
   await accept(liv, await invite());
   await expect(liv.page.getByRole("alert")).toHaveText("The owner removed you from this server");
-  await ann.button("Den options").click();
-  await item("Reset invites").click();
-  await ann.button("Reset").click();
+  await ann.remove("Cat");
   await accept(laptop, await invite());
   await laptop.page.waitForTimeout(1500);
   await expect(
