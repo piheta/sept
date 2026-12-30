@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- A packing list in a spreadsheet, for a screen that someone shares in the README's film.
+     show(seconds) fills in what was typed by then. -->
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; width: 1280px; height: 720px; overflow: hidden; background: #fff; color: #23272e; font: 15px/1 system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  header { display: flex; align-items: center; gap: 14px; height: 54px; padding: 0 18px; border-bottom: 1px solid #e3e6ea; }
+  header b { font-size: 17px; font-weight: 600; }
+  header span { color: #8a919c; font-size: 13px; }
+  #bar { display: flex; align-items: center; height: 34px; border-bottom: 1px solid #d9dde2; font-size: 14px; }
+  #bar i { width: 64px; text-align: center; color: #666e7a; font-style: normal; border-right: 1px solid #d9dde2; line-height: 34px; }
+  #bar span { padding-left: 12px; }
+  table { border-collapse: collapse; table-layout: fixed; width: 1280px; }
+  th { background: #f4f5f7; color: #666e7a; font-weight: 500; font-size: 13px; height: 26px; border: 1px solid #dfe3e8; }
+  td { height: 31px; padding: 0 10px; border: 1px solid #e6e9ed; white-space: nowrap; overflow: hidden; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.head td { font-weight: 600; background: #eaf2ea; }
+  tr.group td { font-weight: 600; color: #4a6b4d; background: #f7faf7; }
+  tr.sum td { font-weight: 600; border-top: 2px solid #9aa3ad; }
+  td.on { outline: 2px solid #2f7d4f; outline-offset: -2px; }
+  th.on { background: #dcebe0; color: #1f5a38; }
+  footer { position: absolute; inset: auto 0 0; display: flex; height: 34px; background: #f4f5f7; border-top: 1px solid #d9dde2; font-size: 13px; color: #666e7a; }
+  footer span { padding: 0 18px; line-height: 34px; border-right: 1px solid #dfe3e8; }
+  footer span:first-child { background: #fff; color: #1f5a38; font-weight: 600; }
+</style>
+<header><b>LAN packing list</b><span>Saved</span></header>
+<div id="bar"><i id="where"></i><span id="what"></span></div>
+<table></table>
+<footer><span>Packing</span><span>Who drives</span><span>Games</span></footer>
+<script>
+  const rows = [
+    ["What", "How many", "Who brings it", "Watts", "Note"],
+    ["Computers"],
+    ["Desktops", "4", "tess, mika, ravi, nora", "1800", "450 each"],
+    ["Laptops", "3", "ida, sanna, theo", "195", ""],
+    ["Monitors", "7", "everyone", "245", "35 each"],
+    ["Server", "1", "theo", "120", ""],
+    ["Network"],
+    ["Switch, 24 ports", "1", "mika", "20", ""],
+    ["Router", "1", "ida", "10", ""],
+    ["Long cables", "12", "tess", "", "10 m"],
+    ["Power strips", "6", "ravi", "", ""],
+    ["Speakers", "2", "", "", ""],
+    ["Cabin"],
+    ["Projector", "1", "sanna", "310", ""],
+    ["Heater", "1", "", "", ""],
+    ["Lamps", "2", "", "", ""],
+    ["Sum", "", "", "", "max. 3680"],
+  ];
+  /** Row, column, text, and when it is written. */
+  const typed = [
+    [11, 2, "mika", 1], [11, 3, "40", 2.4], [11, 4, "small ones", 3.8], [14, 2, "ravi", 6.2], [14, 3, "800", 7.4],
+    [14, 4, "for upstairs", 9], [15, 2, "ida", 11.6],
+  ];
+  window.show = (t) => {
+    const now = rows.map((r) => [...r]);
+    let on = [11, 2];
+    for (const [r, c, text, from] of typed) {
+      if (t < from - 0.5) break;
+      on = [r, c];
+      now[r][c] = text.slice(0, Math.max(0, Math.floor((t - from) * 11)));
+    }
+    now[16][3] = String(now.slice(1, 16).reduce((sum, r) => sum + (Number(r[3]) || 0), 0));
+    const names = ["A", "B", "C", "D", "E"], widths = [290, 170, 220, 130, 422];
+    document.querySelector("table").innerHTML =
+      `<colgroup><col style="width:48px">${widths.map((w) => `<col style="width:${w}px">`).join("")}</colgroup><tr><th></th>${names.map((n, c) => `<th class="${c === on[1] ? "on" : ""}">${n}</th>`).join("")}</tr>` +
+      now.map((r, i) => `<tr class="${i === 0 ? "head" : r.length === 1 ? "group" : i === 16 ? "sum" : ""}"><th class="${i === on[0] ? "on" : ""}">${i + 1}</th>${names.map((_, c) => `<td class="${c === 3 ? "n" : ""} ${i === on[0] && c === on[1] ? "on" : ""}">${r[c] ?? ""}</td>`).join("")}</tr>`).join("");
+    document.getElementById("where").textContent = names[on[1]] + (on[0] + 1);
+    document.getElementById("what").textContent = now[on[0]][on[1]];
+  };
+</script>

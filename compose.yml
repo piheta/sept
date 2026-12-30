@@ -1,4 +1,4 @@
-# A node, see "Run a node" in README.md. Change the address, and then:
+# A node, see guide/node.md. Change the address, and then:
 #   docker compose up -d
 #   docker compose exec node sept-node -address
 services:

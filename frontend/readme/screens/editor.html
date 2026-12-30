@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- Neovim with its colour scheme retrobox, for a screen that someone shares in the README's
+     film. film.mjs has Neovim itself colour the code, and gives it to openFile().
+     show(seconds) reads through it. -->
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; width: 1280px; height: 720px; overflow: hidden; background: #1c1c1c; color: #ebdbb2; font: 17px/24px "SF Mono", Menlo, Consolas, monospace; -webkit-font-smoothing: antialiased; }
+  pre { margin: 0; font: inherit; tab-size: 4; }
+  pre div { height: 24px; white-space: pre; }
+  pre u { display: inline-block; width: 52px; padding-right: 14px; text-align: right; color: #7c6f64; text-decoration: none; }
+  pre .on { background: #303030; }
+  pre .on u { color: #fabd2f; background: #1c1c1c; font-weight: bold; }
+  #cursor { position: absolute; width: 1ch; height: 24px; background: #ebdbb2; mix-blend-mode: difference; }
+  #status { position: absolute; inset: auto 0 24px; display: flex; justify-content: space-between; height: 24px; padding: 0 10px; background: #504945; color: #ebdbb2; font-weight: bold; }
+  #mode { position: absolute; inset: auto 0 0; height: 24px; padding: 0 10px; font-weight: bold; }
+</style>
+<pre></pre>
+<div id="cursor"></div>
+<div id="status"><span id="file"></span><span id="at"></span></div>
+<div id="mode"></div>
+<script>
+  const ROWS = 28;
+  let lines = [];
+  window.openFile = (file, coloured, styles) => {
+    document.head.append(Object.assign(document.createElement("style"), { textContent: styles }));
+    document.getElementById("file").textContent = file;
+    lines = coloured;
+    while (lines.at(-1) === "") lines.pop();
+  };
+  /** When the cursor stops for a while, and on which line. */
+  const stops = [[0, 20], [1.4, 26], [3, 31], [4.6, 38], [6.4, 43], [8.4, 54], [10.4, 45]];
+  window.show = (t) => {
+    const n = stops.findLastIndex(([from]) => from <= t), [from, line] = stops[n], before = stops[Math.max(0, n - 1)][1];
+    // As with a key held down: line after line, fourteen a second.
+    const row = before + Math.sign(line - before) * Math.min(Math.abs(line - before), Math.floor((t - from) * 14));
+    const first = Math.max(0, Math.min(row - 14, lines.length - ROWS));
+    const text = lines[row].replace(/<[^>]*>/g, "").replace(/&\w+;/g, "x"), column = text.search(/\S|$/);
+    document.querySelector("pre").innerHTML = lines
+      .slice(first, first + ROWS)
+      .map((l, i) => `<div class="${first + i === row ? "on" : ""}"><u>${first + i + 1}</u>${l}</div>`)
+      .join("");
+    const cursor = document.getElementById("cursor").style;
+    cursor.top = `${(row - first) * 24}px`;
+    cursor.left = `calc(66px + ${column}ch)`;
+    document.getElementById("at").textContent = `${row + 1},${column + 1}      ${Math.round((100 * first) / (lines.length - ROWS))}%`;
+  };
+</script>

@@ -1,0 +1,277 @@
+<!doctype html>
+<!-- A small flying game, for a screen that someone shares in the README's film.
+     show(seconds) draws a moment of the flight. -->
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  .hud { position: absolute; color: #fff; font: 600 19px/1.25 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; text-shadow: 0 1px 3px rgb(0 0 0 / 0.55); }
+  .hud small { display: block; font-size: 13px; font-weight: 500; letter-spacing: 0.04em; opacity: 0.8; }
+  .hud b { font-size: 34px; font-variant-numeric: tabular-nums; }
+  /* Away from the corners, where Sept has its own labels on a shared screen. */
+  #rings { right: 860px; top: 26px; text-align: right; }
+  #time { left: 860px; top: 26px; }
+  #speed { left: 40px; top: 318px; }
+  #height { right: 40px; top: 318px; text-align: right; }
+  #compass { left: 50%; top: 30px; width: 360px; margin-left: -180px; height: 34px; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 25% 75%, transparent); }
+  #compass span { position: absolute; top: 0; width: 60px; margin-left: -30px; text-align: center; font-size: 15px; }
+  #compass i { position: absolute; left: 50%; bottom: 0; width: 2px; height: 9px; margin-left: -1px; background: #ffd27a; }
+</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<div class="hud" id="rings"><small>Rings</small><b></b></div>
+<div class="hud" id="time"><small>Time</small><b></b></div>
+<div class="hud" id="speed"><small>Speed</small><b></b> km/h</div>
+<div class="hud" id="height"><small>Altitude</small><b></b> m</div>
+<div class="hud" id="compass"><div></div><i></i></div>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+out vec4 o;
+uniform float t;
+uniform vec3 eye, ahead, plane, ring;
+uniform float roll, bank, pitch, turn, ringTurn;
+const vec3 sun = normalize(vec3(-0.62, 0.30, -0.72));
+const float FAR = 9000.0;
+
+float hash(vec2 p) { p = 50.0 * fract(p * 0.3183099 + vec2(0.71, 0.113)); return fract(p.x * p.y * (p.x + p.y)); }
+// Value noise, and how steep it is.
+vec3 noised(vec2 x) {
+  vec2 p = floor(x), w = fract(x);
+  vec2 u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0), du = 30.0 * w * w * (w * (w - 2.0) + 1.0);
+  float a = hash(p), b = hash(p + vec2(1, 0)), c = hash(p + vec2(0, 1)), d = hash(p + vec2(1, 1));
+  float k1 = b - a, k2 = c - a, k4 = a - b - c + d;
+  return vec3(a + k1 * u.x + k2 * u.y + k4 * u.x * u.y, du * vec2(k1 + k4 * u.y, k2 + k4 * u.x));
+}
+float noise(vec2 x) { return noised(x).x; }
+const mat2 turned = mat2(0.8, -0.6, 0.6, 0.8);
+float ground(vec2 x, int detail) {
+  vec2 p = x / 900.0, d = vec2(0);
+  float a = 0.0, b = 1.0;
+  for (int i = 0; i < detail; i++) {
+    vec3 n = noised(p);
+    d += n.yz;
+    a += b * n.x / (1.0 + dot(d, d)); // steep parts stay smooth, as if worn down
+    b *= 0.5;
+    p = turned * p * 2.0;
+  }
+  // A valley with a lake along the way, and mountains beside it.
+  float side = smoothstep(150.0, 1700.0, abs(x.x + 260.0 * sin(x.y / 1500.0)));
+  return a * mix(150.0, 860.0, side) - mix(142.0, 215.0, side);
+}
+vec3 normalAt(vec2 p, float far) {
+  vec2 e = vec2(max(0.7, 0.0011 * far), 0);
+  return normalize(vec3(ground(p - e.xy, 11) - ground(p + e.xy, 11), 2.0 * e.x, ground(p - e.yx, 11) - ground(p + e.yx, 11)));
+}
+float march(vec3 ro, vec3 rd, float to) {
+  float s = 4.0;
+  for (int i = 0; i < 260; i++) {
+    vec3 p = ro + s * rd;
+    float h = p.y - ground(p.xz, 7);
+    if (h < 0.0012 * s) return s;
+    if (s > to || p.y > 950.0 && rd.y > 0.0) break;
+    s += h * 0.36;
+  }
+  return -1.0;
+}
+float shade(vec3 ro) {
+  float r = 1.0, s = 8.0;
+  for (int i = 0; i < 40; i++) {
+    vec3 p = ro + s * sun;
+    float h = p.y - ground(p.xz, 6);
+    r = min(r, 14.0 * h / s);
+    s += clamp(h * 0.7, 9.0, 130.0);
+    if (r < 0.0 || p.y > 950.0) break;
+  }
+  return smoothstep(0.0, 1.0, clamp(r, 0.0, 1.0));
+}
+float clouds(vec2 p) {
+  float f = 0.0, a = 0.5;
+  for (int i = 0; i < 6; i++) { f += a * noise(p); p = turned * p * 2.03; a *= 0.5; }
+  return f;
+}
+vec3 sky(vec3 rd) {
+  float up = max(rd.y, 0.0), toSun = max(dot(rd, sun), 0.0);
+  vec3 c = mix(vec3(0.86, 0.70, 0.58), vec3(0.23, 0.41, 0.68), pow(min(up * 2.1, 1.0), 0.55));
+  c += vec3(1.0, 0.55, 0.25) * (0.35 * pow(toSun, 6.0) + 0.5 * pow(toSun, 60.0)) + vec3(1.0, 0.85, 0.6) * 4.0 * pow(toSun, 1800.0);
+  if (rd.y > 0.01) {
+    vec2 p = rd.xz / (rd.y + 0.08) * 0.9 + vec2(0.012 * t, 3.0);
+    float d = smoothstep(0.47, 0.82, clouds(p)), lit = smoothstep(0.35, 0.85, clouds(p - 0.12 * sun.xz));
+    c = mix(c, mix(vec3(1.05, 0.84, 0.70), vec3(0.55, 0.52, 0.62), lit), d * 0.8 * smoothstep(0.01, 0.2, rd.y));
+  }
+  return c;
+}
+vec3 haze(vec3 c, vec3 rd, float s) {
+  float f = 1.0 - exp(-pow(s / 5200.0, 1.45));
+  vec3 air = mix(vec3(0.60, 0.61, 0.70), vec3(1.0, 0.70, 0.48), pow(max(dot(rd, sun), 0.0), 5.0));
+  return mix(c, air, f);
+}
+vec3 land(vec3 p, vec3 rd, float s) {
+  vec3 n = normalAt(p.xz, s);
+  float grain = noise(p.xz * 0.05) * 0.6 + noise(p.xz * 0.27) * 0.4;
+  vec3 rock = mix(vec3(0.17, 0.145, 0.13), vec3(0.30, 0.27, 0.25), grain) * (0.75 + 0.5 * noise(vec2(p.y * 0.09, p.x * 0.004)));
+  vec3 grass = mix(vec3(0.075, 0.095, 0.03), vec3(0.16, 0.15, 0.055), noise(p.xz * 0.011));
+  vec3 c = mix(rock, grass, smoothstep(0.62, 0.82, n.y) * (1.0 - smoothstep(260.0, 420.0, p.y + 60.0 * grain)));
+  // Woods: dark, with crowns that catch the light.
+  float wood = smoothstep(0.42, 0.62, noise(p.xz * 0.006) + 0.25 * grain) * smoothstep(0.66, 0.80, n.y) * (1.0 - smoothstep(130.0, 250.0, p.y)) * smoothstep(6.0, 14.0, p.y);
+  float crown = noise(p.xz * 0.19) * noise(p.xz * 0.37 + 7.0);
+  c = mix(c, mix(vec3(0.012, 0.024, 0.012), vec3(0.065, 0.085, 0.03), smoothstep(0.1, 0.55, crown)), wood);
+  n = normalize(n + wood * 0.9 * vec3(noise(p.xz * 0.19 + 3.0) - 0.5, 0, noise(p.xz * 0.19 + 9.0) - 0.5));
+  float snow = smoothstep(330.0, 460.0, p.y + 110.0 * (grain - 0.5)) * smoothstep(0.50, 0.74, n.y);
+  c = mix(c, vec3(0.78, 0.80, 0.86), snow);
+  c = mix(c, vec3(0.30, 0.26, 0.20), (1.0 - smoothstep(1.0, 5.0, p.y)) * 0.8); // the shore
+  float sh = shade(p + n * 2.0), d = max(dot(n, sun), 0.0), up = 0.5 + 0.5 * n.y;
+  vec3 l = d * sh * vec3(3.6, 2.35, 1.45) + up * vec3(0.42, 0.52, 0.74) * 0.85 + max(dot(n, normalize(vec3(-sun.x, 0, -sun.z))), 0.0) * vec3(0.30, 0.22, 0.17);
+  return haze(c * l, rd, s);
+}
+vec3 world(vec3 ro, vec3 rd) {
+  float s = march(ro, rd, FAR), w = rd.y < 0.0 ? -ro.y / rd.y : -1.0;
+  if (w > 0.0 && w < FAR && (s < 0.0 || w < s)) {
+    vec3 p = ro + w * rd;
+    float calm = 1.0 / (1.0 + w * 0.0024);
+    vec2 q = p.xz * 0.11 + vec2(0.5 * t, 0.9 * t), k = p.xz * 0.031 - vec2(0.3 * t, 0);
+    vec3 n = normalize(vec3((noise(q) - 0.5) * 0.11 * calm + (noise(k) - 0.5) * 0.05, 1.0, (noise(q + 5.0) - 0.5) * 0.11 * calm + (noise(k + 5.0) - 0.5) * 0.05));
+    vec3 r = reflect(rd, n); r.y = abs(r.y);
+    float m = march(p + vec3(0, 1, 0), r, 3500.0);
+    vec3 mirrored = m > 0.0 ? land(p + m * r, r, m) : sky(r);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
+    vec3 deep = mix(vec3(0.012, 0.05, 0.06), vec3(0.05, 0.12, 0.11), smoothstep(-26.0, 0.0, ground(p.xz, 6)));
+    vec3 c = mix(deep, mirrored, clamp(fresnel * 1.25 + 0.06, 0.0, 1.0));
+    c += vec3(1.0, 0.75, 0.5) * 2.2 * pow(max(dot(r, sun), 0.0), 420.0);
+    return haze(c, rd, w);
+  }
+  return s > 0.0 ? land(ro + s * rd, rd, s) : sky(rd);
+}
+
+// The plane, seen from behind. The numbers are metres.
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+float capsule(vec3 p, vec3 a, vec3 b, float r1, float r2) { vec3 q = p - a, d = b - a; float h = clamp(dot(q, d) / dot(d, d), 0.0, 1.0); return length(q - d * h) - mix(r1, r2, h); }
+float slab(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r; }
+vec2 nearer(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+vec2 craft(vec3 p) {
+  p.xz *= rot(-turn); p.yz *= rot(pitch); p.xy *= rot(bank);
+  vec2 d = vec2(capsule(p, vec3(0, 0, -2.0), vec3(0, 0.22, 3.3), 0.62, 0.16), 1.0);
+  d = nearer(d, vec2(capsule(p, vec3(0, -0.02, -2.75), vec3(0, 0, -2.0), 0.46, 0.60), 2.0));
+  vec3 w = p - vec3(0, 0.78, -0.75);
+  w.y -= 0.045 * abs(w.x);
+  float chord = 0.78 - 0.035 * abs(w.x);
+  d = nearer(d, vec2(slab(w, vec3(5.1, 0.035, chord), 0.05), abs(w.x) > 4.1 ? 2.0 : 1.0));
+  d = nearer(d, vec2(slab(p - vec3(0, 0.30, 3.05), vec3(1.65, 0.02, 0.40), 0.035), 2.0));
+  vec3 f = p - vec3(0, 0.80, 3.15 + 0.18 * p.y);
+  d = nearer(d, vec2(slab(f, vec3(0.02, 0.62, 0.36), 0.035), 2.0));
+  d = nearer(d, vec2(length((p - vec3(0, 0.50, -0.85)) / vec3(0.50, 0.46, 1.05)) * 0.46 - 0.46, 3.0));
+  float strut = min(capsule(vec3(abs(p.x), p.yz), vec3(0.45, -0.35, -0.7), vec3(2.4, 0.80, -0.7), 0.045, 0.045), capsule(vec3(abs(p.x), p.yz), vec3(0.4, -0.45, -1.0), vec3(1.05, -1.20, -1.0), 0.05, 0.05));
+  d = nearer(d, vec2(strut, 4.0));
+  vec3 g = vec3(abs(p.x) - 1.08, p.y + 1.24, p.z + 1.0);
+  d = nearer(d, vec2(length(vec2(length(g.yz) - 0.20, g.x)) - 0.095, 5.0));
+  return d;
+}
+vec3 facing(vec3 p) { vec2 e = vec2(0.004, 0); return normalize(vec3(craft(p + e.xyy).x - craft(p - e.xyy).x, craft(p + e.yxy).x - craft(p - e.yxy).x, craft(p + e.yyx).x - craft(p - e.yyx).x)); }
+
+vec3 look(vec2 uv) {
+  vec3 f = normalize(ahead - eye), r = normalize(cross(f, vec3(sin(roll), cos(roll), 0))), u = cross(r, f);
+  vec3 rd = normalize(uv.x * r + uv.y * u + 1.75 * f), c = world(eye, rd);
+  float ground = march(eye, rd, FAR);
+  // The next ring to fly through.
+  vec3 q = eye - ring; vec3 z = vec3(sin(ringTurn), 0, cos(ringTurn));
+  float s = -dot(q, z) / dot(rd, z);
+  if (s > 0.0 && (ground < 0.0 || s < ground)) {
+    float e = abs(length(q + s * rd) - 15.0), soft = 0.0016 * s;
+    vec3 gold = vec3(1.0, 0.72, 0.28);
+    c = mix(c, gold * 1.5, 0.92 * (1.0 - smoothstep(0.75, 0.95 + soft, e)));
+    c += gold * 0.30 * exp(-e * 0.65);
+  }
+  float d = max(length(plane - eye) - 7.0, 0.1), side = length(cross(rd, plane - eye));
+  if (side < 6.2) {
+    for (int i = 0; i < 90; i++) {
+      vec3 p = eye + d * rd - plane;
+      vec2 h = craft(p);
+      if (h.x < 0.0004 * d) {
+        vec3 n = facing(p), paint = h.y < 1.5 ? vec3(0.80, 0.78, 0.74) : h.y < 2.5 ? vec3(0.62, 0.055, 0.035) : h.y < 3.5 ? vec3(0.02, 0.03, 0.045) : h.y < 4.5 ? vec3(0.45) : vec3(0.02);
+        vec3 m = reflect(rd, n);
+        float shadow = 1.0;
+        for (float k = 0.12; k < 5.0; k *= 1.55) shadow = min(shadow, clamp(craft(p + n * 0.03 + sun * k).x * 9.0 / k, 0.0, 1.0));
+        float close = clamp(craft(p + n * 0.35).x / 0.35, 0.0, 1.0);
+        vec3 l = max(dot(n, sun), 0.0) * shadow * vec3(3.3, 2.3, 1.55) + close * (0.35 + 0.65 * (0.5 + 0.5 * n.y)) * vec3(0.44, 0.50, 0.66);
+        float gloss = 0.04 + 0.8 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
+        return mix(paint * l, sky(vec3(m.x, abs(m.y), m.z)), h.y > 2.5 && h.y < 3.5 ? 0.35 + gloss : gloss) + shadow * pow(max(dot(m, sun), 0.0), 60.0) * vec3(1.6, 1.2, 0.8);
+      }
+      d += h.x * 0.9;
+      if (d > length(plane - eye) + 8.0) break;
+    }
+  }
+  return c;
+}
+void main() {
+  vec3 c = vec3(0);
+  for (int i = 0; i < 4; i++) {
+    vec2 at = gl_FragCoord.xy + vec2(float(i & 1), float(i >> 1)) * 0.5 - 0.25;
+    c += look((2.0 * at - vec2(1280, 720)) / 720.0);
+  }
+  c *= 0.25 * 0.92;
+  c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); // as a camera would see it
+  c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+  c = mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, 1.12);
+  vec2 q = gl_FragCoord.xy / vec2(1280, 720);
+  o = vec4(c * (0.80 + 0.20 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.22)), 1);
+}
+</script>
+<script>
+  const gl = document.getElementById("c").getContext("webgl2", { preserveDrawingBuffer: true });
+  const program = gl.createProgram();
+  const add = (type, source) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(program, s);
+  };
+  add(gl.VERTEX_SHADER, "#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3 : -1, gl_VertexID == 2 ? 3 : -1, 0, 1); }");
+  add(gl.FRAGMENT_SHADER, document.getElementById("fs").textContent.trim());
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const at = (name) => gl.getUniformLocation(program, name);
+
+  /** Where the plane is after some seconds: up the valley, in long turns. */
+  const speed = 46;
+  const path = (t) => {
+    const z = 1400 - t * speed;
+    return [-260 * Math.sin(z / 1500) + 46 * Math.sin(t / 2.6), 92 + 13 * Math.sin(t / 2.1 + 1), z];
+  };
+  const minus = (a, b) => a.map((v, i) => v - b[i]);
+  const rings = [3.2, 7.4, 11.8, 16.4, 21, 26];
+
+  window.show = (t) => {
+    const here = path(t), next = path(t + 0.2), later = path(t + 0.6);
+    const way = minus(next, here), after = minus(later, next);
+    const turn = Math.atan2(way[0], -way[2]), turning = Math.atan2(after[0], -after[2]) - turn;
+    const lag = path(t - 0.55), eye = [lag[0], lag[1] + 3.6, here[2] + 15.5];
+    const ring = rings.find((r) => r > t - 0.05) ?? 99;
+    const beyond = path(ring + 0.2), place = path(ring);
+    gl.uniform1f(at("t"), t);
+    gl.uniform3fv(at("eye"), eye);
+    gl.uniform3fv(at("plane"), here);
+    gl.uniform3fv(at("ahead"), [here[0] + way[0] * 3, here[1] + 1.5 + way[1] * 2, here[2] - 26]);
+    gl.uniform3fv(at("ring"), place);
+    gl.uniform1f(at("ringTurn"), Math.atan2(beyond[0] - place[0], beyond[2] - place[2]));
+    gl.uniform1f(at("turn"), turn);
+    gl.uniform1f(at("bank"), -turning * 6);
+    gl.uniform1f(at("roll"), turning * 1.1);
+    gl.uniform1f(at("pitch"), Math.atan2(way[1], -way[2]));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    const set = (id, text) => (document.querySelector(`#${id} b`).textContent = text);
+    const clock = 74.2 + t;
+    set("rings", `${4 + rings.filter((r) => r <= t).length} / 12`);
+    set("time", `${Math.floor(clock / 60)}:${(clock % 60).toFixed(1).padStart(4, "0")}`);
+    set("speed", Math.round(166 - way[1] * 14));
+    set("height", Math.round(here[1] * 2.4));
+    const heading = 344 + (turn * 180) / Math.PI;
+    let marks = "";
+    for (let d = Math.ceil((heading - 50) / 15) * 15; d < heading + 50; d += 15) {
+      const name = { 0: "N", 45: "NE", 90: "E", 270: "W", 315: "NW" }[((d % 360) + 360) % 360];
+      marks += `<span style="left:${180 + (d - heading) * 4.2}px">${name ?? ((d % 360) + 360) % 360}</span>`;
+    }
+    document.querySelector("#compass div").innerHTML = marks;
+    gl.finish();
+  };
+</script>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sept: a more private messenger</title>
-<meta name="description" content="A more private messenger for groups: servers, channels, voice calls and screen sharing. There are no accounts, messages are kept on your own devices, and the node that relays them can't read them. For macOS, Windows and Linux.">
+<meta name="description" content="A more private messenger for groups: servers, channels, voice calls and screen sharing. There are no accounts, messages are kept on your own devices, and the node that relays them can't read them. For macOS and Windows, and for Linux without calls.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0f19">
 <meta property="og:title" content="Sept">
@@ -241,8 +241,8 @@ footer a:hover { color: var(--ink); }
           <h2>The app</h2>
           <div class="row"><span>macOS <small>13 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="mac" href="https://github.com/piheta/sept/releases/latest/download/sept-macos.dmg">.dmg</a></span></div>
           <div class="row"><span>Windows <small>10 or later</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="win" href="https://github.com/piheta/sept/releases/latest/download/sept-windows-amd64.exe">x64</a><a role="menuitem" class="chip" data-kind="winarm" href="https://github.com/piheta/sept/releases/latest/download/sept-windows-arm64.exe">ARM</a></span></div>
-          <div class="row"><span>Linux <small>Ubuntu, Debian</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="linux" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.deb">x64 .deb</a><a role="menuitem" class="chip" data-kind="linuxarm" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.deb">ARM .deb</a></span></div>
-          <div class="row"><span>Linux <small>others</small></span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.tar.gz">x64 .tar.gz</a><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.tar.gz">ARM .tar.gz</a></span></div>
+          <div class="row"><span>Linux <small>Ubuntu, Debian. No calls yet</small></span><span class="chips"><a role="menuitem" class="chip" data-kind="linux" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.deb">x64 .deb</a><a role="menuitem" class="chip" data-kind="linuxarm" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.deb">ARM .deb</a></span></div>
+          <div class="row"><span>Linux <small>others. No calls yet</small></span><span class="chips"><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-amd64.tar.gz">x64 .tar.gz</a><a role="menuitem" class="chip" href="https://github.com/piheta/sept/releases/latest/download/sept-linux-arm64.tar.gz">ARM .tar.gz</a></span></div>
           <hr>
           <h2>The node</h2>
           <div class="row"><span>Docker</span><span class="chips"><button role="menuitem" class="chip" type="button" data-copy="ghcr.io/piheta/sept-node">Copy image name</button></span></div>
@@ -254,7 +254,7 @@ footer a:hover { color: var(--ink); }
           <a role="menuitem" class="link" href="https://github.com/piheta/sept/releases">Every release and its notes</a>
         </div>
 
-        <p class="meta" id="meta">For macOS, Windows and Linux. Free and open source.</p>
+        <p class="meta" id="meta">For macOS, Windows and Linux, where calls don't work yet. Free and open source.</p>
         <p class="meta" id="warn" hidden>Windows will warn you the first time you open it. <a href="https://github.com/piheta/sept#install">Here's what to do.</a></p>
       </div>
     </div>
@@ -374,7 +374,7 @@ footer a:hover { color: var(--ink); }
       <div class="yet reveal">
         <div>
           <h3>What to know before relying on it</h3>
-          <p>Sept is new, and these are its limits today. <a href="https://github.com/piheta/sept#what-to-know-before-relying-on-it">The full list</a> is in the README.</p>
+          <p>Sept is new, and these are its limits today. <a href="https://github.com/piheta/sept/blob/main/guide/limits.md">The full list</a> is on GitHub.</p>
         </div>
         <ul>
           <li>A node can't read what it relays, but it does see IP addresses, public keys, and when people are online.</li>
@@ -393,7 +393,7 @@ footer a:hover { color: var(--ink); }
         <h2 id="node-title">Run a node</h2>
         <p>A node is where your group meets. It passes sealed messages on, keeps them for whoever is offline, and forwards calls. Any computer that people can reach on port 7378, over TCP and UDP, can be one.</p>
         <p>The second command prints your node's address. Enter it in Sept under Settings, Connection, and your new servers go on it. People you invite get it with the invite.</p>
-        <p><a href="https://github.com/piheta/sept#run-a-node">Without Docker, and every option</a></p>
+        <p><a href="https://github.com/piheta/sept/blob/main/guide/node.md">At home, without Docker, and every option</a></p>
       </div>
       <div class="reveal" style="--d:100ms">
         <div class="code">
@@ -427,8 +427,8 @@ docker exec sept-node sept-node -address</code></pre>
     mac: { file: "sept-macos.dmg", name: "macOS", note: "For Apple silicon and Intel, macOS 13 or later." },
     win: { file: "sept-windows-amd64.exe", name: "Windows", note: "Windows 10 or later. There's no installer: keep the file where you like." },
     winarm: { file: "sept-windows-arm64.exe", name: "Windows", note: "For ARM, Windows 10 or later. There's no installer: keep the file where you like." },
-    linux: { file: "sept-linux-amd64.deb", name: "Linux", note: "A .deb for Ubuntu 24.04, Debian 13 or later. Other files are in the menu." },
-    linuxarm: { file: "sept-linux-arm64.deb", name: "Linux", note: "An ARM .deb for Ubuntu 24.04, Debian 13 or later. Other files are in the menu." },
+    linux: { file: "sept-linux-amd64.deb", name: "Linux", note: "A .deb for Ubuntu 24.04, Debian 13 or later. You can chat, but calls don't work on Linux yet. Other files are in the menu." },
+    linuxarm: { file: "sept-linux-arm64.deb", name: "Linux", note: "An ARM .deb for Ubuntu 24.04, Debian 13 or later. You can chat, but calls don't work on Linux yet. Other files are in the menu." },
   };
   const $ = (id) => document.getElementById(id);
   const dl = $("dl"), more = $("more"), menu = $("menu");
@@ -457,9 +457,9 @@ docker exec sept-node sept-node -address</code></pre>
       menu.querySelector(`[data-kind="${kind}"]`)?.classList.add("you");
     } else if (kind === "phone") {
       $("dl-label").textContent = "Downloads";
-      $("meta").textContent = v + "Sept runs on macOS, Windows and Linux. There's no phone app.";
+      $("meta").textContent = v + "Sept runs on macOS, Windows and, without calls, Linux. There's no phone app.";
     } else if (version) {
-      $("meta").textContent = `Version ${version}, for macOS, Windows and Linux.`;
+      $("meta").textContent = `Version ${version}, for macOS, Windows and Linux, where calls don't work yet.`;
     }
   }
 

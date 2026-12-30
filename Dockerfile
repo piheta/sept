@@ -1,4 +1,4 @@
-# The node, see "Run a node" in README.md. The app isn't in here.
+# The node, see guide/node.md. The app isn't in here.
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH VERSION=dev
 WORKDIR /src
