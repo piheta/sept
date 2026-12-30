@@ -10,6 +10,8 @@
 // The people on camera and the photos are stock footage. ../guide/pictures/README.md says
 // where it is from. It isn't in the repository: put the files into footage/ under the names
 // below. For whatever is missing, a grey picture of the same size and length takes its place.
+//
+// site.mjs makes the website's from the same evening.
 import { chromium } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -17,19 +19,19 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "vite";
 
-const FPS = 15;
+export const FPS = Number(process.env.FPS) || 15;
 const SCALE = 1.344;
 /** WebP's quality, for what stays and for what is gone after a moment. */
 const SHARP = Number(process.env.SHARP) || 86;
 const MOVING = Number(process.env.MOVING) || 62;
-const PORT = Number(process.env.PORT) || 9331;
+export const PORT = Number(process.env.PORT) || 9331;
 /** A Thursday evening in January, a week before the LAN at the cabin. */
 const TIME = new Date("2027-01-14T20:12:20+01:00");
 
 const here = import.meta.dirname;
 const footage = join(here, "footage");
-const temp = join(here, "temp");
-const shots = join(temp, "shots");
+export const temp = join(here, "temp", String(FPS));
+export const shots = join(temp, "shots");
 const out = join(here, "../../guide/pictures");
 const what = process.argv[2] ?? "all";
 
@@ -66,17 +68,17 @@ const voices = [
 ];
 /** How much of each shared screen the film can need. */
 const screens = {
-  ravi: { page: "flight", from: 11.7, seconds: 18 },
-  mika: { page: "sheet", from: 0.4, seconds: 18 },
-  emil: { page: "editor", from: 0, seconds: 18 },
+  ravi: { page: "flight", from: 11.7, seconds: 20 },
+  mika: { page: "sheet", from: 0.4, seconds: 20 },
+  emil: { page: "editor", from: 0, seconds: 20 },
 };
 
-const ffmpeg = (...args) =>
+export const ffmpeg = (...args) =>
   execFileSync("nice", ["-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "2", ...args]);
 const grey = (size, seed) =>
   ["-f", "lavfi", "-i", `gradients=s=${size}:c0=0x4a5058:c1=0x7b838c:c2=0x5d656e:n=3:seed=${seed}:speed=0.02:r=30`];
 
-const browser = await chromium.launch({
+export const browser = await chromium.launch({
   args: ["--mute-audio", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
 });
 
@@ -183,7 +185,7 @@ function drawIcon() {
 }
 
 /** The game's own code, in the colours that Neovim gives it. */
-function code() {
+export function code() {
   const file = "valley.frag", html = join(temp, "code.html");
   const [, shader] = readFileSync(join(here, "screens/flight.html"), "utf8").match(/<script id="fs"[^>]*>([\s\S]*?)<\/script>/);
   writeFileSync(join(temp, file), shader);
@@ -196,7 +198,7 @@ function code() {
 }
 
 /** Opens the window, and gives what a scene needs to play in it. */
-async function open({ width, height, side, top, bottom, scale = SCALE, corner = 14 }) {
+export async function open({ width, height, side, top, bottom, scale = SCALE, corner = 14 }) {
   const context = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: scale, colorScheme: "dark", locale: "en-GB", timezoneId: "Europe/Oslo",
   });
@@ -255,7 +257,7 @@ async function open({ width, height, side, top, bottom, scale = SCALE, corner = 
     film.speak = (who) => set.call(window.mockCall, who);
   }, counts);
 
-  const s = { page, app, context, frames: [], at: 0, x: width * 0.62, y: height * 0.72 };
+  const s = { page, app, context, frames: [], marks: {}, at: 0, x: width * 0.62, y: height * 0.72 };
   /** Puts the pointer there: an arrow, or a hand while the app says that it holds something. */
   const place = async () => {
     const holds = await app.evaluate(() => document.documentElement.style.cursor === "grabbing");
@@ -341,18 +343,17 @@ async function open({ width, height, side, top, bottom, scale = SCALE, corner = 
 }
 
 /** Joins the call with everything on. */
-async function joinCall(s) {
+export async function joinCall(s) {
   await s.click(s.app.getByRole("button", { name: "Lounge" }).first());
   await s.wait(300);
   await s.app.evaluate(() => (window.mockCall.streams = { ...window.film.streams }));
 }
 
 /** Wide enough for the names of two channels side by side. */
-const WINDOW = { width: 1000, height: 667, side: 26, top: 24, bottom: 32 };
+export const WINDOW = { width: 1000, height: 667, side: 26, top: 24, bottom: 32 };
 
-/** An evening: a chat, the call with everyone's screens, and the plan for the weekend. */
-async function film() {
-  const s = await open(WINDOW);
+/** An evening: a chat, the call with everyone's screens (for so many ms), and the plan for the weekend. */
+export async function play(s, look = 1500) {
   const { app, page } = s;
   const nav = app.getByRole("navigation"), chat = nav.getByRole("button", { name: /^general/ });
   await s.click(chat);
@@ -377,6 +378,7 @@ async function film() {
   });
   await s.wait(600);
 
+  s.marks.call = s.frames.length;
   await joinCall(s);
   await s.click(app.getByRole("button", { name: "Watch all" }));
   await s.wait(500);
@@ -384,7 +386,9 @@ async function film() {
   await s.glide(262, 330);
   await page.mouse.down();
   await page.mouse.up();
-  await s.wait(1500);
+  s.marks.all = s.frames.length;
+  await s.wait(look);
+  s.marks.large = s.frames.length;
   await s.click(app.getByRole("button", { name: "Make larger: ravi's screen" }), { x: 0.6 });
   await s.wait(500);
 
@@ -401,14 +405,24 @@ async function film() {
   await s.click(app.getByRole("button", { name: "Close Lounge" }));
   await s.wait(300);
 
+  s.marks.page = s.frames.length;
   await s.click(nav.getByRole("button", { name: "Off by One's page" }));
   await s.wait(900);
   await s.click(app.getByRole("button", { name: "I'm in" }));
   await s.wait(1300);
-  await s.context.close();
+}
+
+export function keep(frames) {
   rmSync(shots, { recursive: true, force: true });
   mkdirSync(shots);
-  s.frames.forEach((png, i) => writeFileSync(join(shots, `${String(i).padStart(4, "0")}.png`), png));
+  frames.forEach((png, i) => writeFileSync(join(shots, `${String(i).padStart(4, "0")}.png`), png));
+}
+
+async function film() {
+  const s = await open(WINDOW);
+  await play(s);
+  await s.context.close();
+  keep(s.frames);
   if (what !== "frames") encode(join(out, "sept.webp"));
 }
 
@@ -539,15 +553,23 @@ async function pictures() {
   await s.context.close();
 }
 
-const server = await createServer({ root: join(here, ".."), logLevel: "error", server: { port: PORT, strictPort: true, host: "127.0.0.1", hmr: false, watch: null } });
-await server.listen();
-try {
-  await prepare();
-  mkdirSync(out, { recursive: true });
-  if (what === "encode") encode(process.env.OUT);
-  else if (what !== "pictures") await film();
-  if (what === "all" || what === "pictures") await pictures();
-} finally {
-  await browser.close();
-  await server.close();
+/** Does it with the app's page running, and everything prepared. */
+export async function run(work) {
+  const server = await createServer({ root: join(here, ".."), logLevel: "error", server: { port: PORT, strictPort: true, host: "127.0.0.1", hmr: false, watch: null } });
+  await server.listen();
+  try {
+    await prepare();
+    await work();
+  } finally {
+    await browser.close();
+    await server.close();
+  }
 }
+
+if (import.meta.main)
+  await run(async () => {
+    mkdirSync(out, { recursive: true });
+    if (what === "encode") encode(process.env.OUT);
+    else if (what !== "pictures") await film();
+    if (what === "all" || what === "pictures") await pictures();
+  });

@@ -75,7 +75,7 @@ released, and what to keep in mind while doing it.
 | `.github/workflows` | `go.yml` runs the tests, `release.yml` builds releases, `codeql.yml` scans |
 | `docs/` | The website, which GitHub Pages serves from this folder on `main`. `preview.jpg` is what links to it show |
 | `guide/` | The pages that the README links to, and its pictures. They aren't in `docs/`, which would put them on the website as plain text |
-| `frontend/readme` | Makes the film and the pictures in the README from the demo page: `cd frontend && node readme/film.mjs`. It needs `ffmpeg`, `nvim`, `cwebp` and `webpmux`, and the footage that `guide/pictures/README.md` lists. Make them again when the app looks different |
+| `frontend/readme` | Makes the film and the pictures in the README from the demo page: `cd frontend && node readme/film.mjs`. `site.mjs` makes the website's. They need `ffmpeg`, `nvim`, `cwebp` and `webpmux`, and the footage that `guide/pictures/README.md` lists. Make them again when the app looks different |
 
 ## How it works, briefly
 
@@ -535,9 +535,10 @@ ask the maintainer to try it by hand instead of moving their pointer:
 
 ## The website
 
-`docs/index.html` is the site at https://sept.chat. It is one file with no build
-step. GitHub Pages publishes it whenever `main` is pushed, and `docs/CNAME`
-gives it its domain. Preview it with `python3 -m http.server -d docs 9335`.
+`docs/index.html` is the site at https://sept.chat, and `docs/release-notes.html` says what's
+new in each version. Each is one file with no build step. GitHub Pages publishes them
+whenever `main` is pushed, and `docs/CNAME` gives them their domain. Preview them with
+`python3 -m http.server -d docs 9335`.
 
 The domain is registered at Cloudflare. Its records point at `piheta.github.io`
 and stay DNS only (grey cloud): proxied, Cloudflare would rewrite the page's
@@ -546,8 +547,18 @@ scripts and GitHub couldn't renew its certificate.
 - The download button links to `releases/latest/download/<file>`, so release
   files have to keep their names. Push a link to a new file only once a release
   that has it is published.
-- `app.webp` and `app-1280.webp` are the demo page (`?mock`) at 1280×800, taken
-  with a transparent background so the window shows the scene behind it.
+- `docs/release-notes.html` is https://sept.chat/release-notes. The app opens that address
+  after an update, so it can never change. GitHub finds the file without its `.html`, and
+  Python's server doesn't.
+- `cd frontend && node readme/site.mjs` makes the films, the pictures and `preview.jpg` from
+  the demo page, like the README's. With `film`, `small`, `pictures` or `preview` it only makes
+  those. What shines through the windows is the scene at the top of the page.
+- `film.mp4` is for wide windows and `film-small.mp4` for phones. Each begins with the picture
+  that stands in for it, `film.webp` or `film-small.webp`, and goes round without a cut. The
+  script says when each part begins. That goes into `data-at` and `data-small` under the film,
+  and when the call begins into `data-again` and `data-again-small`.
+- Safari wants films from a server that can send parts of a file. GitHub's can, and Python's
+  can't. So a film that doesn't play in a preview may still be fine.
 - Keep its tone plain: say what Sept does and what it doesn't do yet, without
   comparing it to other apps by name.
 
@@ -612,6 +623,10 @@ someone was, a fixed release is better than going back.
 8. **Update the nodes.** The official one does it by itself. For others, install the new
    `sept-node` from the release, or pull the new image, and restart it. The address and
    token stay the same. Then check that a call goes through it, over UDP and over TCP.
+9. **Say on the website what's new.** In `docs/release-notes.html`, copy one of the blocks to the
+   top, with one short sentence for each thing that people notice. The website goes online with
+   every push of `main`. So push nothing in `docs/` before the release that it describes is
+   published, but do it soon after: updated apps open that page.
 
 Releases up to 0.8.0 had no certificate for macOS, which warned about them, and took each
 version for another program: it asked for the microphone, the camera and the screen again

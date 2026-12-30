@@ -1,7 +1,8 @@
 # The pictures in the README
 
 `frontend/readme/film.mjs` makes them from the app's own interface, on invented data. The
-names, the messages and the plans are made up.
+names, the messages and the plans are made up. The films and pictures on the website show the
+same, and `site.mjs` makes them.
 
 The game, its code, the spreadsheet, the server's icon and lea's profile picture were made
 for them, and are part of Sept. The rest is from others. It keeps its own license and isn't under the GPL:

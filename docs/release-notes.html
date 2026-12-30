@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What's new in Sept</title>
+<meta name="description" content="The release notes of Sept, a more private messenger: what you'll notice in each version, in a few short sentences.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0f19">
+<meta property="og:title" content="What's new in Sept">
+<meta property="og:description" content="What you'll notice in each version, in a few short sentences.">
+<meta property="og:image" content="https://sept.chat/preview.jpg">
+<meta property="og:url" content="https://sept.chat/release-notes">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://sept.chat/release-notes">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<!-- Sept opens this page after an update, so its address can never change. -->
+<style>
+/* The looks are those of index.html. */
+:root {
+  --bg: #0a0f19; --ink: #eef0f5; --mute: #a2a9b9; --faint: #7c8497; --line: rgb(255 255 255 / 0.09); --accent: oklch(78% 0.11 255);
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Ubuntu, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 18px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 85%, transparent); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: 1320px; margin: 0 auto; padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right)); }
+.scene { position: relative; isolation: isolate; overflow: hidden; background: linear-gradient(180deg, #0a0f19 0%, #0e1527 28%, #182039 52%, #2a2b4b 68%, #4a3a58 80%, #6c4f61 90%); }
+.scene svg { position: absolute; z-index: -1; left: 0; width: 100%; }
+.stars { top: 0; height: 70%; fill: #fff; }
+.land { bottom: 0; height: 130px; }
+nav { display: flex; align-items: center; justify-content: space-between; height: 80px; }
+.mark { font: 700 16px/1 var(--mono); letter-spacing: -0.02em; text-decoration: none; }
+.mark span { color: var(--faint); margin-right: 0.6ch; }
+nav ul { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0; padding: 0; }
+nav ul a { display: block; padding: 9px 13px; border-radius: 9px; color: var(--mute); text-decoration: none; font-size: 16px; transition: color 0.2s, background-color 0.2s; }
+nav ul a:hover { color: var(--ink); background: rgb(255 255 255 / 0.06); }
+nav ul .get { padding: 9px 16px; background: #fff; color: #0a0f19; font-weight: 620; }
+nav ul .get:hover { background: #eceef3; color: #0a0f19; }
+.top { padding-block: clamp(36px, 7vh, 76px) clamp(130px, 19vh, 176px); }
+h1 { margin: 0 0 18px; font-weight: 650; font-size: clamp(50px, 8vw, 104px); line-height: 0.95; letter-spacing: -0.045em; }
+.top p { margin: 0; color: #c3c9d7; font-size: clamp(19px, 1.6vw, 22px); }
+main { padding-block: clamp(28px, 5vh, 56px) clamp(60px, 10vh, 112px); }
+details { border-top: 1px solid var(--line); }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { display: flex; align-items: baseline; padding: 17px 0; color: var(--mute); font-size: 16px; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary b { width: clamp(92px, 17vw, 240px); font-size: 20px; font-weight: 620; letter-spacing: -0.01em; color: var(--ink); }
+summary::after { content: ""; align-self: center; width: 8px; height: 8px; margin: -4px 6px 0 auto; border: solid var(--faint); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 0.25s var(--ease); }
+[open] summary::after { transform: translateY(4px) rotate(225deg); }
+summary:hover b, summary:hover::after { color: var(--accent); border-color: var(--accent); }
+details ul { margin: 0; padding: 0 0 26px 1.1em; color: var(--mute); }
+details li { padding: 4px 0; }
+details li::marker { color: var(--faint); }
+details[open]:first-of-type li { color: var(--ink); }
+@media (max-width: 700px) { .land { height: 88px; } .top { padding-block: 28px 104px; } main { padding-top: 6px; } }
+@media (min-width: 701px) { details ul { padding-left: calc(clamp(92px, 17vw, 240px) + 1.1em); } }
+.all { margin: 28px 0 0; color: var(--mute); }
+.all a { color: var(--accent); text-decoration: none; }
+.all a:hover { text-decoration: underline; }
+footer { border-top: 1px solid var(--line); padding: 32px 0 44px; color: var(--faint); font-size: 15.5px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; justify-content: space-between; }
+footer ul { display: flex; flex-wrap: wrap; gap: 6px 24px; list-style: none; margin: 0; padding: 0; }
+footer a { color: var(--mute); text-decoration: none; }
+footer a:hover { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { summary::after, nav ul a { transition: none; } }
+</style>
+</head>
+<body>
+
+<div class="scene">
+  <svg class="stars" viewBox="0 0 1600 300" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><circle cx="0" cy="8" r="0.9" opacity="0.42"/><circle cx="406" cy="11" r="0.6" opacity="0.46"/><circle cx="998" cy="149" r="1.4" opacity="0.62"/><circle cx="180" cy="239" r="0.8" opacity="0.24"/><circle cx="698" cy="53" r="1.4" opacity="0.42"/><circle cx="963" cy="239" r="1.1" opacity="0.35"/><circle cx="739" cy="36" r="0.6" opacity="0.17"/><circle cx="909" cy="38" r="1.5" opacity="0.42"/><circle cx="58" cy="28" r="1.5" opacity="0.42"/><circle cx="881" cy="119" r="1.4" opacity="0.35"/><circle cx="1091" cy="180" r="1.2" opacity="0.31"/><circle cx="1576" cy="202" r="1.1" opacity="0.32"/><circle cx="436" cy="11" r="1.2" opacity="0.64"/><circle cx="750" cy="97" r="0.8" opacity="0.56"/><circle cx="304" cy="194" r="1.5" opacity="0.35"/><circle cx="1291" cy="181" r="1.5" opacity="0.32"/><circle cx="1108" cy="108" r="0.6" opacity="0.19"/><circle cx="1278" cy="209" r="1.1" opacity="0.57"/><circle cx="597" cy="5" r="0.7" opacity="0.49"/><circle cx="1028" cy="46" r="1.1" opacity="0.51"/><circle cx="64" cy="265" r="0.9" opacity="0.57"/><circle cx="1551" cy="144" r="1.5" opacity="0.49"/><circle cx="1580" cy="131" r="0.9" opacity="0.17"/><circle cx="117" cy="242" r="1.2" opacity="0.38"/><circle cx="765" cy="106" r="0.7" opacity="0.43"/><circle cx="573" cy="229" r="1.2" opacity="0.20"/><circle cx="857" cy="44" r="1.0" opacity="0.53"/><circle cx="468" cy="140" r="1.6" opacity="0.26"/><circle cx="1209" cy="146" r="0.9" opacity="0.33"/><circle cx="1079" cy="268" r="1.0" opacity="0.65"/><circle cx="148" cy="95" r="0.6" opacity="0.41"/><circle cx="989" cy="98" r="1.1" opacity="0.41"/><circle cx="257" cy="91" r="0.9" opacity="0.65"/><circle cx="732" cy="201" r="1.5" opacity="0.61"/><circle cx="790" cy="118" r="1.1" opacity="0.37"/><circle cx="916" cy="292" r="1.4" opacity="0.35"/><circle cx="986" cy="120" r="0.8" opacity="0.65"/><circle cx="1278" cy="71" r="1.2" opacity="0.20"/><circle cx="1438" cy="178" r="0.9" opacity="0.39"/><circle cx="1463" cy="294" r="0.8" opacity="0.39"/><circle cx="1121" cy="287" r="1.5" opacity="0.49"/><circle cx="1044" cy="222" r="1.4" opacity="0.28"/><circle cx="1268" cy="131" r="0.5" opacity="0.33"/><circle cx="192" cy="219" r="1.2" opacity="0.35"/><circle cx="1313" cy="32" r="0.5" opacity="0.39"/><circle cx="62" cy="121" r="1.2" opacity="0.36"/><circle cx="1581" cy="285" r="1.2" opacity="0.60"/><circle cx="1205" cy="240" r="1.4" opacity="0.47"/><circle cx="1294" cy="241" r="0.9" opacity="0.47"/><circle cx="1410" cy="166" r="0.6" opacity="0.63"/><circle cx="1354" cy="45" r="1.3" opacity="0.63"/><circle cx="927" cy="196" r="0.9" opacity="0.57"/><circle cx="606" cy="157" r="0.8" opacity="0.23"/><circle cx="193" cy="235" r="1.6" opacity="0.38"/><circle cx="667" cy="75" r="0.6" opacity="0.37"/><circle cx="606" cy="22" r="1.2" opacity="0.40"/><circle cx="654" cy="74" r="0.9" opacity="0.49"/><circle cx="944" cy="25" r="1.5" opacity="0.39"/><circle cx="817" cy="60" r="0.9" opacity="0.53"/><circle cx="1532" cy="78" r="0.8" opacity="0.57"/></svg>
+  <svg class="land" viewBox="0 0 1600 130" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="#46496b" d="M0 34C160 12 300 6 470 22S820 44 1010 24S1400 10 1600 30V130H0Z"/>
+    <path fill="#2d3150" d="M0 66C180 42 330 58 520 46S860 76 1080 58S1420 40 1600 62V130H0Z"/>
+    <path fill="#1a2036" d="M0 92C220 72 420 100 650 84S1040 76 1260 94S1490 104 1600 88V130H0Z"/>
+    <path fill="#0a0f19" d="M0 118C280 104 560 126 860 114S1380 108 1600 120V130H0Z"/>
+  </svg>
+  <header class="wrap">
+    <nav aria-label="Site">
+      <a class="mark" href="./" aria-label="Sept"><span>//</span>sept</a>
+      <ul>
+        <li><a href="https://github.com/piheta/sept">Source</a></li>
+        <li><a class="get" href="./">Download</a></li>
+      </ul>
+    </nav>
+  </header>
+  <div class="wrap top">
+    <h1>What's new</h1>
+    <p>Sept keeps itself up to date. This is what you'll notice.</p>
+  </div>
+</div>
+
+<main>
+  <div class="wrap">
+    <!-- For a new release, copy one of these to the top, with a short sentence for each thing
+         that people notice. Only the newest has the word "open". -->
+    <details open>
+      <summary><b>0.10.0</b> 31 December 2026</summary>
+      <ul>
+        <li>Each server has a page with its pictures, plans, pinned messages and members.</li>
+        <li>With roles, others can look after that page and the channels, or delete what someone wrote.</li>
+        <li>A channel can be for everyone to read, and for some to write in.</li>
+        <li>You can move a shared screen into a window of its own.</li>
+        <li>Point at the icon of a shared screen to see a small preview of it.</li>
+        <li>Screens show up faster, and voices have fewer gaps on bad Wi-Fi.</li>
+        <li>What someone shares from Windows is no longer too dark on a Mac.</li>
+        <li>On Windows, the whole window has one colour, up to the title bar.</li>
+        <li>If your line is too slow for all cameras, Sept hides some so that you still hear everyone.</li>
+        <li>Making someone louder no longer gives others an echo.</li>
+        <li>Messages that come in late stand where they came in.</li>
+        <li>Sept removes where a photo or video was taken before it sends it.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.9.0</b> 27 December 2026</summary>
+      <ul>
+        <li>You can be the same person on several devices.</li>
+        <li>A device that you remove can't read what comes after.</li>
+        <li>If you lose all your devices, 12 words show friends that it's still you.</li>
+        <li>Invites are short links, and work for a week.</li>
+        <li>What you delete or change is gone from everyone's device after a month.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.8.1</b> 25 December 2026</summary>
+      <ul>
+        <li>On a Mac, Sept opens without a warning.</li>
+        <li>A headset that you connect during a call is used right away.</li>
+        <li>Others keep hearing you while you go to another voice channel.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.8.0</b> 25 December 2026</summary>
+      <ul>
+        <li>You can remove someone from a server that you own.</li>
+        <li>Reset the invites of a server, and all earlier ones stop working.</li>
+        <li>A server that you were removed from turns grey, and says why.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.7.0</b> 24 December 2026</summary>
+      <ul>
+        <li>Sept keeps itself up to date, and never restarts during a call.</li>
+        <li>If a new version doesn't work on your computer, the one before comes back.</li>
+        <li>On most Linux computers, Sept no longer closes right after it opens.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.6.1</b> 23 December 2026</summary>
+      <ul>
+        <li>A short introduction shows new people what is different about Sept.</li>
+        <li>On a Mac, Sept says what the microphone, the camera and notifications are for before macOS asks.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.6.0</b> 23 December 2026</summary>
+      <ul>
+        <li>Your system tells you about new messages, and a click opens the chat.</li>
+        <li>Sept's icon shows how many messages are unread.</li>
+        <li>Sept keeps running when you close its window, so you still get messages.</li>
+        <li>Sept can start when you log in.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.5.1</b> 23 December 2026</summary>
+      <ul>
+        <li>Most emotes are drawn again, and sharp.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.5.0</b> 23 December 2026</summary>
+      <ul>
+        <li>Voices sound better, and a shared screen's sound is in stereo.</li>
+        <li>Voices break up much less on bad Wi-Fi.</li>
+        <li>A shared screen only opens when you click Watch, and has a volume of its own.</li>
+        <li>You can mute channels, servers and private chats.</li>
+        <li>Code blocks are coloured by their language.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.4.3</b> 22 December 2026</summary>
+      <ul>
+        <li>Drop files on a chat to add them to your message.</li>
+        <li>You can copy a picture, and zoom in on it.</li>
+        <li>In a call, you hear when someone starts to share their screen.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.4.0</b> 21 December 2026</summary>
+      <ul>
+        <li>Calls have cameras. Yours is off until you turn it on.</li>
+        <li>Click a camera or a shared screen to make it the largest.</li>
+        <li>New servers go on Sept's own node, so you don't need one of yours.</li>
+        <li>Sept has a new icon.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.3.0</b> 21 December 2026</summary>
+      <ul>
+        <li>Sept has a new look, with panels of frosted glass.</li>
+        <li>Drag a channel or a person onto the open chat to see both side by side.</li>
+        <li>While you're in a call, its buttons stay in the top right.</li>
+        <li>You can put your servers in your own order.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.2.3</b> 21 December 2026</summary>
+      <ul>
+        <li>A server can have a picture or a GIF as its icon.</li>
+        <li>Owners can put channels in order, and everyone sees them that way.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.2.2</b> 20 December 2026</summary>
+      <ul>
+        <li>You can keep notes in a chat with yourself.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.2.1</b> 20 December 2026</summary>
+      <ul>
+        <li>The People tab lists everyone you share a server with, and a click opens your chat.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.2.0</b> 20 December 2026</summary>
+      <ul>
+        <li>You can write private messages to anyone you share a server with.</li>
+        <li>The first message arrives as a request, which they accept, answer or decline.</li>
+      </ul>
+    </details>
+    <details>
+      <summary><b>0.1.0</b> 20 December 2026</summary>
+      <ul>
+        <li>The first version has servers with text and voice channels, calls with several shared screens, files and profiles.</li>
+        <li>You can run a node of your own with one command.</li>
+      </ul>
+    </details>
+    <p class="all">Everything else that changed is in <a href="https://github.com/piheta/sept/releases">the notes on GitHub</a>.</p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><span style="font-family:var(--mono)">// sept</span>, free software under the GPL 3.0</span>
+    <ul>
+      <li><a href="./">Sept</a></li>
+      <li><a href="https://github.com/piheta/sept">Source</a></li>
+      <li><a href="https://github.com/piheta/sept/releases">Releases</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

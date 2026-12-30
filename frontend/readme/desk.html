@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- A Mac's desk for the website: someone's editor, and in front of it a friend's screen in
+     Sept's own window for it, and a notification. site.mjs fills it. -->
+<meta charset="utf-8" />
+<title>Desk</title>
+<style>
+  :root { color-scheme: dark; font: 13px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: url(/film/sky.png) center / cover; color: #fff; -webkit-font-smoothing: antialiased; }
+  .window { position: absolute; border-radius: 12px; overflow: hidden; background: #1c1c1c; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.7), 0 22px 60px rgb(0 0 0 / 0.55); }
+  .window::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.28); pointer-events: none; }
+  header { position: relative; height: 28px; background: #2b2b2d; text-align: center; font-weight: 600; line-height: 28px; color: #dcdcde; }
+  header i { position: absolute; top: 8px; left: 9px; width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; box-shadow: 20px 0 #febc2e, 40px 0 #28c840; }
+  .back header i { background: #58585b; box-shadow: 20px 0 #58585b, 40px 0 #58585b; }
+  #editor { left: 34px; top: 30px; width: 1040px; height: 613px; }
+  #editor iframe { width: 1280px; height: 720px; border: 0; transform: scale(0.8125); transform-origin: 0 0; }
+  #screen { right: 34px; bottom: 34px; width: 560px; }
+  #screen img { display: block; width: 100%; }
+  #note { position: absolute; right: 34px; top: 26px; width: 344px; box-sizing: border-box; display: flex; gap: 10px; align-items: center; padding: 11px 14px 11px 11px; border-radius: 22px; background: rgb(46 50 68 / 0.82); backdrop-filter: blur(30px) saturate(1.6); box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.25), 0 10px 34px rgb(0 0 0 / 0.4); }
+  #note img { width: 40px; height: 40px; }
+  #note b { display: block; }
+  /* On phones only the corner with the two of them is there. */
+  @media (max-width: 700px) {
+    #editor { left: auto; right: -260px; top: 24px; }
+    #screen { right: 20px; bottom: 22px; width: 400px; }
+    #note { right: 20px; top: 18px; width: 320px; }
+  }
+</style>
+<div id="editor" class="window back"><header><i></i>nvim valley.frag</header><iframe src="/film/editor.html"></iframe></div>
+<div id="screen" class="window"><header><i></i>ravi's screen</header><img src="/film/popout.png" alt="" /></div>
+<div id="note"><img src="/film/appicon.png" alt="" /><span><b>tess</b>is the haze in yet? I'll make a build</span></div>

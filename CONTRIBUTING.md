@@ -28,7 +28,7 @@ mind, and how to test calls and several devices.
 | `internal/store` | the history: signed entries, and what follows from them |
 | `internal/invite`, `internal/identity` | keys and encryption |
 | `frontend/src/lib/call.svelte.ts` | capturing, sending and receiving calls |
-| `frontend/readme` | what makes the film and the pictures in the README |
+| `frontend/readme` | what makes the films and the pictures in the README and on the website |
 | `guide` | the pages that the README links to |
 | `docs` | the website at [sept.chat](https://sept.chat) |
 

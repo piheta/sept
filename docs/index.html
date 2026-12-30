@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sept: a more private messenger</title>
-<meta name="description" content="A more private messenger for groups: servers, channels, voice calls and screen sharing. There are no accounts, messages are kept on your own devices, and the node that relays them can't read them. For macOS and Windows, and for Linux without calls.">
+<meta name="description" content="A more private messenger for groups: servers with channels, private messages, and calls with cameras and screens. There are no accounts, messages are kept on your own devices, and the node that relays them can't read them. For macOS and Windows, and for Linux without calls.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0f19">
 <meta property="og:title" content="Sept">
@@ -21,7 +21,7 @@
   --band: #0d1422;
   --ink: #eef0f5;
   --mute: #a2a9b9;
-  --faint: #6b7386;
+  --faint: #7c8497;
   --line: rgb(255 255 255 / 0.09);
   --accent: oklch(78% 0.11 255);
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Ubuntu, "Helvetica Neue", sans-serif;
@@ -47,7 +47,7 @@ h2 { margin: 0 0 16px; font-size: clamp(34px, 4.4vw, 56px); line-height: 1.02; l
 .stars { position: absolute; z-index: -2; top: 0; left: 0; width: 100%; height: 60%; fill: #fff; }
 .stars .tw { animation: tw 5s ease-in-out infinite; }
 @keyframes tw { 50% { opacity: 0.08; } }
-.land { position: absolute; z-index: -1; left: 0; bottom: 0; width: 100%; height: 64%; }
+.land { position: absolute; z-index: -1; left: 0; bottom: 0; width: 100%; height: 64%; overflow: visible; }
 
 nav { display: flex; align-items: center; justify-content: space-between; height: 80px; }
 .mark { font: 700 16px/1 var(--mono); letter-spacing: -0.02em; text-decoration: none; display: inline-flex; align-items: baseline; }
@@ -101,17 +101,49 @@ h1 { margin: 0 0 clamp(28px, 4vh, 44px); font-weight: 650; font-size: clamp(50px
 /* The app's window, translucent like on a desktop */
 .window { margin: 0 auto; max-width: 1320px; padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right)); }
 .frame {
-  position: relative; border-radius: 18px; overflow: hidden;
-  background: rgb(20 24 36 / 0.5); backdrop-filter: blur(34px) saturate(1.5); -webkit-backdrop-filter: blur(34px) saturate(1.5);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 0 0 1px rgb(0 0 0 / 0.55), 0 60px 140px -30px rgb(0 0 0 / 0.85);
+  position: relative; border-radius: 1.27% / 1.96%; overflow: hidden; background: #151a2a;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 60px 140px -30px rgb(0 0 0 / 0.85);
 }
-.frame img, .frame .lights { display: block; width: 100%; height: auto; }
-.frame .lights { position: absolute; inset: 0; }
+.frame img { display: block; width: 100%; height: auto; }
+.frame video { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.frame video.on { opacity: 1; }
+.chapters { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 40px; gap: 0 28px; margin: clamp(22px, 3.4vh, 34px) 0 0; padding: 0; list-style: none; }
+.chapters li { padding: 15px 0 0; border-top: 1px solid rgb(255 255 255 / 0.17); font-size: 16px; line-height: 1.5; color: #c3c9d7; transition: border-color 0.3s; }
+.chapters b { display: block; margin-bottom: 3px; font-size: 18px; font-weight: 620; letter-spacing: -0.01em; color: var(--ink); }
+.chapters button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.js .chapters li.now { border-color: var(--accent); }
+.chapters li.hold { padding: 0; border: 0; }
+.chapters .hold button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--mute); background: rgb(255 255 255 / 0.08); transition: background-color 0.15s, color 0.15s; }
+.chapters .hold button:hover { color: var(--ink); background: rgb(255 255 255 / 0.16); }
+.hold button[hidden], .hold .on, .hold button.playing .off { display: none; }
+.hold button.playing .on { display: block; }
+@media (max-width: 1000px) { .chapters { grid-template-columns: repeat(2, minmax(0, 1fr)) 40px; gap: 26px 28px; } .chapters .hold { grid-area: 1 / 3; } .chapters li:nth-child(n + 3):not(.hold) { grid-row: 2; } }
+@media (max-width: 700px) {
+  .frame { border-radius: 2.22% / 1.82%; }
+  .chapters { display: block; }
+  .chapters li { padding: 13px 0 15px; }
+  .chapters .hold { position: absolute; right: 0; top: 10px; }
+  .chapters li:first-child { padding-right: 56px; }
+}
+
+/* What else it does */
+.else h2 { margin-bottom: clamp(26px, 4vh, 40px); }
+.else .side { display: grid; gap: 24px clamp(32px, 4vw, 64px); align-items: center; }
+.else img { display: block; width: 100%; height: auto; }
+.else .desk { border-radius: 16px; box-shadow: 0 0 0 1px var(--line); }
+.else .shot { border-radius: 2.5% / 2.79%; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 30px 60px -30px #000; }
+.else h3 { margin: 0 0 6px; font-size: 21px; letter-spacing: -0.015em; font-weight: 620; }
+.else p { margin: 0; color: var(--mute); }
+.three { display: grid; gap: 48px; margin-top: clamp(48px, 8vh, 80px); }
+.three h3 { margin-top: 22px; }
+@media (min-width: 920px) { .else .side { grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr); } }
+@media (min-width: 701px) { .three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(24px, 3.6vw, 48px); } }
 
 /* Who can see what */
-section { padding-block: clamp(64px, 12vh, 136px); }
+section { padding-block: clamp(60px, 10vh, 120px); }
+@media (max-width: 700px) { section { padding-block: 60px; } }
 .compare table { width: 100%; border-collapse: collapse; font-size: 17.5px; }
-.compare th, .compare td { text-align: left; vertical-align: top; padding: 20px 24px 20px 0; border-top: 1px solid var(--line); }
+.compare th, .compare td { text-align: left; vertical-align: top; padding: 16px 24px 16px 0; border-top: 1px solid var(--line); }
 .compare thead th { border-top: 0; padding-bottom: 14px; font-size: 16px; color: var(--mute); font-weight: 600; }
 .compare tbody th { width: 28%; font-weight: 600; }
 .compare td.d { width: 34%; }
@@ -119,17 +151,24 @@ section { padding-block: clamp(64px, 12vh, 136px); }
 .compare thead .s { color: var(--ink); border-radius: 14px 14px 0 0; }
 .compare tbody tr:last-child .s { border-radius: 0 0 14px 14px; }
 @media (max-width: 760px) {
-  .compare thead { display: none; }
-  .compare tr { display: block; padding: 18px 0; border-top: 1px solid var(--line); }
-  .compare th, .compare td { display: block; width: auto !important; border: 0; padding: 6px 0; }
-  .compare .s { padding: 10px 14px; border-radius: 12px !important; margin-top: 6px; }
-  .compare td::before { content: attr(data-l); display: block; font-size: 13.5px; font-weight: 600; color: var(--faint); }
+  .compare table, .compare thead, .compare tbody { display: block; }
+  .compare thead { position: sticky; top: 0; background: var(--bg); }
+  .compare thead tr { border: 0; padding: 0; }
+  .compare thead th { padding: 12px 0; font-size: 14.5px; }
+  .compare thead th:first-child, .compare .of { display: none; }
+  .compare tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 6px 12px; padding: 14px 0 16px; border-top: 1px solid var(--line); }
+  .compare th, .compare td { width: auto !important; border: 0; padding: 0; font-size: 16.5px; line-height: 1.45; }
+  .compare tbody th { grid-column: 1 / -1; font-size: 17.5px; }
+  .compare td { padding: 9px 0; }
+  .compare .s { padding: 9px 13px; border-radius: 12px !important; }
 }
 
 /* How a message travels */
 .how { background: var(--band); }
-.flow { margin: 0 0 clamp(48px, 8vh, 88px); overflow-x: auto; }
-.flow svg { display: block; width: 100%; min-width: 760px; height: auto; font-family: var(--sans); }
+.flow { margin: 0 0 clamp(48px, 8vh, 88px); }
+.flow svg { display: block; width: 100%; height: auto; font-family: var(--sans); }
+.flow .tall { display: none; }
+@media (max-width: 760px) { .flow .wide { display: none; } .flow .tall { display: block; max-width: 310px; margin: 0 auto; } }
 .flow figcaption { margin-top: 14px; font-size: 15px; color: var(--faint); max-width: 80ch; }
 .specs { display: grid; gap: 0 48px; margin: 0; }
 @media (min-width: 720px) { .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -137,9 +176,15 @@ section { padding-block: clamp(64px, 12vh, 136px); }
 .specs div { padding: 22px 0 26px; border-top: 1px solid var(--line); }
 .specs dt { font-weight: 620; font-size: 19px; margin-bottom: 6px; letter-spacing: -0.01em; }
 .specs dd { margin: 0; color: var(--mute); }
+/* On phones, these go sideways: one after the other they'd make the page very long. */
+@media (max-width: 700px) {
+  .three, .specs { grid-auto-flow: column; grid-auto-columns: 86%; gap: 0 20px; margin-inline: -24px; padding: 2px 24px 8px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 24px; scrollbar-width: none; }
+  .specs { grid-template-rows: auto auto; }
+  .three > *, .specs > * { scroll-snap-align: start; }
+}
 .yet { margin-top: clamp(40px, 7vh, 72px); padding: clamp(22px, 3vw, 34px); border-radius: 18px; background: rgb(255 255 255 / 0.03); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: 8px 48px; }
 @media (min-width: 920px) { .yet { grid-template-columns: minmax(0, 0.8fr) minmax(0, 2fr); } }
-.yet h3 { margin: 0; font-size: 21px; letter-spacing: -0.015em; }
+.yet h3 { margin: 0; font-size: 21px; letter-spacing: -0.015em; line-height: 1.35; text-wrap: balance; }
 .yet h3 + p { margin: 8px 0 0; color: var(--mute); font-size: 16px; }
 .yet p a { color: var(--accent); text-decoration: none; }
 .yet p a:hover { text-decoration: underline; }
@@ -184,7 +229,7 @@ footer a:hover { color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .menu, .split, .dl svg, .more svg { transition: none; }
+  .menu, .split, .dl svg, .more svg, .chapters li { transition: none; }
   .stars .tw { animation: none; }
 }
 </style>
@@ -215,6 +260,7 @@ footer a:hover { color: var(--ink); }
       <ul>
         <li class="wide"><a href="#privacy">Who sees what</a></li>
         <li class="wide"><a href="#how">How it works</a></li>
+        <li class="wide"><a href="release-notes">What's new</a></li>
         <li><a href="#node">Run a node</a></li>
         <li><a href="https://github.com/piheta/sept">Source</a></li>
       </ul>
@@ -224,7 +270,7 @@ footer a:hover { color: var(--ink); }
   <div class="wrap hero">
     <h1 class="rise">A more private messenger.</h1>
     <div class="under">
-      <p class="lead rise" style="--d:120ms">For a group of friends: servers, channels, voice calls and screen sharing. There are no accounts, your messages are kept on your own devices, and the node that relays them can't read them.</p>
+      <p class="lead rise" style="--d:120ms">For a group of friends: servers with channels, private messages, and calls with cameras and screens. There are no accounts, your messages are kept on your own devices, and the node that relays them can't read them.</p>
 
       <div class="get rise" style="--d:220ms">
         <div class="split">
@@ -254,36 +300,82 @@ footer a:hover { color: var(--ink); }
           <a role="menuitem" class="link" href="https://github.com/piheta/sept/releases">Every release and its notes</a>
         </div>
 
-        <p class="meta" id="meta">For macOS, Windows and Linux, where calls don't work yet. Free and open source.</p>
+        <p class="meta"><span id="meta">For macOS, Windows and Linux, where calls don't work yet. Free and open source.</span> <a href="release-notes">What's new</a></p>
         <p class="meta" id="warn" hidden>Windows will warn you the first time you open it. <a href="https://github.com/piheta/sept#install">Here's what to do.</a></p>
       </div>
     </div>
   </div>
 
-  <figure class="window">
+  <div class="window" id="film">
     <div class="frame">
-      <img src="app-1280.webp" srcset="app-1280.webp 1280w, app.webp 2560w" sizes="(min-width: 1368px) 1272px, calc(100vw - 48px)" width="1280" height="800" alt="Sept on a Mac: the sidebar lists a server's channels and who is in its call. A channel's chat is open on the left, and on the right the call, where three people share their screens.">
-      <svg class="lights" viewBox="0 0 1280 800" aria-hidden="true"><circle cx="20" cy="19" r="6" fill="#ff5f57"/><circle cx="40" cy="19" r="6" fill="#febc2e"/><circle cx="60" cy="19" r="6" fill="#28c840"/></svg>
+      <picture>
+        <source media="(max-width: 700px)" srcset="film-small.webp" width="810" height="990">
+        <img src="film.webp" width="1896" height="1222" fetchpriority="high" alt="Sept on a Mac: the sidebar lists a server's channels and who is in its call. The call is open, with three people on camera and three shared screens: a flying game, a list and some code.">
+      </picture>
     </div>
-  </figure>
+    <ul class="chapters" id="chapters" data-again="21.67" data-again-small="15.97">
+      <li class="now" data-at="0" data-small="0"><b>Calls</b> Cameras, and several screens at once. You pick which screens to watch.</li>
+      <li data-at="2.87" data-small="3.07"><b>Side by side</b> Make one screen large, or drag a channel out of the sidebar to have it beside the call.</li>
+      <li data-at="11.57" data-small="7.97"><b>A page for each server</b> Plans with who is coming, pinned messages, and everyone's roles.</li>
+      <li data-at="15.33" data-small="12.67"><b>Chat</b> Photos, files, reactions and emotes. Every member's device keeps the whole history.</li>
+      <li class="hold"><button id="hold" type="button" aria-label="Play the film" hidden>
+        <svg class="off" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 2.9v10.2a.6.6 0 0 0 .92.5l7.9-5.1a.6.6 0 0 0 0-1l-7.9-5.1a.6.6 0 0 0-.92.5Z"/></svg>
+        <svg class="on" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="0.9"/><rect x="9.500" y="2.5" width="3" height="11" rx="0.9"/></svg>
+      </button></li>
+    </ul>
+  </div>
 </div>
 
 <main>
+  <section class="else" aria-labelledby="else-title">
+    <div class="wrap">
+      <h2 class="reveal" id="else-title">What else it does</h2>
+      <div class="side reveal">
+        <picture>
+          <source media="(max-width: 700px)" srcset="desk-small.webp" width="1080" height="920">
+          <img class="desk" src="desk.webp" width="1920" height="1088" loading="lazy" alt="Someone writes code in an editor. In front of it, a friend's shared screen has a window of its own, and a notification shows a new message.">
+        </picture>
+        <div>
+          <h3>While you do something else</h3>
+          <p>Move a friend's screen into a window of its own, and keep an eye on it while you work. Your system tells you about new messages, also when Sept's window is closed.</p>
+        </div>
+      </div>
+      <div class="three" id="three">
+        <div class="reveal">
+          <img class="shot" src="private.webp" width="960" height="860" loading="lazy" alt="A private chat with a photo of a keyboard in it. The sidebar lists the people you can write to.">
+          <h3>Private messages</h3>
+          <p>Write to anyone you share a server with. The first message arrives as a request. In the chat with yourself, you keep notes.</p>
+        </div>
+        <div class="reveal" style="--d:60ms">
+          <img class="shot" src="devices.webp" width="960" height="860" loading="lazy" alt="Adding a device: Sept shows a code to enter on the new one.">
+          <h3>Several devices</h3>
+          <p>Your laptop and your gaming PC can both be you. Enter a code once, and the new one has your servers, chats and notes.</p>
+        </div>
+        <div class="reveal" style="--d:120ms">
+          <img class="shot" src="roles.webp" width="960" height="860" loading="lazy" alt="Changing a role: its name, its colour, and what people with it can do.">
+          <h3>Roles</h3>
+          <p>Let others look after the server's page, its channels, or what was written. A channel can be for everyone to read, and for some to write in.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="compare" id="privacy" aria-labelledby="privacy-title">
     <div class="wrap">
       <h2 class="reveal" id="privacy-title">Who can see what</h2>
       <p class="intro reveal">Your messages are handled in two places: by the members of your server, and by the node that relays them. That is Sept's own node in Sweden, unless whoever made the server uses another. This is what each of them can see today.</p>
       <table class="reveal">
-        <thead><tr><th><span hidden>What</span></th><th>Members of your server</th><th class="s">The node</th></tr></thead>
+        <thead><tr><th><span hidden>What</span></th><th>Members<span class="of"> of your server</span></th><th class="s">The node</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Messages and files</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">No. They're sealed before they leave your device.</td></tr>
-          <tr><th scope="row">Your name, picture and profile</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">No. They travel like messages.</td></tr>
-          <tr><th scope="row">Voice, video and screens</th><td class="d" data-l="Members">Whoever is in the call</td><td class="s" data-l="The node">No. Each frame is encrypted before it leaves the app.</td></tr>
-          <tr><th scope="row">Notes to yourself</th><td class="d" data-l="Members">No</td><td class="s" data-l="The node">No. They're sealed, and only go to other devices of yours.</td></tr>
-          <tr><th scope="row">Your public key</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">Yes</td></tr>
-          <tr><th scope="row">Which servers you're in</th><td class="d" data-l="Members">The members of each</td><td class="s" data-l="The node">Yes, as ids without names</td></tr>
-          <tr><th scope="row">When you're online</th><td class="d" data-l="Members">Yes</td><td class="s" data-l="The node">Yes</td></tr>
-          <tr><th scope="row">Your IP address</th><td class="d" data-l="Members">No</td><td class="s" data-l="The node">Yes</td></tr>
+          <tr><th scope="row">Messages and files</th><td class="d">Yes</td><td class="s">No. They're sealed before they leave your device.</td></tr>
+          <tr><th scope="row">Private messages</th><td class="d">Only whom you write to</td><td class="s">No. Only the two of you have the key.</td></tr>
+          <tr><th scope="row">Your name, picture and profile</th><td class="d">Yes</td><td class="s">No. They travel like messages.</td></tr>
+          <tr><th scope="row">Voice, video and screens</th><td class="d">Whoever is in the call. Other members can see a small, older picture of a screen.</td><td class="s">No. Each frame is encrypted before it leaves the app.</td></tr>
+          <tr><th scope="row">Notes to yourself</th><td class="d">No</td><td class="s">No. They're sealed, and only go to other devices of yours.</td></tr>
+          <tr><th scope="row">Your devices' public keys</th><td class="d">Yes</td><td class="s">Yes, and it can work out which are yours</td></tr>
+          <tr><th scope="row">Which servers you're in</th><td class="d">The members of each</td><td class="s">Yes, as ids without names</td></tr>
+          <tr><th scope="row">When you're online or in a call</th><td class="d">Yes</td><td class="s">Yes</td></tr>
+          <tr><th scope="row">Your IP address</th><td class="d">No</td><td class="s">Yes</td></tr>
         </tbody>
       </table>
     </div>
@@ -295,7 +387,7 @@ footer a:hover { color: var(--ink); }
       <p class="intro reveal">Your app signs what you write and seals it with your server's key before anything leaves the device. The node routes and stores sealed packets. Only members can open them.</p>
 
       <figure class="flow reveal">
-        <svg id="flow" viewBox="0 0 1200 400" role="img" aria-label="A message is signed and sealed in your app, travels sealed to the node, and on to a friend's app, which opens it. A friend who is offline gets it from the node later. The node sees room ids, public keys, sizes, times and IP addresses, but not text, names or files.">
+        <svg width="0" height="0" style="position:absolute" aria-hidden="true">
           <defs>
             <g id="pkt">
               <rect x="-24" y="-14" width="48" height="28" rx="9" fill="var(--accent)"/>
@@ -303,46 +395,51 @@ footer a:hover { color: var(--ink); }
               <path d="M-4 -2v-3a4 4 0 0 1 8 0v3" fill="none" stroke="#0a0f19" stroke-width="2"/>
             </g>
           </defs>
+        </svg>
+        <svg class="wide" viewBox="0 20 1200 356" role="img" aria-label="A message is signed and sealed in your app, travels sealed to the node, and on to a friend's app, which opens it. A friend who is offline gets it from the node later. The node sees room ids, public keys, sizes, times and IP addresses, but not text, names or files.">
           <g fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-width="2">
             <path id="p1" d="M320 205H450"/>
             <path id="p2" d="M750 178C815 178 815 112 880 112"/>
             <path id="p3" d="M750 236C815 236 815 296 880 296" stroke-dasharray="6 7"/>
           </g>
-
           <!-- Your app -->
-          <rect x="20" y="118" width="300" height="174" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
-          <text x="44" y="154" fill="var(--ink)" font-size="18" font-weight="600">Your app</text>
-          <rect x="44" y="172" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
-          <text x="62" y="201" fill="var(--ink)" font-size="16.5">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
-          <text x="62" y="201" fill="var(--accent)" font-size="15" font-family="var(--mono)" opacity="0">7f3a c91e 04bd 9e…<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
-          <text x="44" y="250" fill="var(--faint)" font-size="14" font-family="var(--mono)">signed  Ed25519</text>
-          <text x="44" y="273" fill="var(--faint)" font-size="14" font-family="var(--mono)">sealed  ChaCha20-Poly1305</text>
-
+          <g transform="translate(20 118)">
+            <rect width="300" height="174" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
+            <text x="24" y="36" fill="var(--ink)" font-size="18" font-weight="600">Your app</text>
+            <rect x="24" y="54" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
+            <text x="42" y="83" fill="var(--ink)" font-size="16.5">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
+            <text x="42" y="83" fill="var(--accent)" font-size="15" font-family="var(--mono)" opacity="0">7f3a c91e 04bd 9e…<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
+            <text x="24" y="132" fill="var(--faint)" font-size="14" font-family="var(--mono)">signed  Ed25519</text>
+            <text x="24" y="155" fill="var(--faint)" font-size="14" font-family="var(--mono)">sealed  ChaCha20-Poly1305</text>
+          </g>
           <!-- The node -->
-          <rect x="450" y="96" width="300" height="218" rx="20" fill="rgb(255 255 255 / 0.03)" stroke="rgb(255 255 255 / 0.2)" stroke-width="1.5"/>
-          <rect x="450" y="96" width="300" height="218" rx="20" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.41;0.45;0.56;1"/></rect>
-          <text x="474" y="133" fill="var(--ink)" font-size="18" font-weight="600">Node</text>
-          <text x="726" y="133" fill="var(--faint)" font-size="13.5" font-family="var(--mono)" text-anchor="end">port 7378</text>
-          <text x="474" y="168" fill="var(--faint)" font-size="13.5">Sees</text>
-          <text x="474" y="190" fill="var(--ink)" font-size="15.5">room ids, public keys, sizes,</text>
-          <text x="474" y="210" fill="var(--ink)" font-size="15.5">times, IP addresses</text>
-          <text x="474" y="242" fill="var(--faint)" font-size="13.5">Can't see</text>
-          <text x="474" y="264" fill="var(--ink)" font-size="15.5">text, names, files, faces</text>
-          <text x="474" y="294" fill="var(--faint)" font-size="13.5">Keeps sealed copies for 30 days</text>
-
+          <g transform="translate(450 96)">
+            <rect width="300" height="218" rx="20" fill="rgb(255 255 255 / 0.03)" stroke="rgb(255 255 255 / 0.2)" stroke-width="1.5"/>
+            <rect width="300" height="218" rx="20" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.41;0.45;0.56;1"/></rect>
+            <text x="24" y="37" fill="var(--ink)" font-size="18" font-weight="600">Node</text>
+            <text x="276" y="37" fill="var(--faint)" font-size="13.5" font-family="var(--mono)" text-anchor="end">port 7378</text>
+            <text x="24" y="72" fill="var(--faint)" font-size="13.5">Sees</text>
+            <text x="24" y="94" fill="var(--ink)" font-size="15.5">room ids, public keys, sizes,</text>
+            <text x="24" y="114" fill="var(--ink)" font-size="15.5">times, IP addresses</text>
+            <text x="24" y="146" fill="var(--faint)" font-size="13.5">Can't see</text>
+            <text x="24" y="168" fill="var(--ink)" font-size="15.5">text, names, files, faces</text>
+            <text x="24" y="198" fill="var(--faint)" font-size="13.5">Keeps sealed copies for up to 30 days</text>
+          </g>
           <!-- A friend -->
-          <rect x="880" y="38" width="300" height="148" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
-          <text x="904" y="74" fill="var(--ink)" font-size="18" font-weight="600">A friend's app</text>
-          <rect x="904" y="92" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
-          <text x="922" y="121" fill="var(--ink)" font-size="16.5" opacity="0">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.68;0.73;0.92;0.97;1"/></text>
-          <text x="904" y="166" fill="var(--faint)" font-size="14" font-family="var(--mono)">checked and opened</text>
-
+          <g transform="translate(880 38)">
+            <rect width="300" height="148" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
+            <text x="24" y="36" fill="var(--ink)" font-size="18" font-weight="600">A friend's app</text>
+            <rect x="24" y="54" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
+            <text x="42" y="83" fill="var(--ink)" font-size="16.5" opacity="0">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.68;0.73;0.92;0.97;1"/></text>
+            <text x="24" y="128" fill="var(--faint)" font-size="14" font-family="var(--mono)">checked and opened</text>
+          </g>
           <!-- A friend who is offline -->
-          <rect x="880" y="232" width="300" height="128" rx="18" fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-dasharray="6 7"/>
-          <text x="904" y="268" fill="var(--mute)" font-size="18" font-weight="600">A friend who's offline</text>
-          <text x="904" y="298" fill="var(--faint)" font-size="15.5">gets it from the node when</text>
-          <text x="904" y="320" fill="var(--faint)" font-size="15.5">they're back, or from a member</text>
-
+          <g transform="translate(880 232)">
+            <rect width="300" height="128" rx="18" fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-dasharray="6 7"/>
+            <text x="24" y="36" fill="var(--mute)" font-size="18" font-weight="600">A friend who's offline</text>
+            <text x="24" y="66" fill="var(--faint)" font-size="15.5">gets it from the node when</text>
+            <text x="24" y="88" fill="var(--faint)" font-size="15.5">they're back, or from a member</text>
+          </g>
           <!-- The sealed packets -->
           <use href="#pkt" opacity="0">
             <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;1;1" keyTimes="0;0.2;0.41;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#p1"/></animateMotion>
@@ -357,24 +454,82 @@ footer a:hover { color: var(--ink); }
             <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;0.55;0.55;0;0" keyTimes="0;0.49;0.51;0.7;0.76;1"/>
           </use>
         </svg>
+        <svg class="tall" viewBox="0 -2 330 798" role="img" aria-label="A message is signed and sealed in your app, travels sealed to the node, and on to a friend's app, which opens it. A friend who is offline gets it from the node later. The node sees room ids, public keys, sizes, times and IP addresses, but not text, names or files.">
+          <g fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-width="2">
+            <path id="q1" d="M170 174V224"/>
+            <path id="q2" d="M170 442V492"/>
+            <path id="q3" d="M60 442C60 474 9 462 9 500V690C9 716 14 732 20 732" stroke-dasharray="6 7"/>
+          </g>
+          <!-- Your app -->
+          <g transform="translate(20 0)">
+            <rect width="300" height="174" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
+            <text x="24" y="36" fill="var(--ink)" font-size="18" font-weight="600">Your app</text>
+            <rect x="24" y="54" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
+            <text x="42" y="83" fill="var(--ink)" font-size="16.5">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
+            <text x="42" y="83" fill="var(--accent)" font-size="15" font-family="var(--mono)" opacity="0">7f3a c91e 04bd 9e…<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.12;0.17;0.92;0.97;1"/></text>
+            <text x="24" y="132" fill="var(--faint)" font-size="14" font-family="var(--mono)">signed  Ed25519</text>
+            <text x="24" y="155" fill="var(--faint)" font-size="14" font-family="var(--mono)">sealed  ChaCha20-Poly1305</text>
+          </g>
+          <!-- The node -->
+          <g transform="translate(20 224)">
+            <rect width="300" height="218" rx="20" fill="rgb(255 255 255 / 0.03)" stroke="rgb(255 255 255 / 0.2)" stroke-width="1.5"/>
+            <rect width="300" height="218" rx="20" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;0;0" keyTimes="0;0.41;0.45;0.56;1"/></rect>
+            <text x="24" y="37" fill="var(--ink)" font-size="18" font-weight="600">Node</text>
+            <text x="276" y="37" fill="var(--faint)" font-size="13.5" font-family="var(--mono)" text-anchor="end">port 7378</text>
+            <text x="24" y="72" fill="var(--faint)" font-size="13.5">Sees</text>
+            <text x="24" y="94" fill="var(--ink)" font-size="15.5">room ids, public keys, sizes,</text>
+            <text x="24" y="114" fill="var(--ink)" font-size="15.5">times, IP addresses</text>
+            <text x="24" y="146" fill="var(--faint)" font-size="13.5">Can't see</text>
+            <text x="24" y="168" fill="var(--ink)" font-size="15.5">text, names, files, faces</text>
+            <text x="24" y="198" fill="var(--faint)" font-size="13.5">Keeps sealed copies for up to 30 days</text>
+          </g>
+          <!-- A friend -->
+          <g transform="translate(20 492)">
+            <rect width="300" height="148" rx="18" fill="rgb(255 255 255 / 0.04)" stroke="rgb(255 255 255 / 0.13)"/>
+            <text x="24" y="36" fill="var(--ink)" font-size="18" font-weight="600">A friend's app</text>
+            <rect x="24" y="54" width="252" height="46" rx="13" fill="rgb(255 255 255 / 0.08)"/>
+            <text x="42" y="83" fill="var(--ink)" font-size="16.5" opacity="0">see you at 8 tonight<animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.68;0.73;0.92;0.97;1"/></text>
+            <text x="24" y="128" fill="var(--faint)" font-size="14" font-family="var(--mono)">checked and opened</text>
+          </g>
+          <!-- A friend who is offline -->
+          <g transform="translate(20 668)">
+            <rect width="300" height="128" rx="18" fill="none" stroke="rgb(255 255 255 / 0.16)" stroke-dasharray="6 7"/>
+            <text x="24" y="36" fill="var(--mute)" font-size="18" font-weight="600">A friend who's offline</text>
+            <text x="24" y="66" fill="var(--faint)" font-size="15.5">gets it from the node when</text>
+            <text x="24" y="88" fill="var(--faint)" font-size="15.5">they're back, or from a member</text>
+          </g>
+          <!-- The sealed packets -->
+          <use href="#pkt" opacity="0">
+            <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;1;1" keyTimes="0;0.2;0.41;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#q1"/></animateMotion>
+            <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.19;0.21;0.4;0.42;1"/>
+          </use>
+          <use href="#pkt" opacity="0">
+            <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;1;1" keyTimes="0;0.5;0.68;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#q2"/></animateMotion>
+            <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.49;0.51;0.67;0.69;1"/>
+          </use>
+          <use href="#pkt" opacity="0">
+            <animateMotion dur="7s" repeatCount="indefinite" calcMode="spline" keyPoints="0;0;0.62;0.62" keyTimes="0;0.5;0.72;1" keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"><mpath href="#q3"/></animateMotion>
+            <animate attributeName="opacity" dur="7s" repeatCount="indefinite" values="0;0;0.55;0.55;0;0" keyTimes="0;0.49;0.51;0.7;0.76;1"/>
+          </use>
+        </svg>
         <figcaption>A message, once it's on its way. Private chats work the same, with a key that only two people have.</figcaption>
       </figure>
 
       <dl class="specs">
-        <div class="reveal"><dt>Identity</dt><dd>An <code>Ed25519</code> key pair, made on your device the first time Sept opens. Each device you add has its own. If you lose them all, 12 words show that it's still you. Those stand for an <code>ML-DSA</code> key, which holds against quantum computers.</dd></div>
+        <div class="reveal"><dt>Identity</dt><dd>An <code>Ed25519</code> key pair, made on your device the first time Sept opens. Each device you add has its own. If you lose them all, the 12 words from the setup show that it's still you. Those stand for an <code>ML-DSA</code> key, which holds against quantum computers.</dd></div>
         <div class="reveal" style="--d:60ms"><dt>Servers</dt><dd>One shared secret. The room id, the message keys and the call keys all derive from it. For a week, an invite link leads to it: it waits on the node, sealed, and only the link has the code that opens it. To remove someone, the owner seals a new one for each of the others.</dd></div>
-        <div class="reveal" style="--d:120ms"><dt>Messages</dt><dd>Signed by their author, sealed with <code>ChaCha20-Poly1305</code>, and kept in <code>SQLite</code> by every member. Changes to a server only count when its owner signed them.</dd></div>
-        <div class="reveal"><dt>Files</dt><dd>Up to 100 MB, each sealed with a key of its own, which travels inside the message. The node stores the pieces.</dd></div>
+        <div class="reveal" style="--d:120ms"><dt>Messages</dt><dd>Signed by their author, sealed with <code>ChaCha20-Poly1305</code>, and kept in <code>SQLite</code> by every member. Changes to a server only count from its owner, or from someone whom a role lets make them.</dd></div>
+        <div class="reveal"><dt>Files</dt><dd>Up to 100 MB, each sealed with a key of its own, which travels inside the message. The node keeps the pieces for up to 30 days. Before a photo or video leaves, Sept removes where it was taken.</dd></div>
         <div class="reveal" style="--d:60ms"><dt>Calls</dt><dd><code>WebRTC</code> through the node's forwarder, so you upload each screen once however many watch. Every frame is encrypted again in the app.</dd></div>
         <div class="reveal" style="--d:120ms"><dt>Private chats</dt><dd>The key goes to the other person with the first message, sealed with <code>X25519</code> and <code>ML-KEM-768</code>. That holds against quantum computers, too. The first message arrives as a request.</dd></div>
         <div class="reveal"><dt>History</dt><dd>Members who are online together compare digests and fill each other's gaps, so it outlives what the node keeps.</dd></div>
-        <div class="reveal" style="--d:60ms"><dt>Updates</dt><dd>Built and attested by GitHub, signed with <code>Ed25519</code>, and checked by the app before it replaces itself. New versions install by themselves, never during a call.</dd></div>
+        <div class="reveal" style="--d:60ms"><dt>Updates</dt><dd>Built and attested by GitHub, signed with <code>Ed25519</code>, and checked by the app before it replaces itself. New versions install by themselves, never during a call. Only the <code>.deb</code> waits for you.</dd></div>
       </dl>
 
       <div class="yet reveal">
         <div>
           <h3>What to know before relying on it</h3>
-          <p>Sept is new, and these are its limits today. <a href="https://github.com/piheta/sept/blob/main/guide/limits.md">The full list</a> is on GitHub.</p>
+          <p>Sept is new, and these are its limits today. Until version 1, everyone has to keep up with new versions. <a href="https://github.com/piheta/sept/blob/main/guide/limits.md">The full list</a> is on GitHub.</p>
         </div>
         <ul>
           <li>A node can't read what it relays, but it does see IP addresses, public keys, and when people are online.</li>
@@ -393,7 +548,7 @@ footer a:hover { color: var(--ink); }
         <h2 id="node-title">Run a node</h2>
         <p>A node is where your group meets. It passes sealed messages on, keeps them for whoever is offline, and forwards calls. Any computer that people can reach on port 7378, over TCP and UDP, can be one.</p>
         <p>The second command prints your node's address. Enter it in Sept under Settings, Connection, and your new servers go on it. People you invite get it with the invite.</p>
-        <p><a href="https://github.com/piheta/sept/blob/main/guide/node.md">At home, without Docker, and every option</a></p>
+        <p><a href="https://github.com/piheta/sept/blob/main/guide/node.md">At home, with a name, without Docker, and every option</a></p>
       </div>
       <div class="reveal" style="--d:100ms">
         <div class="code">
@@ -403,7 +558,7 @@ footer a:hover { color: var(--ink); }
   ghcr.io/piheta/sept-node -host 203.0.113.7
 docker exec sept-node sept-node -address</code></pre>
         </div>
-        <p class="code-note">Put your node's own IP address or name in place of 203.0.113.7.</p>
+        <p class="code-note">Put your node's own IP address in place of 203.0.113.7.</p>
       </div>
     </div>
   </section>
@@ -414,8 +569,10 @@ docker exec sept-node sept-node -address</code></pre>
     <span><span style="font-family:var(--mono)">// sept</span>, free software under the GPL 3.0</span>
     <ul>
       <li><a href="https://github.com/piheta/sept">Source</a></li>
+      <li><a href="release-notes">What's new</a></li>
       <li><a href="https://github.com/piheta/sept/releases">Releases</a></li>
       <li><a href="https://github.com/piheta/sept#how-it-works">README</a></li>
+      <li><a href="https://github.com/piheta/sept/blob/main/guide/pictures/README.md">About the pictures</a></li>
     </ul>
   </div>
 </footer>
@@ -543,8 +700,55 @@ docker exec sept-node sept-node -address</code></pre>
   }
 
   // The message diagram holds still, at the moment it arrives, for those who want less motion.
-  const flow = $("flow");
-  if (calm && flow.pauseAnimations) { flow.setCurrentTime(5.6); flow.pauseAnimations(); }
+  for (const flow of document.querySelectorAll(".flow svg[class]"))
+    if (calm && flow.pauseAnimations) { flow.setCurrentTime(5.6); flow.pauseAnimations(); }
+
+  // The film comes in place of its first picture once the page is there, and rests while it's
+  // out of sight. For those who want less motion or less data, the picture stays until they
+  // press play. It also stays if the browser plays nothing by itself, as when a phone saves power.
+  const frame = document.querySelector("#film .frame"), chapters = $("chapters"), hold = $("hold");
+  const small = matchMedia("(max-width: 700px)").matches;
+  const again = Number(small ? chapters.dataset.againSmall : chapters.dataset.again);
+  if (small) for (const row of document.querySelectorAll(".three, .specs")) row.tabIndex = 0; // to scroll them with keys
+  const parts = [...chapters.querySelectorAll("[data-at]")].map((li) => {
+    const button = Object.assign(document.createElement("button"), { type: "button" });
+    button.append(...li.childNodes);
+    li.append(button);
+    return { li, button, at: Number(small ? li.dataset.small : li.dataset.at) };
+  });
+  let video = null, held = calm || navigator.connection?.saveData === true;
+
+  function mark() {
+    const t = video.currentTime, now = t < again ? parts.findLast((p) => p.at <= t + 0.05) : parts[0];
+    for (const p of parts) p.li.classList.toggle("now", p === now);
+  }
+  function play(at) {
+    if (!video) {
+      video = Object.assign(document.createElement("video"), { muted: true, loop: true, playsInline: true, src: small ? "film-small.mp4" : "film.mp4" });
+      video.setAttribute("aria-hidden", "true"); // the picture's description stays
+      video.addEventListener("playing", () => video.classList.add("on"));
+      video.addEventListener("timeupdate", mark);
+      for (const name of ["play", "pause"]) video.addEventListener(name, () => {
+        hold.classList.toggle("playing", !video.paused);
+        hold.setAttribute("aria-label", video.paused ? "Play the film" : "Pause the film");
+      });
+      frame.append(video);
+    }
+    if (at !== undefined) video.currentTime = at;
+    video.play().catch(() => {});
+  }
+  hold.hidden = false;
+  hold.addEventListener("click", () => {
+    held = !!video && !video.paused;
+    if (held) video.pause(); else play();
+  });
+  for (const p of parts) p.button.addEventListener("click", () => { held = false; play(p.at); });
+  const watch = new IntersectionObserver(([e]) => {
+    if (!e.isIntersecting) video?.pause();
+    else if (!held) play();
+  }, { threshold: 0.2 });
+  if (document.readyState === "complete") watch.observe(frame);
+  else addEventListener("load", () => watch.observe(frame));
 
   // Lower parts come in as they are scrolled to.
   const seen = new IntersectionObserver((entries) => {
