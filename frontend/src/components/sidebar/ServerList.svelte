@@ -3,6 +3,7 @@
   import { arranged, dragChannel, dragServer } from "../../lib/arrange.svelte";
   import { channelMenu, serverMenu } from "../../lib/menus";
   import { isMuted, unreadIn } from "../../lib/muted.svelte";
+  import { tip } from "../../lib/overlay.svelte";
   import { justDropped } from "../../lib/press";
   import { call } from "../../lib/services";
   import type { Channel, Server } from "../../lib/types";
@@ -29,6 +30,13 @@
 <!-- Each person can drag servers into the order they like. See arrange.svelte.ts. -->
 <div data-servers>
   {#each app.servers as server (server.id)}
+    {const trouble = $derived(
+      server.online || server.out
+        ? ""
+        : server.refused
+          ? `The node refused: ${server.refused}`
+          : "Reconnecting",
+    )}
     <div
       data-server={server.id}
       class="rounded-lg transition-[background-color,box-shadow] duration-150 data-lifted:floating data-lifted:relative data-lifted:z-10"
@@ -69,16 +77,21 @@
           {/if}
         {/snippet}
 
-        {#snippet children(open)}
-          {#if !server.online && !server.out}
-            <p class="mb-1 ml-4 text-[0.8rem] break-words text-gray-400" role="status">
-              {#if server.refused}
-                The node refused: {server.refused}
-              {:else}
-                Reconnecting
-              {/if}
-            </p>
+        {#snippet end()}
+          {#if trouble}
+            <span
+              class="mr-2 shrink-0 text-[0.95rem] {server.refused
+                ? 'text-amber-200'
+                : 'text-gray-400'}"
+              {@attach tip(trouble)}
+            >
+              <Icon name={server.refused ? "alert" : "offline"} />
+            </span>
           {/if}
+        {/snippet}
+
+        {#snippet children(open)}
+          {#if trouble}<p class="sr-only" role="status">{trouble}</p>{/if}
           {#each server.removed.filter((m) => m.online) as { key } (key)}
             <p class="mb-1 ml-4 text-[0.8rem] break-words text-amber-200" role="status">
               {app.nameOf(key, server)} was removed, but still reads along

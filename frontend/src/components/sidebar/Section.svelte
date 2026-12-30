@@ -27,6 +27,8 @@
     marks?: Snippet<[boolean]>;
     /** Buttons that appear when the pointer is on the header. */
     actions?: Snippet;
+    /** At the right edge, and always there. */
+    end?: Snippet;
     /** What a click on the title does, instead of folding. */
     onclick?: () => void;
     oncontextmenu?: (e: MouseEvent) => void;
@@ -46,6 +48,7 @@
     icon,
     marks,
     actions,
+    end,
     onclick,
     oncontextmenu,
     onpointerdown,
@@ -61,7 +64,7 @@
 </script>
 
 <section class="pb-1">
-  <h2 class="group relative mt-2 flex items-center pb-1 pl-3">
+  <h2 class="group mt-2 flex items-center pb-1 pl-3">
     <button
       type="button"
       data-row
@@ -93,22 +96,25 @@
       </span>
       {@render marks?.(open)}
     </button>
-    {#if muted}
-      <!-- Where the buttons are, and it makes room for them. A click leaves the focus on the
-        title, which is no reason to: only the keyboard's focus is. -->
-      <span
-        class="pointer-events-none absolute top-0 right-2.5 flex h-6 items-center transition-opacity duration-150 group-hover:opacity-0 group-has-focus-visible:opacity-0"
-      >
-        <Muted />
-      </span>
-    {/if}
-    {#if actions}
-      <span
-        class="flex shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-has-focus-visible:opacity-100"
-      >
-        {@render actions()}
-      </span>
-    {/if}
+    <span class="relative flex shrink-0">
+      {#if muted}
+        <!-- Where the buttons are, and it makes room for them. A click leaves the focus on the
+          title, which is no reason to: only the keyboard's focus is. -->
+        <span
+          class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center transition-opacity duration-150 group-hover:opacity-0 group-has-focus-visible:opacity-0"
+        >
+          <Muted />
+        </span>
+      {/if}
+      {#if actions}
+        <span
+          class="flex opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-has-focus-visible:opacity-100"
+        >
+          {@render actions()}
+        </span>
+      {/if}
+    </span>
+    {@render end?.()}
   </h2>
   {@render children(open)}
 </section>
