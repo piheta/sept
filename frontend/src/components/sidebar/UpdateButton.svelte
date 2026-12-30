@@ -3,6 +3,7 @@
   import { tip } from "../../lib/overlay.svelte";
   import { updates } from "../../lib/updates.svelte";
   import Icon from "../ui/Icon.svelte";
+  import IconButton from "../ui/IconButton.svelte";
 
   let { slim = false }: { slim?: boolean } = $props();
 
@@ -37,27 +38,42 @@
     {#if !slim}<span class="truncate">{updates.label}</span>{/if}
   </button>
 {/if}
-<div class="contents" role="status">
+<div
+  class="contents"
+  role="status"
+  onpointerenter={() => (over = true)}
+  onpointerleave={() => (over = false)}
+  onfocusin={() => (over = true)}
+  onfocusout={() => (over = false)}
+>
   {#if updates.isNew && !updates.label}
     {const title = $derived(`Updated to ${updates.status?.current}`)}
-    <button
-      type="button"
-      aria-label="{title}. See what's new"
-      class="animate-appear text-left leading-snug {slim ? 'h-8' : 'py-1.5'} {look}"
-      {@attach slim && tip(`${title}. See what's new`)}
-      onpointerenter={() => (over = true)}
-      onpointerleave={() => (over = false)}
-      onfocus={() => (over = true)}
-      onblur={() => (over = false)}
-      onclick={() => updates.readNews()}
-    >
-      <Icon name="check" class="text-ok" />
+    <div class="relative flex shrink-0 animate-appear">
+      <button
+        type="button"
+        aria-label="{title}. See what's new"
+        class="min-w-0 flex-1 text-left leading-snug {slim ? 'h-8' : 'py-1.5 pr-8'} {look}"
+        {@attach slim && tip(`${title}. See what's new`)}
+        onclick={() => updates.readNews()}
+      >
+        {#if slim}
+          <Icon name="check" class="text-ok" />
+        {:else}
+          <span class="min-w-0">
+            <span class="block truncate">{title}</span>
+            <span class="block truncate text-[0.8rem] text-accent">See what's new</span>
+          </span>
+        {/if}
+      </button>
       {#if !slim}
-        <span class="min-w-0">
-          <span class="block truncate">{title}</span>
-          <span class="block truncate text-[0.8rem] text-accent">See what's new</span>
-        </span>
+        <IconButton
+          icon="x"
+          label="Dismiss"
+          size="xs"
+          class="absolute top-2.5 right-1.5"
+          onclick={() => updates.seen()}
+        />
       {/if}
-    </button>
+    </div>
   {/if}
 </div>
