@@ -9,7 +9,16 @@
 {#if status?.current}
   <div class="flex items-center justify-between gap-4">
     <div class="min-w-0">
-      <h2 class="selectable text-[0.92rem]">Sept {status.current}</h2>
+      <h2 class="text-[0.92rem]">
+        <span class="selectable">Sept {status.current}</span>
+        <button
+          type="button"
+          class="ml-1.5 rounded-sm text-[0.8rem] text-accent hover:underline"
+          onclick={() => updates.readNews()}
+        >
+          What's new
+        </button>
+      </h2>
       <p class="text-[0.8rem] text-gray-400" role="status">
         {#if status.next && status.fixed}
           Sept can't replace itself where it is now. Move it to your own applications, or get the

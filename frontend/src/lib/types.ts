@@ -220,6 +220,8 @@ export interface UpdateStatus {
   fixed: boolean;
   /** A version that didn't work here, or "". */
   failed: string;
+  /** Whether this version started for the first time after an update. */
+  updated: boolean;
 }
 
 /** A channel, or the one channel of a private chat. Without a channel, a server's page. */

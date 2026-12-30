@@ -313,6 +313,9 @@ released, and what to keep in mind while doing it.
     crash there can't always be undone.
   - `Begin` must not look into the app's folder unless an update left something there. If
     that is Documents or Downloads, macOS asks about it before the window appears.
+  - At its first start a new version says so for five seconds (`UpdateButton.svelte`), and leads to
+    https://sept.chat/release-notes. The time only runs while someone is at the window, as Sept
+    often restarts without anyone there.
   - `Updates.Check` looks at once, also for a version that failed here. When a node refuses
     an app for its age, call `Refused`, which leaves that one out.
 

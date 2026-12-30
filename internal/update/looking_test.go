@@ -384,8 +384,8 @@ func TestPageThatNeverComesUp(t *testing.T) {
 			write(t, stored(previous), "0.9.0")
 			l.place.remember(func(n *notes) { *n = notes{Trial: "1.0.0", Previous: previous} })
 			l.Begin()
-			if shown {
-				l.Shown()
+			if shown && !l.Shown().Updated {
+				t.Error("the page can't say that this version is new")
 			}
 			l.Start()
 			l.after(3*time.Minute, StageNone, "", "")
@@ -450,6 +450,9 @@ func TestFailedVersionStillWaits(t *testing.T) {
 	}
 	if l.Begin(); read(l.place.app) != "1.0.0" || read(l.place.file(waitingFile)) != "" {
 		t.Errorf("starts as %q, and keeps the file", read(l.place.app))
+	}
+	if l.Shown().Updated {
+		t.Error("says that the old version is new")
 	}
 }
 

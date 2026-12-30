@@ -59,6 +59,8 @@ type Status struct {
 	Fixed bool `json:"fixed"`
 	// Failed is a version that didn't work here, which is left out.
 	Failed string `json:"failed"`
+	// Updated means that this version started for the first time after an update.
+	Updated bool `json:"updated"`
 }
 
 type Updates struct {
@@ -388,7 +390,7 @@ func (u *Updates) Begin() {
 	switch {
 	case n.Trial == "":
 	case n.Trial == u.status.Current && n.Run != started:
-		u.trial = true
+		u.trial, u.status.Updated = true, true
 		u.place.remember(func(n *notes) { n.Run = started })
 		return
 	case n.Trial == u.status.Current && u.place.undo() == nil:

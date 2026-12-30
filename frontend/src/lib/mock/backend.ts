@@ -116,7 +116,14 @@ let nextId = 1;
 const notes: { place: Place; title: string; text: string }[] = [];
 const desktop: DesktopStatus = { notifies: !!state.me, tray: true, keeps: true, atLogin: false };
 
-const update: UpdateStatus = { current: "0.1.0", next: "", stage: "", fixed: false, failed: "" };
+const update: UpdateStatus = {
+  current: "0.1.0",
+  next: "",
+  stage: "",
+  fixed: false,
+  failed: "",
+  updated: false,
+};
 
 function updating(change: Partial<UpdateStatus>) {
   Object.assign(update, change);

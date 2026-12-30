@@ -76,7 +76,7 @@ export interface Toast {
 }
 
 /** Whether someone is at our window. A closed one may still claim to have the focus. */
-const inFront = () => document.hasFocus() && !document.hidden;
+export const inFront = () => document.hasFocus() && !document.hidden;
 
 const TYPING_MS = 6000;
 let nextToast = 1;

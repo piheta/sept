@@ -7,12 +7,17 @@ import { backend, call } from "./services";
 import type { UpdateStatus } from "./types";
 
 const releases = "https://github.com/piheta/sept/releases/latest";
+const news = "https://sept.chat/release-notes";
 
 class Updates {
   status = $state.raw<UpdateStatus | null>(null);
   /** How the last check that someone asked for went. */
   checked = $state<"" | "newest" | "failed">("");
   error = $state("");
+  /** Someone has seen that this version is new. */
+  #seen = $state(false);
+  /** Whether to say so. */
+  isNew = $derived(!!this.status?.updated && !this.#seen);
 
   /** What the button does, if there is something to do. */
   label = $derived.by(() => {
@@ -44,6 +49,16 @@ class Updates {
   install() {
     if (this.status!.fixed) return openLink(releases);
     return app.attempt("Couldn't update", () => this.#restart());
+  }
+
+  seen() {
+    this.#seen = true;
+  }
+
+  /** Shows what each version brought. */
+  readNews() {
+    this.seen();
+    return app.attempt("Couldn't open the website", () => openLink(news));
   }
 
   #restart() {
