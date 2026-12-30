@@ -3,11 +3,12 @@
   import type { IconName } from "../../lib/icons";
   import { tip } from "../../lib/overlay.svelte";
   import { unreadOf } from "../../lib/lists";
-  import { isMac } from "../../lib/platform";
+  import { isMac, isWindows } from "../../lib/platform";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
+  import Wordmark from "../ui/Wordmark.svelte";
   import PeopleList from "./PeopleList.svelte";
   import SearchResults from "./SearchResults.svelte";
   import ServerList from "./ServerList.svelte";
@@ -85,17 +86,11 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="flex h-full flex-col" {onkeydown}>
-  <!-- The window buttons of a Mac reach down to 40px. -->
-  <div class="drag relative shrink-0 {isMac ? 'h-8.5' : 'h-5'}">
+  <!-- The window buttons of a Mac reach down to 40px. On Windows they have a row of their own. -->
+  <div class="drag relative shrink-0 {isMac ? 'h-8.5' : isWindows ? '' : 'h-5'}">
     {#if isMac && !slim}
-      <!-- Beside the window buttons, which end 65px in and are centred 19px down. Dark,
-           with a light edge below, so it looks pressed into the sidebar. -->
-      <span
-        aria-hidden="true"
-        class="pointer-events-none absolute top-0 left-19 flex h-9.5 items-center font-mono text-[0.8125rem] leading-none font-bold tracking-[-0.02em] text-black/85 [text-shadow:0_1px_0_rgb(255_255_255/0.28)] select-none"
-      >
-        // sept
-      </span>
+      <!-- Beside the window buttons, which end 65px in and are centred 19px down. -->
+      <Wordmark class="absolute top-0 left-19 h-9.5" />
     {/if}
   </div>
 

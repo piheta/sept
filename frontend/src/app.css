@@ -50,6 +50,8 @@
 
 @layer base {
   :root {
+    /* How high our own title bar is, where there is one. */
+    --bar: 0px;
     /* A hairline around a surface, lit a little more at the top. */
     --edge: inset 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.06);
     /* The same, brighter, for what floats: glass catches more light. */
@@ -67,14 +69,23 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* What shows through is a lot lighter there than on a Mac. */
-  html.windows {
-    background-color: rgb(14 20 32 / 0.82);
+  /* Only a Mac blurs what is behind the window so well that it can show through. This is
+     the window's own colour, see main.go. */
+  html.solid {
+    background-color: rgb(25 31 40);
+  }
+
+  html.windows:not(:fullscreen) {
+    --bar: 2rem;
   }
 
   body,
   #app {
     height: 100%;
+  }
+
+  #app {
+    padding-top: var(--bar);
   }
 
   body {

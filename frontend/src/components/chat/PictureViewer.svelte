@@ -2,6 +2,7 @@
   import { autofocus } from "../../lib/focus";
   import { copyPicture } from "../../lib/menus";
   import { overlay } from "../../lib/overlay.svelte";
+  import { isWindows } from "../../lib/platform";
   import { wheeled, whole, Zoom } from "../../lib/zoom";
   import Button from "../ui/Button.svelte";
   import IconButton from "../ui/IconButton.svelte";
@@ -10,8 +11,8 @@
   type Props = { url: string; name: string; onsave: () => void; onclose: () => void };
   let { url, name, onsave, onclose }: Props = $props();
 
-  /** What the window keeps free around the picture, for the row below it and a margin. */
-  const AROUND = { width: 32, height: 80 };
+  /** What the window keeps free around the picture, for the rows below and above it and a margin. */
+  const AROUND = { width: 32, height: isWindows ? 112 : 80 };
 
   let innerWidth = $state(0);
   let innerHeight = $state(0);

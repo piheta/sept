@@ -1,8 +1,10 @@
 import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
-import { isWindows } from "./lib/platform";
+import { isMac, isWindows } from "./lib/platform";
 
-document.documentElement.classList.toggle("windows", isWindows);
+const { classList } = document.documentElement;
+classList.toggle("solid", !isMac);
+classList.toggle("windows", isWindows);
 
 export default mount(App, { target: document.getElementById("app")! });

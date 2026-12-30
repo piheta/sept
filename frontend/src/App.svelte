@@ -4,6 +4,7 @@
   import { hasFiles } from "./lib/files";
   import { onshortcut } from "./lib/shortcuts";
   import { call } from "./lib/services";
+  import { isWindows } from "./lib/platform";
   import { load, save } from "./lib/storage";
   import { updates } from "./lib/updates.svelte";
   import CallPill from "./components/call/CallPill.svelte";
@@ -16,6 +17,7 @@
   import Button from "./components/ui/Button.svelte";
   import ContextMenu from "./components/ui/ContextMenu.svelte";
   import Icon from "./components/ui/Icon.svelte";
+  import TitleBar from "./components/ui/TitleBar.svelte";
   import Toasts from "./components/ui/Toasts.svelte";
   import Tooltip from "./components/ui/Tooltip.svelte";
   import Setup from "./components/setup/Setup.svelte";
@@ -118,7 +120,7 @@
       ></button>
       <aside
         aria-label="Sidebar"
-        class="floating fixed inset-y-0 left-0 z-20 w-60 animate-appear pr-2"
+        class="floating fixed top-(--bar) bottom-0 left-0 z-20 w-60 animate-appear pr-2"
       >
         <Sidebar />
       </aside>
@@ -135,7 +137,7 @@
 
     <!-- The header in the top right leaves room for the call's pill. -->
     <main
-      class="@container relative mt-2.5 mr-2 mb-2 flex min-w-0 flex-1 flex-col"
+      class="@container relative mr-2 mb-2 flex min-w-0 flex-1 flex-col {isWindows ? '' : 'mt-2.5'}"
       style:--pill={call.status !== "idle" ? `${pillWidth + 8}px` : undefined}
     >
       {#if app.tab === "settings"}
@@ -155,6 +157,7 @@
   </p>
 {/if}
 
+<TitleBar />
 <Dialogs />
 <ContextMenu />
 <Toasts />

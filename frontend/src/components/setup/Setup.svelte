@@ -142,7 +142,7 @@
     {const slide = $derived({ duration: calm ? 0 : 420, delay: calm ? 0 : 260, x: 40 * way })}
     {#if step >= NAME}
       <main
-        class="absolute inset-0"
+        class="absolute inset-x-0 top-(--bar) bottom-0"
         in:fade|global={{ duration: calm ? 0 : 450, delay: calm ? 0 : 550 }}
       >
         {#if step === NAME}
@@ -208,7 +208,11 @@
     </nav>
   {/if}
   {#if step < ALLOW}
-    <Button class="absolute top-4.5 right-4 text-gray-300" small onclick={() => go(NAME)}>
+    <Button
+      class="absolute top-4.5 right-4 mt-(--bar) text-gray-300"
+      small
+      onclick={() => go(NAME)}
+    >
       Skip
     </Button>
   {/if}

@@ -149,25 +149,26 @@ func main() {
 	}
 
 	background, colour := application.BackgroundTypeTranslucent, application.NewRGBA(0, 0, 0, 0)
-	if runtime.GOOS == "linux" {
-		// Nothing blurs what is behind the window there, and the grey of GTK is too
-		// light to read on. This looks like the others do on a dark desktop.
-		background, colour = application.BackgroundTypeSolid, application.NewRGB(35, 40, 43)
+	if runtime.GOOS != "darwin" {
+		// Linux doesn't blur what is behind the window, and on Windows too much of it shows.
+		// This is the colour of the page, and looks like a Mac's window on a dark desktop.
+		background, colour = application.BackgroundTypeSolid, application.NewRGB(25, 31, 40)
 	}
-	// Windows has its own title bar. It gets the colour that the page has below it.
-	bar, text := uint32(0x281F19), uint32(0xEBE7E5) // blue, green, red
-	titleBar := &application.WindowTheme{TitleBarColour: &bar, BorderColour: &bar, TitleTextColour: &text}
+	border := uint32(0x281F19) // the same, as blue, green, red
+	frame := &application.WindowTheme{BorderColour: &border}
 	fixWindowDrag()
 	adjustWebView()
 	desktop.AllowPopouts()
 	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "Sept",
-		Width:            1000,
-		Height:           640,
-		MinWidth:         400,
-		MinHeight:        250,
-		URL:              "/",
-		Hidden:           desk.Hidden(),
+		Title:     "Sept",
+		Width:     1000,
+		Height:    640,
+		MinWidth:  400,
+		MinHeight: 250,
+		URL:       "/",
+		Hidden:    desk.Hidden(),
+		// The page draws the title bar there, see TitleBar.svelte.
+		Frameless:        runtime.GOOS == "windows",
 		BackgroundType:   background,
 		BackgroundColour: colour,
 		Mac: application.MacWindow{
@@ -184,9 +185,8 @@ func main() {
 			},
 		},
 		Windows: application.WindowsWindow{
-			BackdropType: application.Acrylic,
-			Theme:        application.Dark,
-			CustomTheme:  application.ThemeSettings{DarkModeActive: titleBar, DarkModeInactive: titleBar},
+			Theme:       application.Dark,
+			CustomTheme: application.ThemeSettings{DarkModeActive: frame, DarkModeInactive: frame},
 		},
 		// The operating system still asks once. This only skips the webview's
 		// own prompt, which would otherwise come up for every call.

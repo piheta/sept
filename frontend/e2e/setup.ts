@@ -467,3 +467,43 @@ test("only a Mac asks what Sept may use", async ({ world }) => {
   // Nobody asked, so nobody said no.
   expect(await page.evaluate(() => localStorage.getItem("sept:notifications"))).not.toBe("false");
 });
+
+test("the window's buttons work on Windows, also beside a dialog", async ({ world }) => {
+  const bob = await world.newcomer("Bob", { system: "Windows NT 10.0" });
+  const { page } = bob;
+  const names = { 2: "Close", 14: "IsMaximised", 17: "Minimise", 39: "ToggleMaximise" };
+  const told: string[] = [];
+  let maximised = false;
+  // There is no window here, so this answers for it.
+  await page.route("**/wails/runtime", async (route) => {
+    const { object, method } = route.request().postDataJSON() as { object: number; method: number };
+    const name = object === 6 ? names[method as keyof typeof names] : undefined;
+    if (!name) return route.fallback();
+    if (name === "ToggleMaximise") maximised = !maximised;
+    if (name !== "IsMaximised") told.push(name);
+    await route.fulfill({ json: name === "IsMaximised" ? maximised : null });
+  });
+  await bob.button("Skip").click();
+  await page.getByPlaceholder("Name").fill("Bob");
+  await bob.button("Continue").click();
+  await bob.button("Skip").click();
+
+  await bob.button("Create a server").click();
+  const dialog = page.getByRole("dialog");
+  for (const place of [dialog, page]) {
+    await place.getByRole("button", { name: "Minimize" }).click();
+    await place.getByRole("button", { name: "Maximize" }).click();
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await place.getByRole("button", { name: "Restore" }).click();
+    await page.setViewportSize({ width: 1000, height: 640 });
+    await expect(place.getByRole("button", { name: "Maximize" })).toBeVisible();
+    await place.getByRole("button", { name: "Close window" }).click();
+    const all = ["Minimise", "ToggleMaximise", "ToggleMaximise", "Close"];
+    await expect.poll(() => told).toEqual(all);
+    told.length = 0;
+    if (place !== dialog) break;
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});

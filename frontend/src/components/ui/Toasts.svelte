@@ -16,7 +16,7 @@
 <div
   popover="manual"
   role="status"
-  class="fixed inset-auto top-3 right-3 m-0 w-72 max-w-[calc(100vw-1.5rem)] space-y-2 overflow-visible bg-transparent text-white"
+  class="fixed inset-auto top-[calc(var(--bar)+0.75rem)] right-3 m-0 w-72 max-w-[calc(100vw-1.5rem)] space-y-2 overflow-visible bg-transparent text-white"
   {@attach raise}
 >
   {#each app.toasts as { device, ...toast } (toast.id)}

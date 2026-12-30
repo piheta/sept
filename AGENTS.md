@@ -44,6 +44,11 @@ released, and what to keep in mind while doing it.
 
   Fields for a day, a time or one of a few things are our own (`DayField`, `TimeField` and
   `Choice`). Those of the system look different everywhere.
+
+  Only a Mac's window lets something show through. Windows and Linux have a plain colour, which
+  is in `main.go` and in `app.css`. On Windows the page draws the title bar (`TitleBar.svelte`), as
+  Windows 10 can't colour its own. Each dialog has one more of it, because nothing outside of a
+  dialog can be clicked. What begins at the top edge of the window starts at `--bar`.
 - **Writing.** Comments, UI text, docs and release notes use short sentences and
   plain words. Error messages say what happened in words a person can act on,
   in lower case without a full stop, such as "you can't write to yourself".
@@ -423,7 +428,8 @@ Use this for anything visual, without Go:
 1. Run `cd frontend && bunx vite --port 9331`.
 2. Open `http://localhost:9331/?mock`.
 
-Other states: `?mock=welcome`, `empty`, `removed` and `broken`. In the console,
+Other states: `?mock=welcome`, `empty`, `removed` and `broken`. A browser that says it's on
+Windows gets the title bar from there. In the console,
 `mock.incoming(server, channel, who, text, from)` plays someone else writing, late if it has a date,
 `mock.filming(who, on)` turns someone's camera on or off,
 `mock.asking(name)` plays the other device while **Add a device** is open, and
@@ -431,7 +437,7 @@ Other states: `?mock=welcome`, `empty`, `removed` and `broken`. In the console,
 
 Take screenshots with Playwright's headless Chromium:
 - Use sizes 1000×640, 700×512, 400×300 and 1600×1000.
-- The window is translucent, so add a coloured background behind the page
+- A Mac's window is translucent, so add a coloured background behind the page
   (`page.addStyleTag`), or it looks black.
 - Look at every screenshot before saying the UI works.
 
