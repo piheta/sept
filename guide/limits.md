@@ -34,9 +34,12 @@
 - Everyone in a server sees its roles, and who has them. What someone deletes with a role
   can't be brought back.
 - The date of a message is the one that its author's device gave it. With a changed Sept,
-  someone can put a message of theirs between older ones, or date it up to a day ahead.
-- When you remove a device or a person, what they wrote stays as far as your app has it by
-  then. The same goes for what is in a channel when you change who can write there.
+  someone can choose another one. If your app already had everything from that time, the
+  message stands where it came in, and says when it's from. Otherwise it goes by its date,
+  so don't take that as proof.
+- When you remove a device or a person, what they wrote stays as far as your app has it. The
+  same goes for what is in a channel when you change who can write there. If others may have
+  more, your app waits until it has that too, for up to a week.
 
 ## Your devices and the 12 words
 

@@ -171,7 +171,11 @@ func (s *Store) prepare() error {
 			"entries ADD person TEXT NOT NULL DEFAULT ''",
 			"entries ADD gone INTEGER NOT NULL DEFAULT 0",
 			"entries ADD content BLOB",
-			"servers ADD whole INTEGER NOT NULL DEFAULT 0",
+			"servers ADD unsure INTEGER NOT NULL DEFAULT 1", // in all of them, and long ago
+			"servers ADD new INTEGER NOT NULL DEFAULT 0",
+			"servers ADD had INTEGER NOT NULL DEFAULT 0",
+			"entries ADD came INTEGER NOT NULL DEFAULT 0",
+			"messages ADD place INTEGER NOT NULL DEFAULT 0",
 			"left_rooms DROP word",
 			"servers DROP name_ord",
 		} {
@@ -209,8 +213,7 @@ func (s *Store) prepare() error {
 			}
 		}
 		if version < current {
-			// We aren't new in the servers that are there. But it's long ago that we had everything, as far as we know.
-			if _, err := tx.Exec(`UPDATE servers SET whole = 1; DELETE FROM revisions WHERE text IS NULL; ` + chatChannel + `WHERE peer <> ''`); err != nil {
+			if _, err := tx.Exec(`DELETE FROM revisions WHERE text IS NULL; UPDATE messages SET place = sent_at; ` + chatChannel + `WHERE peer <> ''`); err != nil {
 				return err
 			}
 			all, err := s.servers(tx, ``)
@@ -280,8 +283,10 @@ type Server struct {
 	// which of its databases.
 	Storage string
 	Cursor  int64
-	// Joined is when we came, and Whole when we last knew that we lack nothing, or 0 if we never did.
-	Joined, Whole int64
+	// Joined is when we came. Unsure is since when others may have more of it than we do, or 0 if they
+	// don't. New means that it was never 0 yet.
+	Joined, Unsure int64
+	New            bool
 	// What it shows of itself, like a Profile. Since is the date of the first entry that we have
 	// of the owner, who made it then.
 	Icon, Background, About string
@@ -326,7 +331,7 @@ func (s *Store) servers(db querier, which string, args ...any) ([]Server, error)
 			coalesce((SELECT value FROM now p WHERE p.server = v.id AND part = 'background'), ''),
 			coalesce((SELECT value FROM now p WHERE p.server = v.id AND part = 'about'), ''),
 			coalesce((SELECT min(at) FROM entries e WHERE e.server = v.id AND e.person = nullif(v.owner, '')), 0),
-			storage, cursor, joined_at, whole, peer, request, knock, knocked, offer
+			storage, cursor, joined_at, unsure, new, peer, request, knock, knocked, offer
 		FROM servers v `+which, append([]any{s.Me()}, args...)...)
 	if err != nil {
 		return nil, err
@@ -337,7 +342,7 @@ func (s *Store) servers(db querier, which string, args ...any) ([]Server, error)
 		var v Server
 		if err := rows.Scan(&v.ID, &v.Name, &v.Node, &v.Owner, &v.Secret, &v.Key.Secret, &v.Key.N, &v.Key.At, &v.Key.By, &v.Key.Sig,
 			&v.Removed, &v.Icon, &v.Background, &v.About, &v.Since,
-			&v.Storage, &v.Cursor, &v.Joined, &v.Whole, &v.Peer, &v.Request, &v.Knock, &v.Knocked, &v.Offer); err != nil {
+			&v.Storage, &v.Cursor, &v.Joined, &v.Unsure, &v.New, &v.Peer, &v.Request, &v.Knock, &v.Knocked, &v.Offer); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -356,9 +361,9 @@ func (s *Store) addServer(tx *sql.Tx, v Server) error {
 	if v.Request || v.Knock != "" {
 		joined = 0 // everything counts as new, also what came before we knew about the chat
 	}
-	res, err := tx.Exec(`INSERT OR IGNORE INTO servers (id, name, node, owner, secret, key, key_n, key_at, key_by, key_sig, joined_at, peer, request, knock)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		v.ID, v.Name, v.Node, v.Owner, append([]byte{}, v.Secret...), v.Key.Secret, v.Key.N, v.Key.At, v.Key.By, v.Key.Sig, joined, v.Peer, v.Request, v.Knock)
+	res, err := tx.Exec(`INSERT OR IGNORE INTO servers (id, name, node, owner, secret, key, key_n, key_at, key_by, key_sig, joined_at, unsure, new, peer, request, knock)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+		v.ID, v.Name, v.Node, v.Owner, append([]byte{}, v.Secret...), v.Key.Secret, v.Key.N, v.Key.At, v.Key.By, v.Key.Sig, joined, max(joined, 1), v.Peer, v.Request, v.Knock)
 	if err != nil {
 		return err
 	}
@@ -401,9 +406,24 @@ func (s *Store) SetCursor(server, storage string, n int64) error {
 	return err
 }
 
-func (s *Store) SetWhole(server string, at int64) error {
-	_, err := s.db.Exec(`UPDATE servers SET whole = ? WHERE id = ?`, at, server)
+// SetUnsure records since when others may have more of a server than we do, or that they don't if it's 0.
+func (s *Store) SetUnsure(server string, since int64) error {
+	_, err := s.db.Exec(`UPDATE servers SET unsure = ?1, new = new AND ?1 WHERE id = ?2`, since, server)
 	return err
+}
+
+// SetHad records that we had everything of a server at that time.
+func (s *Store) SetHad(server string, at int64) error {
+	_, err := s.db.Exec(`UPDATE servers SET had = ? WHERE id = ?`, at, server)
+	return err
+}
+
+// Unmet tells whether there is a device in a server that isn't in met, apart from this one.
+func (s *Store) Unmet(server string, met map[string]bool) (yes bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM members m LEFT JOIN devices d ON d.server = m.server AND d.person = m.key
+		WHERE m.server = ?1 AND m.until IS NULL AND d.until IS NULL AND coalesce(d.key, m.key) <> ?2
+			AND coalesce(d.key, m.key) NOT IN (SELECT key FROM json_each(?3)))`, server, s.id.Key(), asJSON(met)).Scan(&yes)
+	return yes, err
 }
 
 type Member struct {
@@ -475,7 +495,7 @@ func (s *Store) Channels(server string) ([]Channel, error) {
 		JOIN servers v ON v.id = c.server
 		LEFT JOIN reads r ON r.server = c.server AND r.channel = c.id
 		LEFT JOIN shown m ON m.server = c.server AND m.channel = c.id
-			AND m.arrival > coalesce(r.arrival, 0) AND m.sent_at >= v.joined_at AND m.author <> ?2
+			AND m.arrival > coalesce(r.arrival, 0) AND m.place >= v.joined_at AND m.author <> ?2
 		WHERE c.server = ?1 GROUP BY c.id
 		ORDER BY (SELECT min(o.key) FROM now p, json_each(p.value) o WHERE p.server = ?1 AND p.part = 'order' AND o.value = c.id) NULLS LAST,
 			(SELECT min(at) FROM parts p WHERE p.server = ?1 AND p.counts = 1 AND p.part = c.part), c.id`, server, s.Me(), MentionOf(s.Me()))
@@ -527,8 +547,6 @@ func (s *Store) append(tx *sql.Tx, server string, e Entry) (Signed, error) {
 		err = s.keepDone(tx, server)
 	} else if e.Write != nil {
 		err = s.keepSaid(tx, server, e.Channel)
-	} else if e.Kind == KindKey {
-		err = s.dismiss(tx, server, e.Key.Removed)
 	}
 	if err != nil {
 		return Signed{}, err
@@ -555,7 +573,7 @@ func (s *Store) append(tx *sql.Tx, server string, e Entry) (Signed, error) {
 	if err := tx.QueryRow(`SELECT peer = ? AND node = '' FROM servers WHERE id = ?`, e.Author, server).Scan(&alone); err == nil && alone {
 		unsent = 0
 	}
-	if err := s.put(tx, server, signed, e, unsent); err != nil {
+	if err := s.put(tx, server, signed, e, unsent, 0); err != nil {
 		return Signed{}, err
 	}
 	if yes, err := counts(tx, server, e); err != nil || yes {
@@ -572,6 +590,18 @@ func (s *Store) append(tx *sql.Tx, server string, e Entry) (Signed, error) {
 func date(tx *sql.Tx, server string, e Entry) (at int64, err error) {
 	part, _, _ := e.part()
 	at = time.Now().UnixMilli()
+	// What others wrote was a day ahead at most when it came. If the last ones are further ahead now, our
+	// clock was set back since. Then this would end up among older messages, where nobody looks. But if only
+	// one person is ahead, it's their clock, and everyone would refuse what we write.
+	var others int64
+	if err := tx.QueryRow(`SELECT coalesce(min(at), 0) FROM (SELECT max(sent_at) AS at FROM (
+			SELECT author, sent_at FROM messages WHERE author <> ? ORDER BY arrival DESC LIMIT 50) GROUP BY author ORDER BY at DESC LIMIT 2)`,
+		e.Author).Scan(&others); err != nil {
+		return 0, err
+	}
+	if others > at+maxAhead.Milliseconds() {
+		at = others + 1
+	}
 	args := []any{sql.Named("server", server), sql.Named("me", e.Author), sql.Named("kind", e.Kind), sql.Named("channel", e.Channel), sql.Named("part", part),
 		sql.Named("now", at), sql.Named("soon", at+maxAhead.Milliseconds())}
 	after := func(others string) {
@@ -588,17 +618,17 @@ func date(tx *sql.Tx, server string, e Entry) (at int64, err error) {
 	after(`SELECT until AS at FROM devices WHERE server = @server AND person = @me`)
 	args = append(args, sql.Named("moment", at+time.Minute.Milliseconds()))
 	after(`SELECT at FROM entries WHERE server = @server AND person = @me AND (at < @moment OR @part = '' AND @kind <> 'text')
-		UNION ALL SELECT sent_at FROM messages WHERE server = @server AND channel = @channel AND author = @me
+		UNION ALL SELECT place FROM messages WHERE server = @server AND channel = @channel AND author = @me
 		UNION ALL SELECT at FROM parts WHERE server = @server AND counts = 1 AND part = @part
 		UNION ALL SELECT key_at FROM servers WHERE id = @server AND @kind = 'key'
 		UNION ALL SELECT until FROM members WHERE server = @server AND @kind = 'keep'`)
 	return at, err
 }
 
-// put adds an entry to the log, and applies it if it counts.
-func (s *Store) put(tx *sql.Tx, server string, signed Signed, e Entry, unsent int) error {
-	if _, err := tx.Exec(`INSERT INTO entries (server, id, author, person, at, body, sig, content, unsent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		server, e.ID, e.Device, e.Author, e.SentAt, signed.Body, signed.Sig, signed.Content, unsent); err != nil {
+// put adds an entry to the log, and applies it if it counts. For one of others, came is from cameAt.
+func (s *Store) put(tx *sql.Tx, server string, signed Signed, e Entry, unsent int, came int64) error {
+	if _, err := tx.Exec(`INSERT INTO entries (server, id, author, person, at, body, sig, content, unsent, came) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		server, e.ID, e.Device, e.Author, e.SentAt, signed.Body, signed.Sig, signed.Content, unsent, came); err != nil {
 		return err
 	}
 	if e.Kind == KindKeep {
@@ -607,6 +637,25 @@ func (s *Store) put(tx *sql.Tx, server string, signed Signed, e Entry, unsent in
 		return nil
 	}
 	return s.count(tx, server, e)
+}
+
+// lateBy is how far the date of an entry can be off before we go by when it came.
+const lateBy = time.Hour
+
+// cameAt returns the time now if an entry that comes in is from when we had everything already, or from the
+// future, and otherwise 0. Its author had no connection or a wrong clock, or chose the date. We can't tell
+// which, so we show it where it came in: there people see it, and new messages go below it.
+func cameAt(tx *sql.Tx, server string, date int64) (int64, error) {
+	var had int64
+	now := time.Now().UnixMilli()
+	err := tx.QueryRow(`SELECT had FROM servers WHERE id = ?`, server).Scan(&had)
+	if had > now {
+		had = 0 // our clock was ahead then, so we don't know
+	}
+	if date < had-lateBy.Milliseconds() || date > now+lateBy.Milliseconds() {
+		return now, err
+	}
+	return 0, err
 }
 
 // count applies an entry that counts from now on.
@@ -658,7 +707,11 @@ func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err 
 				return err
 			}
 		}
-		if err := s.put(tx, server, signed, e, 0); err != nil || !fresh {
+		came, err := cameAt(tx, server, e.SentAt)
+		if err != nil {
+			return err
+		}
+		if err := s.put(tx, server, signed, e, 0, came); err != nil || !fresh {
 			return err
 		}
 		if e.Gone {
@@ -681,7 +734,8 @@ func (s *Store) apply(tx *sql.Tx, server string, e Entry) error {
 	var err error
 	switch e.Kind {
 	case KindText:
-		if _, err = tx.Exec(`INSERT INTO messages (server, id, channel, author, sent_at, text, reply) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+		if _, err = tx.Exec(`INSERT INTO messages (server, id, channel, author, sent_at, text, reply, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+			(SELECT iif(came, came, at) FROM entries WHERE server = ?1 AND id = ?2))
 			ON CONFLICT DO UPDATE SET text = ?6 WHERE text = ''`,
 			server, e.ID, e.Channel, e.Author, e.SentAt, e.Text, e.Target); err != nil {
 			return err
@@ -760,8 +814,8 @@ func (s *Store) replay(tx *sql.Tx, server, which string) error {
 const isKey = `instr(body, CAST('"kind":"key"' AS BLOB))`
 
 // each calls f with those entries that count, the newest first, as they replace the others.
-func each(tx *sql.Tx, server, which string, f func(e Entry) error, args ...any) error {
-	rows, err := tx.Query(`SELECT id, person, body, content FROM entries WHERE server = ? AND person <> '' AND `+which+` ORDER BY at DESC`,
+func each(db querier, server, which string, f func(e Entry) error, args ...any) error {
+	rows, err := db.Query(`SELECT id, person, body, content FROM entries WHERE server = ? AND person <> '' AND `+which+` ORDER BY at DESC`,
 		append([]any{server}, args...)...)
 	if err != nil {
 		return err
@@ -906,7 +960,7 @@ func (s *Store) Entries(server string, ids []string, maxBytes int) ([]Signed, er
 		return nil, err
 	}
 	return s.signed(maxBytes, `SELECT body, sig, content FROM entries e WHERE server = ? AND id IN (SELECT value FROM json_each(?))
-		AND NOT (unsent IN (?, ?) AND instr(`+said+`, CAST('"files":' AS BLOB)))`, server, string(list), waiting, parked)
+		AND NOT (unsent IN (?, ?) AND instr(`+said+`, CAST('"files":' AS BLOB))) ORDER BY at`, server, string(list), waiting, parked)
 }
 
 func (s *Store) signed(maxBytes int, query string, args ...any) (out []Signed, err error) {
@@ -938,17 +992,19 @@ type Reaction struct {
 
 type Message struct {
 	ID, Channel, Key, Name, Text string
-	SentAt                       int64
-	Edited, Pending              bool
-	Reply                        *Quote
-	Reactions                    []Reaction
-	Files                        []File
+	// SentAt is where it's shown: when it was sent, or when it came, see cameAt. Then From is the date that
+	// it has, and otherwise 0. Edited is when that was or came, or 0.
+	SentAt, From, Edited int64
+	Pending              bool
+	Reply                *Quote
+	Reactions            []Reaction
+	Files                []File
 }
 
 // Files are read from the entry itself.
 const selectMessages = `
-	SELECT m.id, m.channel, m.author, coalesce(p.name, ''), coalesce(r.text, m.text), m.sent_at, r.ord IS NOT NULL,
-		coalesce(me.unsent, 0) = 1,
+	SELECT m.id, m.channel, m.author, coalesce(p.name, ''), coalesce(r.text, m.text), m.place, iif(m.place <> m.sent_at, m.sent_at, 0),
+		coalesce((SELECT iif(came, came, at) FROM entries WHERE server = r.server AND id = substr(r.ord, 18)), 0), coalesce(me.unsent, 0) = 1,
 		m.reply, coalesce(q.author, ''), coalesce(qp.name, ''), coalesce(qr.text, qs.text, ''), coalesce(qe.content, qe.body),
 		coalesce(me.content, me.body)
 	FROM shown m
@@ -964,9 +1020,9 @@ const selectMessages = `
 
 // Messages returns a page ending just before the given message, oldest first.
 func (s *Store) Messages(server, channel, before string, limit int) ([]Message, error) {
-	out, err := s.query(selectMessages+`AND m.channel = ?2 AND (?3 = '' OR (m.sent_at, m.id) <
-			(SELECT sent_at, id FROM messages WHERE server = ?1 AND id = ?3))
-		ORDER BY m.sent_at DESC, m.id DESC LIMIT ?4 + 0`, server, channel, before, limit)
+	out, err := s.query(selectMessages+`AND m.channel = ?2 AND (?3 = '' OR (m.place, m.sent_at, m.id) <
+			(SELECT place, sent_at, id FROM messages WHERE server = ?1 AND id = ?3))
+		ORDER BY m.place DESC, m.sent_at DESC, m.id DESC LIMIT ?4 + 0`, server, channel, before, limit)
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
@@ -980,7 +1036,7 @@ const inChannel = `AND EXISTS (SELECT 1 FROM listed c WHERE c.server = m.server 
 func (s *Store) Search(server, text string, limit int) ([]Message, error) {
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%"
 	return s.query(selectMessages+inChannel+`AND coalesce(r.text, m.text) LIKE ?2 ESCAPE '\'
-		ORDER BY m.sent_at DESC, m.id DESC LIMIT ?3 + 0`, server, pattern, limit)
+		ORDER BY m.place DESC, m.sent_at DESC, m.id DESC LIMIT ?3 + 0`, server, pattern, limit)
 }
 
 func (s *Store) query(query string, args ...any) ([]Message, error) {
@@ -994,7 +1050,7 @@ func (s *Store) query(query string, args ...any) ([]Message, error) {
 		var m Message
 		var q Quote
 		var body, quoted []byte
-		if err := rows.Scan(&m.ID, &m.Channel, &m.Key, &m.Name, &m.Text, &m.SentAt, &m.Edited, &m.Pending,
+		if err := rows.Scan(&m.ID, &m.Channel, &m.Key, &m.Name, &m.Text, &m.SentAt, &m.From, &m.Edited, &m.Pending,
 			&q.ID, &q.Key, &q.Name, &q.Text, &quoted, &body); err != nil {
 			return nil, err
 		}

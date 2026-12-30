@@ -187,7 +187,7 @@ func (a *App) moveChat(chat *server, node string) error {
 	if err := a.store.MoveChat(chat.ID, node); err != nil {
 		return err
 	}
-	a.follow(chat)
+	a.follow(chat, false)
 	a.shareServer(chat)
 	a.reachOut(chat) // if someone still has to hear of it
 	return nil
@@ -387,7 +387,7 @@ func (a *App) answer(s *server, inv invite.Invite) error {
 		if a.alone(chat) && a.addressFor(store.Server{Node: inv.Node, Peer: inv.Peer, Request: true}) != "" {
 			err = a.moveChat(chat, inv.Node)
 		} else {
-			a.follow(chat)
+			a.follow(chat, false)
 		}
 		if !chat.Key.Same(*inv.Key) {
 			a.tell(s, chat, inv)
@@ -423,7 +423,7 @@ func (a *App) answer(s *server, inv invite.Invite) error {
 		chat = a.servers[id]
 		a.touch()
 	} else {
-		a.follow(chat)
+		a.follow(chat, false)
 	}
 	if wrote && !chat.waits() { // that's no reason to go to any node
 		if err := a.admit(chat); err != nil {

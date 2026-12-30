@@ -310,8 +310,8 @@ func TestNewKey(t *testing.T) {
 
 	// Letting them in again takes another key.
 	share(add(t, alice, without()))
-	if in, out := names(t, bob); len(in) != 3 || len(out) != 0 {
-		t.Errorf("in: %q, out: %q", in, out)
+	if in, out := names(t, bob); len(in) != 3 || len(out) != 0 || slices.Contains(must(alice.Stale())(t), server) {
+		t.Errorf("in: %q, out: %q, or out again soon", in, out)
 	}
 	if news, err := invited(mallory, keyOf(t, alice)); !news || err != nil {
 		t.Errorf("the invite to come back: %v %v", news, err)
@@ -325,7 +325,7 @@ func TestNewKey(t *testing.T) {
 	}
 }
 
-// Mallory's clock is ahead. What the owner had when they removed them stays.
+// Mallory's clock is ahead. What the owner had when they removed them stays, and is listed once.
 func TestRemovingSomeoneWithFastClock(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob, mallory := newStore(t, "Bob", alice.id.Key()), newStore(t, "Mallory", alice.id.Key())
@@ -340,6 +340,9 @@ func TestRemovingSomeoneWithFastClock(t *testing.T) {
 		if got := textsOf(t, s); !slices.Equal(got, []string{"Mallory: last"}) {
 			t.Errorf("after the removal: %q", got)
 		}
+	}
+	if !must(alice.Keep(server))(t) || must(alice.Keep(server))(t) {
+		t.Error("the list says nothing")
 	}
 }
 
@@ -384,16 +387,22 @@ func TestNewKeysInAnyOrder(t *testing.T) {
 	share(add(t, phone, without(mallory.id.Key(), carol.id.Key())))
 	time.Sleep(3 * time.Millisecond)
 	stolen := time.Now()
+	forge := func(n int, removed string) {
+		t.Helper()
+		key := must(invite.NewKey(phone.id, server, owner, n, stolen.UnixMilli()))(t)
+		key.Secret = nil
+		share(signedAt(t, phone.id, stolen, Entry{Kind: KindKey, Key: &KeyChange{Key: key, Removed: map[string]int64{removed: 0}}}))
+	}
+	forge(2, owner)
 	time.Sleep(3 * time.Millisecond)
 	change(t, alice, identity.Link{Remove: phone.id.Key()})
 	share(show(t, alice))
 	share(add(t, alice, without(mallory.id.Key())))
 	// Whoever has the phone goes on as if it was earlier.
-	key := must(invite.NewKey(phone.id, server, owner, 1000, stolen.UnixMilli()))(t)
-	key.Secret = nil
 	want := keyOf(t, alice)
-	share(signedAt(t, phone.id, stolen, Entry{Kind: KindKey, Key: &KeyChange{Key: key}}))
-	if got := keyOf(t, alice); want.N != 3 || !reflect.DeepEqual(got, want) {
+	forge(want.N, carol.id.Key())
+	forge(1000, carol.id.Key())
+	if got := keyOf(t, alice); want.N != 3 || !reflect.DeepEqual(got, want) || slices.Contains(must(alice.Stale())(t), server) {
 		t.Fatalf("Alice has %+v, before %+v", got, want)
 	}
 	for i := range 40 {
@@ -547,6 +556,7 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	link(t, alice, newStore(t, "Alice", owner))
 	hello := add(t, alice, text("Alice", "hello"))
 	log := []Signed{
+		signedAt(t, alice.id, time.Now().Add(-20*time.Hour), text("Alice", "yesterday")),
 		show(t, alice),
 		show(t, bob),
 		hello,
@@ -571,6 +581,7 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	if _, err := bob.Append("other", text("Bob", "elsewhere")); err != nil {
 		t.Fatal(err)
 	}
+	must(0, errors.Join(bob.SetUnsure(server, 0), bob.SetHad(server, time.Now().UnixMilli())))(t) // he has everything
 	before, elsewhere, daves := rowsOf(t, bob, server), rowsOf(t, bob, "other"), rowsOf(t, dave, server)
 	for table, n := range before {
 		if n == 0 && table != "left_rooms" { // which only the owner has
@@ -590,7 +601,7 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	if got := rowsOf(t, bob, "other"); !reflect.DeepEqual(got, elsewhere) {
 		t.Errorf("Bob's other server has %v, before %v", got, elsewhere)
 	}
-	if v, err := bob.Server(server); err != nil || !v.Removed || !v.Out() || v.Name != "The Lab" || string(v.Secret) != "x" {
+	if v, err := bob.Server(server); err != nil || !v.Removed || !v.Out() || v.Name != "The Lab" || string(v.Secret) != "x" || !v.New || v.Unsure == 0 {
 		t.Errorf("Bob's server is %+v (%v)", v, err)
 	}
 	// Dave just got no copy, and loses nothing.
@@ -615,6 +626,9 @@ func TestRemovedKeepsNothing(t *testing.T) {
 	}
 	if list, err := bob.Channels(server); err != nil || len(list) != 1 || list[0].Unread > 0 {
 		t.Errorf("Bob has %+v (%v)", list, err)
+	}
+	if slices.ContainsFunc(page(t, bob), func(m Message) bool { return m.From != 0 }) {
+		t.Errorf("Bob takes what he had before for late: %+v", page(t, bob))
 	}
 }
 
@@ -679,6 +693,110 @@ func TestOldRooms(t *testing.T) {
 	later(lookFor + time.Minute)
 	if got := left(); len(got) > 0 {
 		t.Errorf("half a year later: %+v", got)
+	}
+}
+
+// Alice's desk moves the server while her phone gives it a new key. Whoever heard of only one of that is in a room
+// that the other device never was in. Both leave word in all of them.
+func TestTwoChangesAtOnce(t *testing.T) {
+	desk := newStore(t, "Alice", "")
+	phone := newStore(t, "Alice", desk.id.Key())
+	link(t, desk, phone)
+	receive(t, phone, show(t, desk))
+	receive(t, desk, show(t, phone))
+	rooms := func(s *Store) (out []string) {
+		t.Helper()
+		for _, l := range must(s.Uninformed())(t) {
+			out = append(out, fmt.Sprintf("%s %x", l.Node, l.Key))
+		}
+		slices.Sort(out)
+		return out
+	}
+	first := keyOf(t, desk).Secret
+	moved := add(t, desk, movedTo("b.example:443"))
+	renewed := add(t, phone, Entry{Kind: KindKey, Key: &KeyChange{}})
+	receive(t, desk, renewed)
+	receive(t, phone, moved)
+	second := keyOf(t, desk).Secret
+	want := []string{fmt.Sprintf("b.example:443 %x", first), fmt.Sprintf("localhost:7378 %x", first), fmt.Sprintf("localhost:7378 %x", second)}
+	slices.Sort(want)
+	for name, s := range map[string]*Store{"desk": desk, "phone": phone} {
+		if got := rooms(s); !slices.Equal(got, want) || nodeOf(t, s) != "b.example:443" || !bytes.Equal(keyOf(t, s).Secret, second) {
+			t.Errorf("the %s leaves word in %q, want %q", name, got, want)
+		}
+	}
+
+	// Long after that, everyone has heard of it.
+	must(desk.db.Exec(`UPDATE left_rooms SET at = at - ?`, 2*crossed.Milliseconds()))(t)
+	receive(t, desk, add(t, phone, Entry{Kind: KindKey, Key: &KeyChange{}}))
+	want = append(want, fmt.Sprintf("b.example:443 %x", second))
+	slices.Sort(want)
+	if got := rooms(desk); !slices.Equal(got, want) {
+		t.Errorf("after one more key the desk leaves word in %q, want %q", got, want)
+	}
+}
+
+// Alice makes a new key on her desk, and then one on her phone, before either hears of the other. The first one counts.
+// If the other one removes somebody who is still in there with that, her app makes a third, and they are out.
+func TestTwoKeysAtOnce(t *testing.T) {
+	desk := newStore(t, "Alice", "")
+	alice := desk.Me()
+	phone, bob, carol, dave := newStore(t, "Alice", alice), newStore(t, "Bob", alice), newStore(t, "Carol", alice), newStore(t, "Dave", alice)
+	link(t, desk, phone)
+	list := must(desk.Own())(t)
+	before := []Signed{show(t, desk), show(t, phone), show(t, bob), show(t, carol), show(t, dave), add(t, bob, text("Bob", "hi"))}
+	another := func(s *Store, log ...Signed) *Store {
+		other := anotherCopy(t, s, alice)
+		if s.Me() == alice {
+			become(t, other, list)
+		}
+		receive(t, other, append(slices.Clone(before), log...)...)
+		return other
+	}
+	for what, c := range map[string]struct {
+		first, second, out []string
+		third              bool
+	}{
+		"in the first one":  {first: []string{bob.Me()}, out: []string{"Bob"}},
+		"in the second one": {second: []string{bob.Me()}, out: []string{"Bob"}, third: true},
+		"one in each":       {first: []string{carol.Me()}, second: []string{bob.Me()}, out: []string{"Bob", "Carol"}, third: true},
+		"the same in both":  {first: []string{bob.Me()}, second: []string{bob.Me()}, out: []string{"Bob"}},
+	} {
+		desk, phone := another(desk), another(phone)
+		one := add(t, desk, without(c.first...))
+		time.Sleep(2 * time.Millisecond)
+		two := add(t, phone, without(c.second...))
+		receive(t, desk, two)
+		receive(t, phone, one)
+		all := []*Store{desk, phone}
+		for _, s := range []*Store{bob, carol, dave} {
+			all = append(all, another(s, one, two), another(s, two, one))
+		}
+		for name, s := range map[string]*Store{"desk": desk, "phone": phone} {
+			if third := slices.Contains(must(s.Stale())(t), server); third != c.third {
+				t.Errorf("removed %s: the %s makes a third key: %v", what, name, third)
+			}
+		}
+		if c.third {
+			next := add(t, phone, Entry{Kind: KindKey, Key: &KeyChange{}})
+			for _, s := range all {
+				receive(t, s, next)
+			}
+			if slices.Contains(must(desk.Stale())(t), server) {
+				t.Errorf("removed %s: the desk makes one more key", what)
+			}
+		}
+		want := keyOf(t, desk)
+		for _, s := range all {
+			key := keyOf(t, s)
+			if name := must(s.Name())(t); slices.Contains(c.out, name) {
+				if key.Secret != nil {
+					t.Errorf("removed %s, %s has the key %+v", what, name, key)
+				}
+			} else if _, out := names(t, s); !reflect.DeepEqual(key, want) || !slices.Equal(out, c.out) {
+				t.Errorf("removed %s: %s has the key %+v without %q, want %+v without %q", what, name, key, out, want, c.out)
+			}
+		}
 	}
 }
 

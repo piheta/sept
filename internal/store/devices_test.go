@@ -400,7 +400,7 @@ func TestOthersDevices(t *testing.T) {
 		receive(t, next, his)
 		receive(t, next, everything(t, olga)...)
 		add(t, next, Entry{Kind: KindKey, Key: &KeyChange{}})
-		if slices.Contains(must(named(next.db, server))(t), claims.Links[i].ID(claims.Person)) {
+		if slices.Contains(must(current(next.db, server))(t).Links, claims.Links[i].ID(claims.Person)) {
 			t.Fatal("a key says that it's his")
 		}
 	}

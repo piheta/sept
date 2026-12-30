@@ -140,15 +140,31 @@ released, and what to keep in mind while doing it.
   - Before the owner changes roles, that's what others did with theirs. Before someone changes who
     can write in a channel, it's the messages there.
   - Once a device is out, it's what that wrote, and once the owner removed a person, what they wrote.
-    When that list is complete, nothing else of theirs counts. Until then the rest goes by the date.
+    When that list is complete, nothing else of theirs counts. Until then the rest goes by the date. A
+    list from before says nothing, so the removal gets a date after that one (`newKey`, `LastOf`).
   - No list is on another one. So those of a stolen device end with the one about it. Whoever makes that
     one first lists again what counts by then, so that nothing else changes.
-  - What an app doesn't have by then is gone for everyone. So it only makes a list about a device or
-    a person if it lacks nothing (`server.whole`): it compared with someone, and since then it was
-    never away for longer than nodes keep things. On a new device that takes a week, or another one
-    of ours, as whoever it meets first could lie (`agreed`). Before it met anyone, it changes no
-    roles or keys, and not who can write (`ready`).
-  - In their own name, someone can still date back what they say, or up to a day ahead.
+  - What an app doesn't have by then is gone for everyone. So it only makes a list if it lacks nothing. It
+    can't know that while it's new, or once the node lost something or gave it up before the app got it
+    (`proto.Backlog.Gone`). Then it goes by someone who says that they lack nothing. Where nobody can say so,
+    as the node lost all it had, every device in there has to have no more than it does, and after a week
+    anyone will do (`agreed`). A new device only goes by another one of ours at first, as others could lie.
+  - Until then, removing a device or a person works, but the list about them waits (`server.whole`). So do the
+    roles of whoever is removed, as taking those comes with a list, too. Other changes to roles, and to who
+    can write, have to wait (`ready`). A new device that hasn't met anyone makes no new keys either.
+  - Whoever brings a server to another room only leaves the old one once the node has word of that there
+    (`relocate`), and so gets everything that the others wrote before they read it. Whoever was off then finds
+    all of it in the new room, but maybe nobody to ask. So there is word of that as well (`vouch`).
+  - After the computer slept, it takes a moment until the app notices that it isn't connected any more. So all
+    of this needs an answer of the node from the last minute (`connected`).
+- **Late messages.** In their own name, someone with a changed app can still choose a date. Nobody can tell
+  that from what others wrote without a connection. So each app goes by what it saw itself:
+  - Every two minutes it notes when it had everything (`remember`). If something comes in later that is
+    from more than an hour before that, or from more than an hour ahead, it keeps when that was (`cameAt`).
+  - Such a message is shown where it came in, with "from" and its date. What the page calls `sentAt` is
+    where a message is shown, and `messages.place` in the database. "Edited" also goes by when it came.
+  - Everything else goes by the date, or apps would disagree on what counts. Ours still fits what others
+    wrote if our clock was set back by days (`date`).
 - **A server's page** (`ServerPage.svelte`) has what everyone can add to:
   - A pin is a `part` entry with the message's id in its name. The last one to pin the message
     or take it off counts.
@@ -177,6 +193,10 @@ released, and what to keep in mind while doing it.
     everything else there (`Send.Alone`), and again every day for 180 days
     (`left_rooms`). Until someone who comes back there has read it, their app answers
     nobody, because a stranger may be waiting.
+  - Two devices of the owner can each change the key or the node before they hear of the other. So
+    they also leave word where only those can be who heard of one of the two (`Store.leave`).
+    - Of two keys with the same number the first counts. If only the other one removed someone,
+      they got the first, so the owner's app makes one more without them (`forgotten`).
   - Invites, and everything else that brings a server along, go through `Store.Take`, which
     checks the key.
 - **Invites** (`internal/app/invites.go`):
@@ -190,9 +210,9 @@ released, and what to keep in mind while doing it.
   - After a new key, a link only gets someone as far as the note that they need a new one.
     After a move, it leads to the old room, and from there to the new one.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
-  are offline. They can't read them. When the node is missing something,
-  members fill the gap from each other by comparing digests. A node uses one
-  port, 7378, for TCP and UDP.
+  are offline, or shorter if it's full. They can't read them. When the node is
+  missing something, members fill the gap from each other by comparing digests. A
+  node uses one port, 7378, for TCP and UDP.
 - **The official node** is `publicNodes` in `internal/app/nodes.go`, with the pin of
   its key and no token (`-open`). New servers go there when someone has no node of
   their own, or when none of theirs works. Servers keep its address, so its name and
@@ -398,7 +418,7 @@ Use this for anything visual, without Go:
 2. Open `http://localhost:9331/?mock`.
 
 Other states: `?mock=welcome`, `empty`, `removed` and `broken`. In the console,
-`mock.incoming(server, channel, who, text)` plays someone else writing,
+`mock.incoming(server, channel, who, text, from)` plays someone else writing, late if it has a date,
 `mock.filming(who, on)` turns someone's camera on or off,
 `mock.asking(name)` plays the other device while **Add a device** is open, and
 `mock.updating({...})` plays an update, such as `{ next: "0.2.0", stage: "ready" }`.

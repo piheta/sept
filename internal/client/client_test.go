@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -9,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -192,6 +195,47 @@ func TestOlderNode(t *testing.T) {
 	err := Check(t.Context(), srv.Listener.Addr().String(), newIdentity(t))
 	if refused, ok := errors.AsType[*Refused](err); !ok || refused.TooOld || !strings.Contains(refused.Reason, "too old") {
 		t.Errorf("an older node: %v", err)
+	}
+}
+
+// We know when the node was last there. While it doesn't answer, that stays as it is.
+func TestHeard(t *testing.T) {
+	defer func(d time.Duration) { pingEvery = d }(pingEvery)
+	pingEvery = 40 * time.Millisecond
+	var asleep atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OnPingReceived: func(context.Context, []byte) bool { return !asleep.Load() }})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.CloseNow()
+		_ = writeFrame(r.Context(), ws, proto.THello, proto.Hello{Nonce: make([]byte, proto.NonceSize)})
+		_, _ = readFrame(r.Context(), ws)
+		_ = writeFrame(r.Context(), ws, proto.TReady, proto.Ready{Version: proto.Version})
+		_, _ = readFrame(r.Context(), ws)
+	}))
+	defer srv.Close()
+	began, offline := time.Now(), make(chan struct{}, 100)
+	var online atomic.Int64 // since when, as that also counts
+	c := &Conn{Address: srv.Listener.Addr().String(), ID: newIdentity(t), OnOffline: func() { offline <- struct{}{} }}
+	c.OnOnline = func(proto.Ready) { online.Store(time.Now().UnixNano()) }
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { c.Run(ctx) })
+	defer running.Wait()
+	defer cancel()
+	for since := online.Load(); since == 0 || c.Heard().UnixNano() <= since; since = online.Load() {
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("it doesn't notice that the node answers")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	asleep.Store(true)
+	last := time.Now()
+	<-offline
+	if heard := c.Heard(); heard.After(last) || heard.Before(began) {
+		t.Errorf("the node was last there at %v, not at %v", last, heard)
 	}
 }
 

@@ -33,7 +33,8 @@ can't be undone: whoever was removed stays out, also with a new invite.
 ## Messages, files and profiles
 
 - **Messages** are signed by their author, encrypted with the server's key and stored in a
-  local SQLite database by every member.
+  local SQLite database by every member. If one comes in long after it was written, say
+  because someone had no connection, it stands where it came in, and says when it's from.
 - **Files** can be up to 100 MB. Each is encrypted with a key of its own, which travels in
   the message. Pictures and videos show up in the chat, and whatever you open stays on
   your device. Phones note in photos and videos where they were taken. Sept removes that
@@ -88,11 +89,12 @@ Invites carry the rest, so nobody else has to know about it. You can move a serv
 another node later. Members follow by themselves, or with a new invite if the old node is
 gone.
 
-What a node does is keep encrypted messages and files for up to 30 days for people who are
-offline, and forward calls. It can't read any of them, but it does see IP addresses,
-public keys and when people are online. It can also work out which devices are the same
-person's, and it hears who looks at the picture of whose screen before joining a call. If
-it loses its data, members restore the history from each other, though not the files.
+What a node does is keep encrypted messages and files for people who are offline, and
+forward calls. It keeps them for up to 30 days, or less if it's full. It can't read any of
+them, but it does see IP addresses, public keys and when people are online. It can also
+work out which devices are the same person's, and it hears who looks at the picture of
+whose screen before joining a call. If it loses its data, members restore the history from
+each other, though not the files.
 
 ## Calls
 

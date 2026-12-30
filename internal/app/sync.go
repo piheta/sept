@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -44,8 +45,8 @@ const (
 
 var resyncEvery = 2 * time.Minute
 
-// newFor is how long a device is new in a server, see agreed.
-var newFor = 7 * 24 * time.Hour
+// searchFor is how long we look for someone who has everything of a server, see agreed.
+var searchFor = 7 * 24 * time.Hour
 
 // profile is how the others in a room know who we are: the node only passes it on, sealed
 // for them. Key is this device, and signs it.
@@ -70,7 +71,7 @@ type packet struct {
 	Buckets []byte   `json:"buckets,omitempty"`
 	IDs     []string `json:"ids,omitempty"`
 	All     bool     `json:"all,omitempty"`
-	// Whole says, next to a Digest or All, that whoever sends this lacks nothing, see agreed.
+	// Whole says, next to a Digest or All, that whoever sends this lacks nothing, see agreed and vouch.
 	Whole  bool     `json:"whole,omitempty"`
 	Want   []string `json:"want,omitempty"`
 	Typing string   `json:"typing,omitempty"`
@@ -109,7 +110,10 @@ func seal(keys *invite.Keys, p packet) []byte {
 // flush sends our oldest unconfirmed entries. The next batch follows once the
 // node confirms this one.
 func (a *App) flush(s *server) {
-	if time.Since(s.sending) < giveUp || !s.caughtUp || s.handing != nil {
+	if !s.leaving.IsZero() && time.Since(s.leaving) > giveUp {
+		a.follow(s, false)
+	}
+	if !s.leaving.IsZero() || time.Since(s.sending) < giveUp || !s.caughtUp || s.handing != nil {
 		return
 	}
 	entries, rows, err := a.store.Unsent(s.ID, 50)
@@ -125,10 +129,43 @@ func (a *App) flush(s *server) {
 		}
 	}
 	if len(entries) == 0 {
+		a.vouch(s)
 		return
 	}
 	s.sending, s.sent = time.Now(), rows
 	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: entries}), Keep: true, Ref: rows[len(rows)-1]})
+}
+
+// vouch leaves word of what there is in a server, once we have brought all of that to its new room. Whoever was off
+// when it went there can't tell from the old room whether they have everything, and may find nobody to ask.
+func (a *App) vouch(s *server) {
+	if !s.brings || !s.whole() {
+		return
+	}
+	row, _, err := a.store.Parked(s.ID)
+	if err == nil && row != 0 {
+		return // its files come first, see handOver
+	}
+	digest, err2 := a.store.Digest(s.ID)
+	if err := errors.Join(err, err2); err != nil {
+		slog.Error("leave word of what there is", "error", err)
+		return
+	}
+	s.brings = false
+	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Digest: digest, Whole: true}), Keep: true})
+}
+
+// vouched is for when we find that. A device that is new doesn't go by it, as anyone in the server can say so.
+func (a *App) vouched(s *server, digest []byte) {
+	if s.Unsure == 0 || s.New {
+		return
+	}
+	ours, err := a.store.Digest(s.ID)
+	if err != nil {
+		slog.Error("compare entries", "error", err)
+	} else if bytes.Equal(ours, digest) {
+		a.whole(s)
+	}
 }
 
 // catchUp gives the node everything we wrote while it was gone, and what it lacks
@@ -164,7 +201,7 @@ func (a *App) catchUp(s *server) {
 func (a *App) online(l *link, ready proto.Ready) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	l.storage, l.session, l.refused = ready.Storage, ready.Session, ""
+	l.storage, l.session, l.last, l.refused = ready.Storage, ready.Session, 0, ""
 	for _, s := range a.servers {
 		if s.link == l {
 			a.enter(s)
@@ -178,7 +215,15 @@ func (a *App) offline(l *link) {
 	l.session = ""
 	for _, s := range a.servers {
 		if s.link == l {
+			// The node sends everything in order. So where nobody wrote for long, we still have all until then.
+			if s.caughtUp && s.Cursor < l.last {
+				s.Cursor = l.last
+				a.saveCursor(s)
+			}
 			a.away(s)
+			if !s.leaving.IsZero() {
+				a.follow(s, false)
+			}
 		}
 	}
 	a.touch()
@@ -280,18 +325,22 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 		}
 		s.Cursor = item.N
 	}
-	if len(d.Items) > 0 {
+	if d.Gone { // maybe after what someone vouched for, so this comes last
+		a.missed(s)
+	}
+	if d.Done {
+		s.Cursor = d.N
+	}
+	if len(d.Items) > 0 || d.Done {
 		a.saveCursor(s)
 	}
 	if d.Done && !s.caughtUp {
 		s.caughtUp, s.fresh = true, false
-		if s.whole() {
-			a.whole(s)
-		}
 		a.introduce(s) // only now do we know what is already there
 		a.renewSoon()
 		a.sharePictures(s)
 		a.catchUp(s)
+		a.keep(s) // at once, before someone passes on more of theirs
 		a.compare(s)
 		for _, chat := range a.servers {
 			if chat.Knock == s.ID {
@@ -306,6 +355,9 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 }
 
 func (a *App) saveCursor(s *server) {
+	if !s.leaving.IsZero() {
+		return // how far we have read here says nothing about the next room, where the store is already
+	}
 	if err := a.store.SetCursor(s.ID, s.Storage, s.Cursor); err != nil {
 		slog.Error("save position", "error", err)
 	}
@@ -386,6 +438,9 @@ func (a *App) compare(s *server) {
 		return
 	}
 	s.fetch = nil
+	if s.caughtUp && s.Unsure != 0 && a.metAll(s) {
+		a.whole(s) // we may be alone
+	}
 	sessions := slices.Concat(slices.Collect(maps.Values(a.people(s)))...) // others have no say
 	if !s.caughtUp || len(sessions) == 0 {
 		return
@@ -410,7 +465,7 @@ func (a *App) compared(s *server, from string, asks packet) error {
 	}
 	differing := store.Differing(ours, asks.Digest)
 	if len(differing) == 0 {
-		a.agreed(s, a.person(s, from), asks.Whole) // both of us know now
+		a.agreed(s, from, asks.Whole) // both of us know now
 	}
 	lists, err := a.store.IDs(s.ID, differing)
 	if err != nil {
@@ -479,63 +534,96 @@ func (a *App) want(s *server) {
 	if f.gained {
 		a.compare(s) // there may be more than one comparison covers
 	} else if f.all {
-		a.agreed(s, a.person(s, f.from), f.whole)
+		a.agreed(s, f.from, f.whole)
 	}
 }
 
-// agreed is for when someone has nothing that we lack. That could be a lie. So a device that is new goes
-// by another one of ours, or waits for a week, in which it asks many others. whole is whether they say that
-// they lack nothing: two new devices of ours can lack the same. In our notes there is nobody else to ask.
-func (a *App) agreed(s *server, who string, whole bool) {
-	if who == "" || who == a.store.Me() && !whole && s.Whole == 0 && s.Peer != who {
+// agreed is for when someone has nothing that we lack. If they say that they lack nothing either, which is
+// whole, we have everything. That could be a lie. So a device that is new only goes by another one of ours.
+// But maybe nobody can say so any more. Then every device has to have nothing more, and after a week, in which
+// we asked many, anyone will do. In our notes there is nobody else to ask.
+func (a *App) agreed(s *server, from string, whole bool) {
+	who := a.person(s, from)
+	ours := who == a.store.Me()
+	whole = whole || a.notes(s)
+	if who == "" || ours && !whole && s.New {
 		return // they have no say here, see person, or don't know either
 	}
-	if !s.met {
-		s.met = true
+	s.sure = s.sure || whole
+	if len(s.met) == 0 {
 		a.renewSoon() // that waited for it
 	}
-	if !s.wasWhole(24*time.Hour) && (who == a.store.Me() || time.Since(time.UnixMilli(s.Joined)) > newFor) {
+	s.met[s.present[from]] = true
+	if s.Unsure != 0 && (whole && (ours || !s.New) || !s.searching() || a.metAll(s)) {
 		a.whole(s)
 	}
 }
 
-// ready tells why we can't change something yet for which our app also says who is in a server, or what
-// stays there. A device that hasn't met anyone would leave out all that it hasn't heard of.
-func (s *server) ready() error {
-	if !s.caughtUp {
+// metAll tells whether nobody is left who could have more than we do. A device that is new can't know who there is.
+func (a *App) metAll(s *server) bool {
+	left, err := a.store.Unmet(s.ID, s.met)
+	if err != nil {
+		slog.Error("find who else is in there", "error", err)
+	}
+	return !left && err == nil && !s.New
+}
+
+// searching tells whether we may lack something, but only since less than a week ago.
+func (s *server) searching() bool {
+	since := time.Since(time.UnixMilli(s.Unsure))
+	return since > 0 && since < searchFor
+}
+
+// quiet is how long ago the node can have answered for us to count as connected, see client.Conn. After the computer
+// slept, it takes a moment until we notice that we aren't any more, and lack what others wrote meanwhile.
+var quiet = time.Minute
+
+func (s *server) connected() bool {
+	return s.caughtUp && time.Since(s.link.conn.Heard()).Abs() < quiet // the clock can also go back
+}
+
+// ready tells why we can't change something yet for which our app also says who is in a server, or lists what
+// stays there. A device that is new, and hasn't met anyone, would leave out all that it hasn't heard of. So
+// would a list by one that may have missed something, and only met others who may have, too.
+func (s *server) ready(list bool) error {
+	if !s.connected() || !s.leaving.IsZero() {
 		return errors.New("not connected to this server's node")
-	} else if s.Peer == "" && s.Whole == 0 && !s.met {
-		return errors.New("this device is new here. Try again when someone else is online")
+	} else if s.Peer == "" && (s.New && len(s.met) == 0 || list && s.searching() && !s.sure) {
+		return errors.New("this device may not have everything yet. Try again later, or when more people are online")
 	}
 	return nil
 }
 
-// missed is for when the node may not have all that others wrote while we were away. That is as if we had
-// been away for longer than it keeps things.
+// missed is for when others may have written something that the node doesn't have for us.
 func (a *App) missed(s *server) {
-	a.setWhole(s, min(s.Whole, time.Now().Add(-store.KeepFor).UnixMilli()))
+	s.sure, s.met = false, map[string]bool{}
+	if !s.searching() { // or the week was over before this
+		a.setUnsure(s, time.Now().UnixMilli())
+	}
 }
 
-// whole tells whether we have everything of a server that others have. What they wrote while we were away
-// waits on the node for a month.
-func (s *server) whole() bool { return s.caughtUp && s.wasWhole(store.KeepFor) }
-
-// wasWhole tells whether we had everything not longer ago than that. A date that is ahead says nothing:
-// our clock was wrong then.
-func (s *server) wasWhole(ago time.Duration) bool {
-	since := time.Since(time.UnixMilli(s.Whole))
-	return since > -time.Minute && since < ago
-}
+// whole tells whether we have everything of a server that others have.
+func (s *server) whole() bool { return s.connected() && s.leaving.IsZero() && s.Unsure == 0 }
 
 func (a *App) whole(s *server) {
-	a.setWhole(s, time.Now().UnixMilli())
+	a.setUnsure(s, 0)
 	a.keep(s)
 }
 
-func (a *App) setWhole(s *server, at int64) {
-	s.Whole = at
-	if err := a.store.SetWhole(s.ID, at); err != nil {
+func (a *App) setUnsure(s *server, since int64) {
+	s.Unsure, s.New = since, s.New && since != 0
+	if err := a.store.SetUnsure(s.ID, since); err != nil {
 		slog.Error("save whether we have everything", "error", err)
+	}
+}
+
+// remember notes that we have everything of a server now, so that the store can tell what comes late.
+func (a *App) remember(s *server) {
+	if !s.whole() {
+		return
+	}
+	if err := a.store.SetHad(s.ID, time.Now().UnixMilli()); err != nil {
+		slog.Error("save when we had everything", "error", err)
 	}
 }
 
@@ -586,7 +674,9 @@ func (a *App) resync() {
 		for _, s := range a.servers {
 			a.flush(s)
 			a.compare(s)
+			a.remember(s)
 		}
+		a.renewSoon() // something may have waited until we're connected for sure
 		a.mu.Unlock()
 	}
 }
@@ -606,7 +696,8 @@ func (a *App) sweep() {
 }
 
 func (a *App) message(s *server, d proto.Message) {
-	a.receive(s, d.From, d.Data, true) // also if the node couldn't store it
+	s.link.last = max(s.link.last, d.N) // first, as the message may say that the server moved to another node
+	a.receive(s, d.From, d.Data, true)  // also if the node couldn't store it
 	// Until we have caught up, older payloads are still on their way and the
 	// position must not jump past them.
 	if d.N > 0 && s.caughtUp {
@@ -616,8 +707,15 @@ func (a *App) message(s *server, d proto.Message) {
 }
 
 func (a *App) acked(s *server, d proto.Ack) {
+	s.link.last = max(s.link.last, d.N)
 	if d.Ref < 0 {
 		a.knockStored(d.Ref)
+		return
+	}
+	if d.Ref == goodbye {
+		a.setUnsure(s, s.Unsure) // the store said otherwise in case that we don't get here, see leave there
+		a.follow(s, true)
+		a.flush(s) // we may have nowhere to go, if another device of ours was faster
 		return
 	}
 	if len(s.sent) == 0 || s.sent[len(s.sent)-1] != d.Ref {
@@ -680,6 +778,9 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 	}
 	if p.Knock != nil && s.Peer == "" {
 		a.knockedAt(s, *p.Knock) // stored ones come from nobody in particular
+	}
+	if from == "" && p.Whole {
+		a.vouched(s, p.Digest)
 	}
 	key := a.person(s, from)
 	if key == "" || !s.caughtUp {
@@ -808,8 +909,8 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 	if whose || rules {
 		a.recount(s) // messages may be from someone else than we thought
 	}
-	if whose || moves {
-		a.follow(s)
+	if (whose || moves) && s.leaving.IsZero() { // or we go once we have the rest from here, see relocate
+		a.follow(s, s.connected())
 	}
 	if ours && s.caughtUp {
 		a.inStep()

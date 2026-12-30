@@ -131,7 +131,8 @@ export function message(
     key,
     name,
     sentAt,
-    edited: false,
+    from: 0,
+    edited: 0,
     pending: false,
     text,
     reply: null,
@@ -242,7 +243,7 @@ const c = message(
   now - 184 * MINUTE,
   "found it. we were asking for a keyframe on every lost packet, so one bad connection made it worse for everybody:\n\n```go\nif time.Since(t.lastKeyframe) < 500*time.Millisecond {\n\treturn nil\n}\nt.lastKeyframe = time.Now()\nreturn t.requestKeyframe()\n```\nshould be fine now, please update",
   {
-    edited: true,
+    edited: now - 183 * MINUTE,
     reactions: [
       { emote: "🎉", keys: reactors("zydar", "magnus", "ingrid") },
       { emote: "KEKW", keys: reactors("bex") },

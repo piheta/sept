@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/piheta/sept/internal/identity"
 	"github.com/piheta/sept/internal/invite"
@@ -23,9 +24,8 @@ type KeyChange struct {
 	invite.Key // without the secret
 	// Copies has the secret, sealed for each device of everyone who gets it, by its key.
 	Copies map[string][]byte `json:"copies,omitempty"`
-	// Removed is everyone who the owner removed, now or before, and the date of the
-	// newest entry of theirs that counts: the last that the owner had. The list of the
-	// newest key is the one that counts.
+	// Removed is everyone who the owner removed, now or before, and until which date their
+	// entries count while there is no list yet of what stays, see keep.go. The newest key counts.
 	Removed map[string]int64 `json:"removed,omitempty"`
 	// Links are the changes to people's devices that whoever made this goes by. So everyone
 	// in the server ends up with the same devices, see identity.Settle.
@@ -65,8 +65,12 @@ func (s *Store) newKey(tx *sql.Tx, server string, e Entry) (*KeyChange, error) {
 	change := &KeyChange{Key: key, Copies: map[string][]byte{}, Removed: map[string]int64{}}
 	change.Secret = nil
 	in := map[string]bool{e.Author: true}
-	rows, err := tx.Query(`SELECT key, name <> '', until IS NOT NULL, coalesce(until, (SELECT max(at) FROM entries WHERE server = m.server AND person = m.key), 0)
-		FROM members m WHERE server = ?`, server)
+	// Something of theirs may still be on its way to us, or others have more of it. So it all counts until we list what
+	// stays. Another device of ours can have done that already, which says nothing, as they weren't out yet. This has a
+	// later date than all that ours wrote, see date.
+	rows, err := tx.Query(`SELECT key, name <> '', until IS NOT NULL,
+			coalesce(until, max(?2, coalesce((SELECT max(at) FROM entries WHERE server = m.server AND person = m.key), 0)))
+		FROM members m WHERE server = ?1`, server, e.SentAt)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +97,15 @@ func (s *Store) newKey(tx *sql.Tx, server string, e Entry) (*KeyChange, error) {
 		return nil, err
 	}
 	rows.Close()
-	lists, err := disputed(tx, server)
-	seals, err2 := s.seals(tx, server)
-	all, err3 := listsOf(tx, `server = ?`, server)
-	if err := errors.Join(err, err2, err3); err != nil {
+	gone, err := forgotten(tx, found[0])
+	lists, err2 := disputed(tx, server)
+	seals, err3 := s.seals(tx, server)
+	all, err4 := listsOf(tx, `server = ?`, server)
+	if err := errors.Join(err, err2, err3, err4); err != nil {
 		return nil, err
+	}
+	for person, until := range gone {
+		change.Removed[person], in[person] = until, false
 	}
 	for _, list := range lists {
 		change.Links = append(change.Links, list.IDs()...)
@@ -217,11 +225,13 @@ func (s *Store) rekey(tx *sql.Tx, server string, e Entry) (counts bool, err erro
 	return true, s.wipe(tx, server)
 }
 
+// after tells in SQL whether a date is after a device was removed from a server.
+const after = `coalesce(? > (SELECT until FROM devices WHERE server = ? AND key = ?), FALSE)`
+
 // follows tells whether a key counts instead of the one that a server has. Whoever has a stolen
 // device can choose the number and the date of what it makes. So whatever was made after that was
 // removed counts instead.
 func follows(tx *sql.Tx, v Server, key invite.Key) (yes bool, err error) {
-	const after = `coalesce(? > (SELECT until FROM devices WHERE server = ? AND key = ?), FALSE)`
 	var newer, older bool
 	err = tx.QueryRow(`SELECT `+after+`, `+after, key.At, v.ID, v.Key.Maker(v.Owner), v.Key.At, v.ID, key.Maker(v.Owner)).Scan(&newer, &older)
 	return newer || !older && key.Replaces(v.Key), err
@@ -232,6 +242,10 @@ func follows(tx *sql.Tx, v Server, key invite.Key) (yes bool, err error) {
 // of a new key is no reason for this: the owner may just not know us.
 func (s *Store) wipe(tx *sql.Tx, server string) error {
 	if _, err := tx.Exec(`UPDATE servers AS v SET name = p.value FROM now p WHERE v.id = ?1 AND p.server = ?1 AND p.part = 'server'`, server); err != nil {
+		return err
+	}
+	// Should the owner let us in again, we begin anew.
+	if _, err := tx.Exec(`UPDATE servers SET unsure = ?, new = 1, had = 0 WHERE id = ?`, time.Now().UnixMilli(), server); err != nil {
 		return err
 	}
 	for _, table := range []string{"entries", "keeps", "messages", "revisions", "reactions", "profiles", "parts", "reads"} {
@@ -265,26 +279,49 @@ func (s *Store) useKey(tx *sql.Tx, old Server, key invite.Key, e Entry) error {
 	return s.leave(tx, old, e)
 }
 
-// named returns the changes to people's devices that the key of a server goes by.
-func named(db querier, server string) ([]string, error) {
+// current returns the change that gave a server its key, or an empty one if that came with an invite.
+func current(db querier, server string) (KeyChange, error) {
 	var body []byte
+	e := Entry{Key: &KeyChange{}}
 	err := db.QueryRow(`SELECT body FROM servers v JOIN entries e ON e.server = v.id AND e.id = substr(v.key_ord, 18) WHERE v.id = ?`,
 		server).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return *e.Key, nil
 	}
-	e := Entry{Key: &KeyChange{}}
 	if err == nil {
 		err = json.Unmarshal(body, &e)
 	}
-	return e.Key.Links, err
+	return *e.Key, err
+}
+
+// forgotten returns whom the key of a server lets in, although another one of the same number removed them. Two of
+// the owner's devices made those before either heard of the other, and removing someone is final.
+func forgotten(db querier, v Server) (map[string]int64, error) {
+	key, err := current(db, v.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	return out, each(db, v.ID, isKey, func(e Entry) error {
+		var late bool // whether its device was out before the other one was made, see follows
+		if err := db.QueryRow(`SELECT `+after, v.Key.At, v.ID, e.Device).Scan(&late); err != nil || late || e.Author != v.Owner || e.Key.N != v.Key.N {
+			return err
+		}
+		for person, until := range e.Key.Removed {
+			if _, known := key.Removed[person]; !known && person != v.Owner {
+				out[person] = until
+			}
+		}
+		return nil
+	})
 }
 
 // Stale lists the servers and chats for which we have to make a new key: someone in them has
-// removed a device since the last one was made, which still has that. In a chat, everyone does
-// this for devices of their own. Our notes come last: once our other devices read there that one
-// was removed, they make the keys that are still missing. If a key came with an invite, we wait
-// for its entry, but not if a device made it that is out: a thief wouldn't show that to us.
+// removed a device since the last one was made, which still has that. Or we removed someone who has
+// it, see forgotten. In a chat, everyone does this for devices of their own. Our notes come last: once
+// our other devices read there that one was removed, they make the keys that are still missing. If a
+// key came with an invite, we wait for its entry, but not if a device made it that is out: a thief
+// wouldn't show that to us.
 //
 // A chat from 0.8 has none at first. The person whose id comes first makes it, or the one who
 // started the chat, if the other doesn't know of it.
@@ -305,17 +342,19 @@ func (s *Store) Stale() (out []string, err error) {
 			}
 			continue
 		}
-		known, err := named(s.db, v.ID)
+		key, err := current(s.db, v.ID)
 		lists, err2 := disputed(s.db, v.ID)
 		by, err3 := s.Person(v.ID, v.Key.Maker(v.Owner))
-		if err := errors.Join(err, err2, err3); err != nil {
+		gone, err4 := forgotten(s.db, v)
+		if err := errors.Join(err, err2, err3, err4); err != nil {
 			return nil, err
 		}
+		known := key.Links
 		if by == "" {
 			known = nil // it could also say that it goes by the removal
 		}
 		// Whoever has a stolen device can make a key without an entry, and then nothing here is from it.
-		stale := by == "" && v.Key.Maker(v.Owner) != s.id.Key()
+		stale := by == "" && v.Key.Maker(v.Owner) != s.id.Key() || len(gone) > 0
 		for _, list := range lists {
 			for _, link := range list.Links {
 				if stale || link.Remove == "" || v.Peer != "" && list.Person != me || slices.Contains(known, link.ID(list.Person)) {

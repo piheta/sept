@@ -116,12 +116,16 @@ func weigh(tx *sql.Tx, server, which string, args ...any) error {
 	return err
 }
 
-// dismiss takes the roles of people who are removed, or what they write now with an old date would count.
-func (s *Store) dismiss(tx *sql.Tx, server string, people map[string]int64) error {
+// dismiss takes the roles of the people whom we removed, or what they write now with an old date would count. That
+// comes with a list of what everyone did with theirs, so it waits until we have it all, see Keep.
+func (s *Store) dismiss(tx *sql.Tx, server string) error {
 	roles, err := rolesOf(tx, server)
+	var out []string
+	err2 := find(tx, &out, `SELECT json_group_array(m.key) FROM members m JOIN servers v ON v.id = m.server
+		WHERE v.id = ? AND v.owner = ? AND m.until IS NOT NULL`, server, s.Me())
 	had := len(roles.Has)
-	maps.DeleteFunc(roles.Has, func(person string, _ []string) bool { _, out := people[person]; return out })
-	if err == nil && len(roles.Has) < had {
+	maps.DeleteFunc(roles.Has, func(person string, _ []string) bool { return slices.Contains(out, person) })
+	if err = errors.Join(err, err2); err == nil && len(roles.Has) < had {
 		_, err = s.append(tx, server, Entry{Kind: KindPart, Type: PartRoles, Roles: &roles})
 	}
 	return err

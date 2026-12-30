@@ -294,7 +294,7 @@ func TestConversation(t *testing.T) {
 	eventually(t, "both see the same conversation", func() bool {
 		for _, a := range []*testApp{alice, bob} {
 			m := must(a.Messages(server, a.general(server), "", 10))(t)
-			if len(m) != 2 || m[0].Text != "hello there" || !m[0].Edited || len(m[0].Reactions) != 1 ||
+			if len(m) != 2 || m[0].Text != "hello there" || m[0].Edited == 0 || len(m[0].Reactions) != 1 ||
 				m[1].Reply == nil || m[1].Reply.Text != "hello there" || a.state(server).Name != "The Lair" {
 				return false
 			}
@@ -684,6 +684,27 @@ func TestMissingConfirmation(t *testing.T) {
 	alice.locked(func() { alice.servers[server].sending = time.Now().Add(-giveUp) })
 	alice.say(server, "three")
 	eventually(t, "both are sent after a while", func() bool { return !pending() })
+
+	// Nothing else goes out while the server is about to go to another room.
+	alice.locked(func() { alice.servers[server].leaving = time.Now() })
+	alice.say(server, "four")
+	alice.locked(func() {
+		s := alice.servers[server]
+		if !s.sending.IsZero() {
+			t.Error("sent to the old room")
+		}
+		s.leaving = time.Now().Add(-giveUp)
+	})
+	alice.say(server, "five")
+	eventually(t, "both are sent, as it stays here", func() bool { return !pending() })
+	general := alice.general(server)
+	alice.locked(func() {
+		s := alice.servers[server]
+		must(0, alice.relocate(s, store.Entry{Kind: store.KindNode, Nodes: []string{n.addr}}))(t)
+		must(alice.store.Append(server, store.Entry{Kind: store.KindText, Channel: general, Text: "six"}))(t)
+		alice.flush(s)
+	})
+	eventually(t, "that is sent as well", func() bool { return !pending() })
 }
 
 // A node only has a say in the servers and calls that are on it.

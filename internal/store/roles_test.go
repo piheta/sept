@@ -418,8 +418,8 @@ func TestOwnersClockIsBehind(t *testing.T) {
 	}
 }
 
-// Bob's message has a date from tomorrow, so it comes last until then. Everyone else still writes
-// today, whatever Alice changes.
+// Bob's message has a date from tomorrow, but doesn't stay below all others until then. Everyone else still
+// writes today, whatever Alice changes.
 func TestMessageFromTomorrow(t *testing.T) {
 	alice := newStore(t, "Alice", "")
 	bob, dave := newStore(t, "Bob", alice.Me()), newStore(t, "Dave", alice.Me())
@@ -461,7 +461,7 @@ func TestMessageFromTomorrow(t *testing.T) {
 	today("general", "news", "other")
 	give(t, alice, dave.Me(), "admin", "crew")
 	today("general", "news", "other")
-	if m := page(t, dave); len(m) != 7 || m[6].Text != "first" {
+	if m := page(t, dave); len(m) != 7 || m[6].Text == "first" {
 		t.Errorf("Dave sees %+v", m)
 	}
 }

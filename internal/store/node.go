@@ -31,6 +31,8 @@ const (
 	// and someone who was removed could push it out.
 	lookFor   = 180 * 24 * time.Hour
 	tellAgain = 24 * time.Hour
+	// crossed is how far apart two changes can be that didn't know of each other.
+	crossed = 24 * time.Hour
 )
 
 // Before marks a Server.Storage that is the one from before the server moved. If the
@@ -84,11 +86,29 @@ func (s *Store) move(tx *sql.Tx, server string, e Entry) error {
 // leave records that a server isn't any more where it was before e, and what this device
 // brings to its new place.
 func (s *Store) leave(tx *sql.Tx, before Server, e Entry) error {
+	// The app only goes there once it has the rest from the old place. It could end before that.
+	if e.Device == s.id.Key() {
+		if _, err := tx.Exec(`UPDATE servers SET unsure = ? WHERE id = ?`, time.Now().UnixMilli(), before.ID); err != nil {
+			return err
+		}
+	}
 	// Only the owner leaves word, or either person of a chat, and only where they were.
 	if (before.Owner == s.Me() || before.Peer != "") && before.Node != "" && len(before.Key.Secret) > 0 {
 		if _, err := tx.Exec(`INSERT INTO left_rooms (server, node, key, at) VALUES (?1, ?2, ?3, ?4)
 			ON CONFLICT DO UPDATE SET at = ?4, told = 0`, before.ID, before.Node, before.Key.Secret, e.SentAt); err != nil {
 			return err
+		}
+		if e.Device != s.id.Key() {
+			// They may not have heard of what we just did, such as a new key while they moved the server. Then everyone
+			// who was with them is on the new node with the old key, where neither of us would leave word.
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO left_rooms (server, node, key, at)
+				WITH v AS (SELECT id, node, iif(key_n = 0, secret, key) AS key FROM servers WHERE id = ?1),
+					l AS (SELECT node, key FROM left_rooms WHERE server = ?1 AND at > ?2 - ?3)
+				SELECT v.id, v.node, l.key, ?2 FROM v, l WHERE l.key <> v.key
+				UNION SELECT v.id, l.node, v.key, ?2 FROM v, l WHERE l.node <> v.node`,
+				before.ID, e.SentAt, crossed.Milliseconds()); err != nil {
+				return err
+			}
 		}
 	}
 	return s.bring(tx, before.ID, e.Device == s.id.Key())

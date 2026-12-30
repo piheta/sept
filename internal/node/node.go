@@ -563,8 +563,9 @@ func (n *Node) replay(ctx context.Context, s *session) {
 			if left {
 				break
 			}
-			items, err := n.backlog.after(d.Room, d.Since)
-			if err != nil {
+			last, gone, err := n.backlog.place(d.Room, d.Since) // first, or it could be past one that comes in now
+			items, err2 := n.backlog.after(d.Room, d.Since)
+			if err := errors.Join(err, err2); err != nil {
 				if ctx.Err() == nil {
 					slog.Error("read backlog", "error", err)
 					s.kick(err)
@@ -574,7 +575,7 @@ func (n *Node) replay(ctx context.Context, s *session) {
 			if done = len(items) == 0; !done {
 				d.Since = items[len(items)-1].N
 			}
-			s.send(proto.TBacklog, proto.Backlog{Room: d.Room, Items: items, Done: done})
+			s.send(proto.TBacklog, proto.Backlog{Room: d.Room, Items: items, Done: done, N: last, Gone: gone})
 		}
 	}
 }

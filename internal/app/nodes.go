@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"slices"
 	"time"
@@ -199,29 +200,39 @@ func (a *App) MoveServer(id, host string) error {
 	return a.relocate(s, move)
 }
 
-// relocate writes an entry that puts a server of ours in another room, and goes there.
-// Expects a.mu.
+// goodbye is the Ref of our word that a server goes to another room.
+const goodbye = math.MaxInt64
+
+// relocate writes an entry that puts a server of ours in another room, and goes there once the old one has word of
+// that. The others leave when they read it, and the node sends everything in order. So by then we have all that they
+// have from there. Expects a.mu.
 func (a *App) relocate(s *server, e store.Entry) error {
 	if _, err := a.store.Append(s.ID, e); err != nil {
 		return err
 	}
 	word, err := a.store.Word(s.ID)
 	// The old room gets nothing else that it lacks, as not everyone there may come along.
-	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: word}), Keep: true})
-	a.follow(s)
+	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), Data: s.seal(packet{Entries: word}), Keep: true, Ref: goodbye})
+	s.brings, s.leaving = true, time.Now()
+	s.sending, s.sent = time.Time{}, nil // what is still on its way there goes to the new one as well
+	if !s.connected() {
+		a.follow(s, false)
+	}
 	return err
 }
 
 // follow goes to the room that a server is in now, if we are still in another one:
-// on another node, or from before it got a new key. Expects a.mu.
-func (a *App) follow(s *server) {
+// on another node, or from before it got a new key. read tells whether we have all that
+// the others have from there. Expects a.mu.
+func (a *App) follow(s *server, read bool) {
+	s.leaving = time.Time{}
 	now, err := a.store.Server(s.ID)
 	if err != nil {
 		slog.Error("read server", "error", err)
 		return
 	}
 	rekeyed := !bytes.Equal(now.Key.Secret, s.Key.Secret)
-	if (now.Node == s.Node && !rekeyed) || a.ctx.Err() != nil {
+	if now.Node == s.Node && !rekeyed {
 		return
 	}
 	keys, err := keysOf(now)
@@ -240,12 +251,14 @@ func (a *App) follow(s *server) {
 			a.cleanUp(s.ID)
 		}
 	}
-	read := s.caughtUp
 	a.away(s)
 	old := s.link
 	s.Server, s.keys = now, keys
 	if !read {
 		a.missed(s) // the old room may have had more, and whoever left it could be gone before the new one has that
+	}
+	if a.ctx.Err() != nil {
+		return // we go there at the next start
 	}
 	s.link = a.linkTo(a.addressFor(now))
 	a.release(old)

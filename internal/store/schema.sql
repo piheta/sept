@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS servers (
     storage   TEXT NOT NULL DEFAULT '',   -- the node's database that cursor belongs to
     cursor    INTEGER NOT NULL DEFAULT 0, -- last stored payload fetched from the node
     joined_at INTEGER NOT NULL,
-    whole     INTEGER NOT NULL DEFAULT 0, -- when we last knew that we lack nothing of it
+    unsure    INTEGER NOT NULL DEFAULT 1, -- since when others may have more of it than we do, or 0 if they don't
+    new       INTEGER NOT NULL DEFAULT 0, -- that was never 0 yet
+    had       INTEGER NOT NULL DEFAULT 0, -- when we last knew that we have everything of it
     -- For a private chat, the other person. Its owner is empty, so nobody can change
     -- it, and its only channel is ChatChannel.
     peer      TEXT NOT NULL DEFAULT '',
@@ -78,11 +80,13 @@ CREATE TABLE IF NOT EXISTS entries (
     unsent INTEGER NOT NULL DEFAULT 0,
     gone   INTEGER NOT NULL DEFAULT 0, -- when we saw that something else counts instead
     content BLOB,
+    came   INTEGER NOT NULL DEFAULT 0, -- when we got it, if that doesn't fit "at", see cameAt
     UNIQUE (server, id)
 );
 CREATE INDEX IF NOT EXISTS entries_by_person ON entries (server, person, at);
 CREATE INDEX IF NOT EXISTS entries_waiting ON entries (server, unsent, at) WHERE unsent;
 CREATE INDEX IF NOT EXISTS entries_keeping ON entries (server) WHERE instr(body, CAST('"kind":"keep"' AS BLOB));
+CREATE INDEX IF NOT EXISTS entries_rekeying ON entries (server) WHERE instr(body, CAST('"kind":"key"' AS BLOB));
 DROP INDEX IF EXISTS entries_by_time;
 DROP INDEX IF EXISTS entries_unsent;
 
@@ -95,9 +99,11 @@ CREATE TABLE IF NOT EXISTS messages (
     sent_at INTEGER NOT NULL,
     text    TEXT NOT NULL,
     reply   TEXT NOT NULL DEFAULT '',
+    place   INTEGER NOT NULL DEFAULT 0, -- where it's shown: sent_at, or when it came, see cameAt
     UNIQUE (server, id)
 );
-CREATE INDEX IF NOT EXISTS messages_by_time ON messages (server, channel, sent_at, id);
+CREATE INDEX IF NOT EXISTS messages_by_place ON messages (server, channel, place, sent_at, id);
+DROP INDEX IF EXISTS messages_by_time;
 
 -- Edits. Kept apart from messages because they can arrive before the message they change.
 CREATE TABLE IF NOT EXISTS revisions (

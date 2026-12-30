@@ -166,7 +166,8 @@ type Message struct {
 	Key       string     `json:"key"`
 	Name      string     `json:"name"`
 	SentAt    int64      `json:"sentAt"`
-	Edited    bool       `json:"edited"`
+	From      int64      `json:"from"`
+	Edited    int64      `json:"edited"`
 	Pending   bool       `json:"pending"`
 	Text      string     `json:"text"`
 	Reply     *Quote     `json:"reply"`
@@ -178,7 +179,7 @@ func describe(in []store.Message) []Message {
 	out := make([]Message, len(in))
 	for i, m := range in {
 		out[i] = Message{
-			ID: m.ID, Channel: m.Channel, Key: m.Key, Name: m.Name, SentAt: m.SentAt,
+			ID: m.ID, Channel: m.Channel, Key: m.Key, Name: m.Name, SentAt: m.SentAt, From: m.From,
 			Edited: m.Edited, Pending: m.Pending, Text: m.Text, Reactions: make([]Reaction, len(m.Reactions)),
 			Files: make([]File, len(m.Files)),
 		}

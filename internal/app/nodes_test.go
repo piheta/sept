@@ -294,9 +294,9 @@ func TestMovingDuringCall(t *testing.T) {
 	eventually(t, "connected", func() bool { return alice.isOn(server, old) && alice.isOn(other, old) })
 	alice.locked(func() { alice.call = server })
 	alice.move(server, next)
-	if !alice.saw(func(e any) bool { v, ok := e.(CallEvent); return ok && v.Type == "lost" }) {
-		t.Error("the call didn't notice")
-	}
+	eventually(t, "the call notices", func() bool {
+		return alice.saw(func(e any) bool { v, ok := e.(CallEvent); return ok && v.Type == "lost" })
+	})
 	eventually(t, "only one of them moved", func() bool { return alice.isOn(server, next) && alice.isOn(other, old) })
 	alice.locked(func() {
 		if alice.call != server {
@@ -512,9 +512,9 @@ func TestNewAddress(t *testing.T) {
 	eventually(t, "both use the new address", func() bool { return alice.isOn(server, &other) && bob.isOn(server, &other) })
 	alice.say(server, "still here")
 	eventually(t, "they talk", func() bool { return len(bob.texts(server)) == 4 && alice.sent(server) && bob.sent(server) })
-	// What is new: moving, also for those who look at the old address, and a message.
+	// What is new: moving, also for those who look at the old address, word of what there is, and a message.
 	eventually(t, "the old address knows", func() bool { return len(must(alice.store.Uninformed())(t)) == 0 })
-	if added := payloads() - before; added > 4 {
+	if added := payloads() - before; added > 5 {
 		t.Errorf("the node got %d things again", added)
 	}
 }

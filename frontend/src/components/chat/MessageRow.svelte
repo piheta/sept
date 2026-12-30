@@ -6,7 +6,7 @@
   import { action, justClosed, openMenu, tip, type MenuItem } from "../../lib/overlay.svelte";
   import { colourOf } from "../../lib/roles";
   import { backend } from "../../lib/services";
-  import { fullDate, shortTimeOf, stamp } from "../../lib/time";
+  import { fullDate, longStamp, shortTimeOf, stamp } from "../../lib/time";
   import type { Message } from "../../lib/types";
   import Avatar from "../ui/Avatar.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -215,8 +215,8 @@
           {/each}
         </div>
       {/if}
-      {#if message.pending || message.edited}
-        <span class="flex items-center gap-1 text-[0.7rem] text-gray-400">
+      {#if message.pending || message.from || message.edited}
+        <span class="flex items-center gap-2 text-[0.7rem] text-gray-400">
           {#if message.pending}
             <span
               {@attach tip(
@@ -229,7 +229,12 @@
               <Icon name="clock" /> Waiting to send
             </span>
           {/if}
-          {#if message.edited}edited{/if}
+          {#if message.from}
+            <span {@attach tip(longStamp(message.from))}>from {stamp(message.from)}</span>
+          {/if}
+          {#if message.edited}
+            <span {@attach tip(longStamp(message.edited))}>edited</span>
+          {/if}
         </span>
       {/if}
       {#if message.reactions.length}

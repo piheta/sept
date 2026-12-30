@@ -29,19 +29,14 @@ func (a *App) NewKey(id string, without []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.ready(); err != nil {
+	if err := s.ready(false); err != nil {
 		return err
 	}
 	removed := map[string]int64{}
 	for _, key := range without {
 		removed[key] = 0 // the store knows until when they count
 	}
-	whole := s.whole()
-	if err := a.relocate(s, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{Removed: removed}}); err != nil || !whole {
-		return err
-	}
-	_, err = a.store.Keep(s.ID) // at once, before someone passes on more of theirs
-	return err
+	return a.relocate(s, store.Entry{Kind: store.KindKey, Key: &store.KeyChange{Removed: removed}})
 }
 
 // renewSoon is for when someone may have removed a device, which still has the keys of the
@@ -77,7 +72,7 @@ func (a *App) renew() {
 	}
 	for _, id := range stale {
 		s := a.servers[id]
-		if s == nil || s.ready() != nil {
+		if s == nil || s.ready(false) != nil {
 			continue
 		}
 		node := s.Node

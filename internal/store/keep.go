@@ -115,6 +115,9 @@ func (s *Store) Keep(server string) (news bool, err error) {
 			return err
 		}
 		news = true
+		if err := s.dismiss(tx, server); err != nil {
+			return err
+		}
 		// What our devices that are out had listed ends now, so it's listed again, as far as it's here.
 		const ends = ` FROM parts l JOIN entries e USING (server, id) JOIN devices d ON d.server = l.server AND d.key = e.author
 			WHERE l.server = @server AND l.counts = 1 AND l.part GLOB '` + partKeep + `*' AND d.person = @me AND d.until IS NOT NULL`

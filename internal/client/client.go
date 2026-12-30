@@ -28,12 +28,14 @@ import (
 const (
 	dialTimeout  = 10 * time.Second
 	writeTimeout = 20 * time.Second
-	pingEvery    = 20 * time.Second
 	maxBackoff   = 5 * time.Second // a call that lost its node goes on that much later
 
 	// windowsRefused is ECONNREFUSED on Windows, where syscall has another value for it.
 	windowsRefused = syscall.Errno(10061)
 )
+
+// pingEvery is how often we ask the node whether it is still there.
+var pingEvery = 20 * time.Second
 
 var ErrOffline = errors.New("not connected")
 
@@ -51,6 +53,7 @@ type Conn struct {
 	mu     sync.Mutex
 	out    chan outgoing // nil while offline
 	ticket string        // gives access to files while online
+	heard  time.Time     // see Heard
 }
 
 type outgoing struct {
@@ -155,7 +158,7 @@ func (c *Conn) serve(ctx context.Context, ws *websocket.Conn, ready proto.Ready)
 	ctx, cancel := context.WithCancel(ctx)
 	out := make(chan outgoing, queueSize)
 	c.mu.Lock()
-	c.out, c.ticket = out, ready.Files
+	c.out, c.ticket, c.heard = out, ready.Files, time.Now().Round(0)
 	c.mu.Unlock()
 	var writer sync.WaitGroup
 	writer.Go(func() {
@@ -191,8 +194,13 @@ func (c *Conn) write(ctx context.Context, ws *websocket.Conn, out <-chan outgoin
 		case f := <-out:
 			err = writeFrame(ctx, ws, f.kind, f.data)
 		case <-ping.C:
+			asked := time.Now().Round(0)
 			pctx, done := context.WithTimeout(ctx, pingEvery/2)
-			err = ws.Ping(pctx)
+			if err = ws.Ping(pctx); err == nil {
+				c.mu.Lock()
+				c.heard = asked
+				c.mu.Unlock()
+			}
 			done()
 		case <-ctx.Done():
 			return
@@ -201,6 +209,14 @@ func (c *Conn) write(ctx context.Context, ws *websocket.Conn, out <-chan outgoin
 			return
 		}
 	}
+}
+
+// Heard returns when we last asked the node whether it's there, and it was. By then we had all that it had sent before.
+// That is by the clock on the wall, which goes on while the computer sleeps.
+func (c *Conn) Heard() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.heard
 }
 
 // Send queues a frame without waiting for the network. Frames still queued when

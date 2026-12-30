@@ -157,7 +157,7 @@ func (s *Store) Shared(key string) ([]string, error) {
 }
 
 // latest is when the newest message in the chat v was sent, in SQL, or 0 if there is none.
-const latest = `coalesce((SELECT m.sent_at FROM shown m WHERE m.server = v.id AND m.channel = '` + ChatChannel + `' ORDER BY m.sent_at DESC LIMIT 1), 0)`
+const latest = `coalesce((SELECT m.place FROM shown m WHERE m.server = v.id AND m.channel = '` + ChatChannel + `' ORDER BY m.place DESC LIMIT 1), 0)`
 
 func (s *Store) Latest(chat string) (at int64, err error) {
 	err = s.db.QueryRow(`SELECT `+latest+` FROM (SELECT ? AS id) v`, chat).Scan(&at)

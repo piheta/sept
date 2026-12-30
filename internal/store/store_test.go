@@ -158,7 +158,7 @@ func TestOrderDoesNotMatter(t *testing.T) {
 
 	receive(t, alice, log...)
 	want := look(alice)
-	if len(want.Messages) != 2 || want.Messages[0].Text != "first, edited twice" || !want.Messages[0].Edited {
+	if len(want.Messages) != 2 || want.Messages[0].Text != "first, edited twice" || want.Messages[0].Edited == 0 {
 		t.Fatalf("unexpected conversation: %+v", want.Messages)
 	}
 	if r := want.Messages[1].Reply; r == nil || r.Text != "first, edited twice" || r.Name != "Alice" {
@@ -678,5 +678,72 @@ func TestOldDatabase(t *testing.T) {
 	run("four", fails, "one", "two", "three")
 	if _, err := os.Stat(old); err == nil {
 		t.Error("the old file stays for good")
+	}
+}
+
+// Bob writes with a date from last week, or from tomorrow. As Ann had everything by then, she reads that where it came
+// in, and sees the date that it has. For an edit, she sees when it came. This stays so when the tables are made again,
+// and a page of messages ends right before such a one. What came while she was away, or lacked something, goes by its date.
+func TestWhenItCame(t *testing.T) {
+	ann := newStore(t, "Ann", "")
+	bob := newStore(t, "Bob", ann.Me())
+	add(t, ann, textChannel("general"))
+	began := time.Now().Truncate(time.Millisecond)
+	days := func(n int) time.Time { return began.AddDate(0, 0, n) }
+	from := func(at time.Time, e Entry) string {
+		signed := signedAt(t, bob.id, at, e)
+		receive(t, ann, signed)
+		return signed.ID(server)
+	}
+	first := from(days(-9), text("Bob", "first"))
+	second := from(days(-3), text("Bob", "while she is new here"))
+	from(days(-8), Entry{Kind: KindEdit, Target: first, Text: "first, edited"})
+	must(0, ann.SetHad(server, days(-2).UnixMilli()))(t) // she is offline since
+	from(days(-1), text("Bob", "while she was away"))
+	from(days(-7), text("Bob", "last week"))
+	must(0, ann.SetHad(server, began.UnixMilli()))(t)
+	from(began.Add(-10*time.Minute), text("Bob", "his clock is behind"))
+	from(days(-6), text("Bob", "last week, too"))
+	from(days(-3).Add(time.Minute), Entry{Kind: KindEdit, Target: second, Text: "while she was new here"})
+	from(began.Add(23*time.Hour), text("Bob", "tomorrow"))
+	now := time.Time{} // whatever is from after the test began
+	want := []Message{
+		{Text: "first, edited", SentAt: days(-9).UnixMilli(), Edited: days(-8).UnixMilli()},
+		{Text: "while she was new here", SentAt: days(-3).UnixMilli(), Edited: now.UnixMilli()},
+		{Text: "while she was away", SentAt: days(-1).UnixMilli()},
+		{Text: "his clock is behind", SentAt: began.Add(-10 * time.Minute).UnixMilli()},
+		{Text: "last week", SentAt: now.UnixMilli(), From: days(-7).UnixMilli()},
+		{Text: "last week, too", SentAt: now.UnixMilli(), From: days(-6).UnixMilli()},
+		{Text: "tomorrow", SentAt: now.UnixMilli(), From: began.Add(23 * time.Hour).UnixMilli()},
+	}
+	for _, again := range []bool{false, true} {
+		if again {
+			must(ann.db.Exec(`DELETE FROM messages; DELETE FROM revisions`))(t)
+			must(0, ann.tx(func(tx *sql.Tx) error { return ann.replay(tx, server, `TRUE`) }))(t)
+		}
+		all := page(t, ann)
+		if len(all) != len(want) {
+			t.Fatalf("she reads %+v", all)
+		}
+		for i, m := range all {
+			got := Message{Text: m.Text, SentAt: m.SentAt, From: m.From, Edited: m.Edited}
+			for _, at := range []*int64{&got.SentAt, &got.Edited} {
+				if *at >= began.UnixMilli() && *at <= time.Now().UnixMilli() {
+					*at = now.UnixMilli()
+				}
+			}
+			if !reflect.DeepEqual(got, want[i]) {
+				t.Errorf("she reads %+v, want %+v", got, want[i])
+			}
+			if before := must(ann.Messages(server, m.Channel, m.ID, 1))(t); i > 0 && (len(before) != 1 || before[0].ID != all[i-1].ID) {
+				t.Errorf("before %q comes %+v", m.Text, before)
+			}
+		}
+	}
+
+	must(0, ann.SetHad(server, days(20).UnixMilli()))(t) // her clock was wrong then, so that says nothing
+	from(days(-1).Add(time.Minute), text("Bob", "now it's right"))
+	if m := page(t, ann); !slices.ContainsFunc(m, func(m Message) bool { return m.Text == "now it's right" && m.From == 0 }) {
+		t.Errorf("she reads %+v", m)
 	}
 }

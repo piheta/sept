@@ -50,9 +50,11 @@ func (s *Store) Removed() (bool, error) {
 	return !slices.Contains(on, s.id.Key()), err
 }
 
-// LastOf returns when a device of ours wrote its newest entry, or 0.
+// LastOf returns when a device of ours wrote its newest entry, or 0. If another one has listed what stays of it
+// already, it's after that. Such a list says nothing, as nobody had removed the device yet.
 func (s *Store) LastOf(device string) (at int64, err error) {
-	err = s.db.QueryRow(`SELECT coalesce(max(at), 0) FROM entries WHERE author = ? AND at < ?`,
-		device, time.Now().Add(maxAhead).UnixMilli()).Scan(&at)
+	err = s.db.QueryRow(`SELECT coalesce(max(at), 0) FROM (SELECT at FROM entries WHERE author = ?1
+			UNION ALL SELECT at + 1 FROM kept WHERE id = '`+keepDevice+`' || ?1 AND who = ?2) WHERE at < ?3`,
+		device, s.Me(), time.Now().Add(maxAhead).UnixMilli()).Scan(&at)
 	return at, err
 }

@@ -46,7 +46,7 @@ func level(server string, a, b *testApp) bool {
 // ready tells whether someone's app has compared a server with somebody. Whoever that is could be gone
 // before they answer, and then the next one is only asked two minutes later.
 func (a *testApp) ready(server string) (yes bool) {
-	a.locked(func() { yes = a.servers[server].ready() == nil })
+	a.locked(func() { yes = a.servers[server].ready(false) == nil })
 	return yes
 }
 
@@ -501,6 +501,41 @@ func TestWritingDuringRemoval(t *testing.T) {
 	}
 }
 
+// Alice's desk makes a new key when its network has just died, and is off after that. Days later she removes Bob on her
+// phone. Once the desk is back, its key counts, as it was the first, and Bob has a copy. He is out all the same.
+func TestRemovalHolds(t *testing.T) {
+	quickly(t)
+	n := startNode(t, "")
+	desk, phone, bob, carol := startApp(t, "Alice"), newDevice(t), startApp(t, "Bob"), startApp(t, "Carol")
+	server := den(t, n, desk, bob, carol)
+	desk.linksTo(phone, n)
+	eventually(t, "all are there", func() bool { return same(server, desk, phone, bob, carol) && desk.sent(server) })
+	his := bob.store.Me()
+	bob.shutdown()
+	n.stop()
+	desk.locked(func() { // it still thinks that it's connected
+		must(0, desk.relocate(desk.servers[server], store.Entry{Kind: store.KindKey, Key: &store.KeyChange{}}))(t)
+	})
+	desk.shutdown()
+	n.start()
+	eventually(t, "the others are back", func() bool { return phone.ready(server) && carol.state(server).Online })
+	must(0, phone.NewKey(server, []string{his}))(t)
+	carol.say(server, "without Bob")
+	eventually(t, "both have it", func() bool {
+		return together(server, 1, phone, carol) && len(phone.texts(server)) == 1 && phone.sent(server)
+	})
+	desk.start()
+	eventually(t, "they have a key that Bob doesn't have", func() bool { return together(server, 2, desk, phone, carol) })
+	bob.start()
+	eventually(t, "Bob hears of it", func() bool { return bob.state(server).Out == "removed" })
+	for name, a := range map[string]*testApp{"the desk": desk, "the phone": phone, "Carol": carol} {
+		eventually(t, name+" has all of it", func() bool { return slices.Equal(a.texts(server), []string{"without Bob"}) })
+		if a.knows(server, bob) {
+			t.Errorf("Bob is back for %s", name)
+		}
+	}
+}
+
 // Someone is let in again, after the server moved to another node.
 func TestLettingBackIn(t *testing.T) {
 	n, next := startNode(t, ""), startNode(t, "")
@@ -511,8 +546,14 @@ func TestLettingBackIn(t *testing.T) {
 	eventually(t, "all have it", func() bool {
 		return len(alice.texts(server)) == 2 && len(bob.texts(server)) == 2 && mallory.sent(server)
 	})
+	mallory.locked(func() { mallory.App.whole(mallory.servers[server]) }) // as if she had been in there for a while
 	alice.newKey(server, mallory)
 	eventually(t, "Mallory is out", func() bool { return mallory.state(server).Out == "removed" && together(server, 1, alice, bob) })
+	mallory.locked(func() {
+		if s := mallory.servers[server]; !s.New || s.Unsure == 0 {
+			t.Error("Mallory's app doesn't begin anew")
+		}
+	})
 	alice.say(server, "without you")
 	if got := alice.state(server).Removed; len(got) != 1 || got[0].Name != "Mallory" {
 		t.Errorf("Alice sees %+v removed", got)

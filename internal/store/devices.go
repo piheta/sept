@@ -146,13 +146,13 @@ func (s *Store) relist(tx *sql.Tx, server string, heard ...identity.List) error 
 	for _, list := range append(lists, heard...) {
 		links[list.Person] = append(links[list.Person], list.Links...)
 	}
-	ids, err := named(tx, server)
+	key, err := current(tx, server)
 	if err != nil {
 		return err
 	}
 	var said []identity.List
 	for person, all := range links {
-		if list := identity.Settle(person, ids, all); len(list.Links) > 0 { // or nothing in it was true
+		if list := identity.Settle(person, key.Links, all); len(list.Links) > 0 { // or nothing in it was true
 			said = append(said, list)
 		}
 	}

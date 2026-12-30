@@ -160,7 +160,8 @@ func TestDeviceOutLongAgo(t *testing.T) {
 }
 
 // Alice removes Bob, whose clock is ahead of hers. What he wrote until then stays, and what he dates back
-// later doesn't count. That's still so once the device is out that she did it on.
+// later doesn't count. That's still so once the device is out that she did it on. A list about either from before
+// they were out says nothing, whatever its date.
 func TestPersonOut(t *testing.T) {
 	desk := newStore(t, "Alice", "")
 	alice := desk.Me()
@@ -173,8 +174,9 @@ func TestPersonOut(t *testing.T) {
 	hear(t, carol, desk)
 	add(t, desk, textChannel("general"))
 	early := time.Now()
-	receive(t, desk, signedAt(t, bob.id, early.Add(10*time.Minute), text("Bob", "bye")))
-	add(t, desk, Entry{Kind: KindKeep, Type: keepPerson + bob.Me()}) // which says nothing about what comes later
+	receive(t, desk, signedAt(t, bob.id, early.Add(10*time.Minute), text("Bob", "bye")),
+		signedAt(t, phone.id, early.Add(20*time.Minute), Entry{Kind: KindKeep, Type: keepPerson + bob.Me()}))
+	must(0, desk.SetUnsure(server, 0))(t)
 	hear(t, desk, phone, carol)
 	add(t, desk, without(bob.Me()))
 	hear(t, desk, phone, carol)
@@ -196,7 +198,13 @@ func TestPersonOut(t *testing.T) {
 		inAnyOrder(t, carol, append(everything(t, s), forged...), who, want)
 	}
 	check(desk)
-	change(t, phone, identity.Link{At: must(phone.LastOf(desk.id.Key()))(t), Remove: desk.id.Key()})
+	empty := Entry{Kind: KindKeep, Type: keepDevice + desk.id.Key()}
+	receive(t, phone, signedAt(t, phone.id, early.Add(2*time.Hour), empty), signedAt(t, carol.id, early.Add(3*time.Hour), empty))
+	last := must(phone.LastOf(desk.id.Key()))(t)
+	if last > early.Add(3*time.Hour).UnixMilli() {
+		t.Error("Carol has a say in when the desk is out")
+	}
+	change(t, phone, identity.Link{At: last, Remove: desk.id.Key()})
 	show(t, phone)
 	hear(t, phone, carol)
 	check(phone) // before it lists anything
@@ -205,6 +213,43 @@ func TestPersonOut(t *testing.T) {
 	check(phone)
 	if _, err := invited(carol, keyOf(t, desk)); err != nil {
 		t.Errorf("the desk's key is no good in an invite: %v", err)
+	}
+}
+
+// Alice's app was off for long, and knows that others may have more of what Bob wrote than it does, and of what he did
+// as an admin. When she removes him, that stays. Her app lists it once it has everything, and only then takes his role.
+// Carol removes a device of hers meanwhile, and has no say in that.
+func TestPersonOutUnheard(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	bob, carol, hers := newStore(t, "Bob", alice.Me()), newStore(t, "Carol", alice.Me()), newStore(t, "Carol", alice.Me())
+	link(t, carol, hers)
+	show(t, carol)
+	add(t, alice, textChannel("general"))
+	give(t, alice, bob.Me(), "admin")
+	hear(t, alice, bob, carol)
+	add(t, bob, text("Bob", "hi"))
+	hear(t, bob, alice, carol)
+	time.Sleep(2 * time.Millisecond)
+	add(t, bob, text("Bob", "are you there?"))
+	add(t, bob, textChannel("bobs"))
+	hear(t, bob, carol)
+	time.Sleep(2 * time.Millisecond)
+	must(0, alice.SetUnsure(server, time.Now().UnixMilli()))(t)
+	add(t, alice, without(bob.Me()))
+	hear(t, alice, carol)
+	change(t, carol, identity.Link{Remove: hers.id.Key()})
+	show(t, carol)
+	keeps(t, carol)
+	hear(t, carol, alice)
+	keeps(t, alice)
+	hear(t, alice, carol)
+	for name, s := range map[string]*Store{"Alice": alice, "Carol": carol} {
+		if texts := textsOf(t, s); !slices.Equal(texts, []string{"Bob: are you there?", "Bob: hi"}) {
+			t.Errorf("%s reads %q", name, texts)
+		}
+		if got := channelNames(t, s); !slices.Equal(got, []string{"general", "bobs"}) || len(must(s.Roles(server))(t).Has) > 0 {
+			t.Errorf("%s sees the channels %q, and roles of %v", name, got, must(s.Roles(server))(t).Has)
+		}
 	}
 }
 
@@ -322,6 +367,30 @@ func TestLongList(t *testing.T) {
 		}
 	}
 	inAnyOrder(t, bob, everything(t, phone), who, want)
+}
+
+// Ann's clock is set back by weeks. What she writes then still comes after what others wrote, and not where nobody
+// looks. A few hours say nothing, as theirs can be ahead.
+func TestClockSetBack(t *testing.T) {
+	for back, after := range map[time.Duration]bool{20 * time.Hour: false, 20 * 24 * time.Hour: true} {
+		ann := newStore(t, "Ann", "")
+		receive(t, ann, signedAt(t, newStore(t, "Bob", ann.Me()).id, time.Now(), text("Bob", "hi")))
+		// The clock stays as it is here, and all that is there goes ahead.
+		must(ann.db.Exec(`UPDATE messages SET sent_at = sent_at + ?1, place = place + ?1`, back.Milliseconds()))(t)
+		add(t, ann, text("Ann", "hello"))
+		if m := page(t, ann); len(m) != 2 || (m[1].Text == "hello") != after {
+			t.Errorf("after %v: %+v", back, m)
+		}
+	}
+
+	// Only Bob is ahead, as his clock and hers were. If she went by him, everyone would refuse what she writes.
+	ann := newStore(t, "Ann", "")
+	bob, carol := newStore(t, "Bob", ann.Me()), newStore(t, "Carol", ann.Me())
+	receive(t, ann, signedAt(t, carol.id, time.Now(), text("Carol", "hello")), signedAt(t, bob.id, time.Now(), text("Bob", "hi")))
+	must(ann.db.Exec(`UPDATE messages SET sent_at = sent_at + ?1, place = place + ?1 WHERE author = ?2`, (20 * 24 * time.Hour).Milliseconds(), bob.Me()))(t)
+	if _, _, err := carol.Receive(server, add(t, ann, text("Ann", "me too"))); err != nil {
+		t.Error(err)
+	}
 }
 
 // However many lists Bob makes that he has no say about, a channel is as quick to read, and the tables are made

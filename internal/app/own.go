@@ -161,7 +161,7 @@ func (a *App) goAlong(id, value string) error {
 	if s.Peer != "" && s.Node != inv.Node { // nobody signs where a chat is, so the last one who says it is right
 		return a.moveChat(s, inv.Node)
 	}
-	a.follow(s)
+	a.follow(s, false)
 	if !s.fits(inv) && !s.Out() && !s.told[value] { // both made a key, and only we know that ours counts
 		s.told[value] = true
 		a.shareServer(s)

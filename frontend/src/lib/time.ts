@@ -70,3 +70,6 @@ export function agoOf(ms: number, now: number): string {
 export function stamp(ms: number): string {
   return sameDay(ms, Date.now()) ? timeOf(ms) : `${short.format(ms)} ${timeOf(ms)}`;
 }
+
+/** "Today 14:02" or "3 December 2025 14:02", for what has no line with the day above it. */
+export const longStamp = (ms: number) => `${dayLabel(ms)} ${timeOf(ms)}`;

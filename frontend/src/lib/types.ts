@@ -196,9 +196,12 @@ export interface Message {
   channel: string;
   key: string;
   name: string;
-  /** Unix milliseconds. */
+  /** Where it's shown, in Unix milliseconds: when it was sent, or when it came if that was much later. */
   sentAt: number;
-  edited: boolean;
+  /** The date that it has then, or 0. */
+  from: number;
+  /** When it was, or 0. */
+  edited: number;
   /** Ours, and not handed to the node yet (we are offline). */
   pending: boolean;
   /** Markdown subset plus :emote: names and @[name](key) mentions. Never HTML. Can be empty next to files. */

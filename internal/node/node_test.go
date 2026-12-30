@@ -312,6 +312,56 @@ func TestStorage(t *testing.T) {
 	}
 }
 
+// Whoever hasn't had everything yet that a room gave up hears of that: because the room was too large, because all
+// of it was there for a month, or because the node goes on from an older copy of its database.
+func TestGone(t *testing.T) {
+	n, addr := start(t, Config{})
+	b := n.backlog
+	b.perRoom = 20 * payloadCost
+	for i := range 80 {
+		room := "full"
+		if i%8 == 1 {
+			room = "small"
+		}
+		if _, err := b.add(room, []byte("x"), new(allowance)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bob := connect(t, addr, newIdentity(t), "")
+	check := func(when, room string, since int64, want bool) {
+		t.Helper()
+		bob.send(proto.TJoin, proto.Join{Room: room, Since: since})
+		var gone, done bool
+		for !done {
+			d := next[proto.Backlog](bob, proto.TBacklog)
+			if gone, done = gone || d.Gone, d.Done; done && d.N != 80 {
+				t.Errorf("%s, room %q is at %d, want 80", when, room, d.N)
+			}
+		}
+		if gone != want {
+			t.Errorf("%s, something newer than %d is gone from room %q: %v", when, since, room, gone)
+		}
+		bob.send(proto.TLeave, proto.Leave{Room: room})
+	}
+	for room, gone := range map[string]bool{"full": true, "small": false, "never used": false} {
+		check("with a full room", room, 5, gone)
+		check("with a full room", room, 75, false)
+		check("with an older copy", room, 81, true)
+	}
+	if err := b.prune(time.Now().Add(keepFor + time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, room := range []string{"full", "small", "never used"} {
+		check("after a month", room, 79, true)
+		check("after a month", room, 80, false)
+		check("after a month", room, 0, false) // which only says that Bob is new
+	}
+	var left int
+	if err := b.db.QueryRow(`SELECT count(*) FROM gone`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("the node remembers %d rooms (%v)", left, err)
+	}
+}
+
 // Whoever knows a box can look into it. Only the login that filled one can have it emptied.
 func TestBoxes(t *testing.T) {
 	_, addr := start(t, Config{})

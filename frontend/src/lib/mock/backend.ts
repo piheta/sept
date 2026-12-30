@@ -71,8 +71,8 @@ function find(id: string): Message {
 
 const touched = (s: string, channel: string) => emit("messages", { server: s, channel });
 
-function incoming(s: string, channel: string, who: string, text: string) {
-  messages.get(channel)!.push(message(channel, who, Date.now(), text));
+function incoming(s: string, channel: string, who: string, text: string, from = 0) {
+  messages.get(channel)!.push(message(channel, who, Date.now(), text, { from }));
   const mention = text.includes(me.key);
   const target = server(s).channels.find((c) => c.id === channel)!;
   target.unread++;
@@ -437,7 +437,8 @@ export const backend: Backend = {
       key: me.key,
       name: state.me!.name,
       sentAt: Date.now(),
-      edited: false,
+      from: 0,
+      edited: 0,
       pending: !online,
       text,
       reply: original && {
@@ -466,7 +467,7 @@ export const backend: Backend = {
   async edit(s, id, text) {
     await wait();
     const target = find(id);
-    Object.assign(target, { text, edited: true });
+    Object.assign(target, { text, edited: Date.now() });
     touched(s, target.channel);
     changed();
   },

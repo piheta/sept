@@ -145,8 +145,11 @@ type Stored struct {
 type Backlog struct {
 	Room  string   `json:"room"`
 	Items []Stored `json:"items"`
-	// Done means the app has caught up with everything stored.
-	Done bool `json:"done,omitempty"`
+	// Done means the app has caught up with everything stored, and N is the position it's at then.
+	Done bool  `json:"done,omitempty"`
+	N    int64 `json:"n,omitempty"`
+	// Gone means that something newer than Since may not be there any more.
+	Gone bool `json:"gone,omitempty"`
 }
 
 type Member struct {

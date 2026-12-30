@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { agoOf, startOf, timeOf, whenIs } from "../src/lib/time";
+import { agoOf, longStamp, startOf, timeOf, whenIs } from "../src/lib/time";
 
 // It has the zone of this computer, like that of time.ts.
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -32,6 +32,14 @@ test("a plan says when it is, beside its date", () => {
   expect(when("2027-03-19", "2027-03-26")).toBe(
     `${weekday("2027-03-19")} to ${named("2027-03-26", { day: "numeric", month: "short" })}`,
   );
+});
+
+test("a date names its day, and the year if it's another one", () => {
+  const now = new Date();
+  expect(longStamp(+now)).toBe(`Today ${timeOf(+now)}`);
+  const before = new Date(now.getFullYear() - 1, 5, 9, 14, 30);
+  expect(longStamp(+before)).toContain(String(before.getFullYear()));
+  expect(longStamp(+before)).toEndWith(` ${timeOf(+before)}`);
 });
 
 test("days count right when the clocks change", () => {

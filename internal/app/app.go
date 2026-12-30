@@ -66,6 +66,7 @@ type link struct {
 	// What the node said when we connected.
 	storage string // its database
 	session string // us
+	last    int64  // the position of the newest that it sent us since, in any room
 }
 
 // server is the live state of a server, guarded by App.mu.
@@ -81,7 +82,10 @@ type server struct {
 	fetch    *fetch            // what we are getting from another member, if anything
 	present  map[string]string // which other devices are on the node, by session. See person
 	calls    []proto.Call
-	met      bool            // someone had nothing that we lack, so we know who is in there
+	met      map[string]bool // the devices that had nothing more than we do, since we may lack something
+	sure     bool            // one of those says that they lack nothing
+	leaving  time.Time       // since when our word is on its way to the room that it leaves, see relocate
+	brings   bool            // we brought it to this room, and haven't left word there yet that this is all, see vouch
 	fresh    bool            // a chat that we only just heard of
 	early    []invite.Invite // to chats, from people we don't know yet, see answer
 	told     map[string]bool // what we said about it since we started, see reachOut and shareNews
@@ -218,7 +222,7 @@ func (a *App) attach(id string) error {
 	if err != nil {
 		return err
 	}
-	v := &server{Server: s, keys: keys, link: a.linkTo(a.addressFor(s)), present: map[string]string{}, told: map[string]bool{}}
+	v := &server{Server: s, keys: keys, link: a.linkTo(a.addressFor(s)), present: map[string]string{}, met: map[string]bool{}, told: map[string]bool{}}
 	a.servers[id] = v
 	if s.Removed {
 		a.cleanUp(id) // in case we quit before that was done
@@ -567,7 +571,7 @@ func (a *App) take(inv invite.Invite) (string, error) {
 		a.shareServer(a.servers[id])
 		return id, nil
 	}
-	a.follow(s)
+	a.follow(s, false)
 	if s.Out() {
 		return id, invite.ErrEnded
 	} else if !news {
@@ -830,7 +834,7 @@ func (a *App) writeAnd(id string, e store.Entry, channel string, pass func(s *se
 func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s *server)) error {
 	s, err := a.joined(id)
 	if err == nil && (e.Write != nil || e.Roles != nil) { // which our app also lists something for
-		err = s.ready()
+		err = s.ready(true)
 	}
 	if err != nil {
 		return err
