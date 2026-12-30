@@ -45,6 +45,9 @@ func New(cfg Config) (*SFU, error) {
 	if err := registerCodecs(media); err != nil {
 		return nil, err
 	}
+	if err := media.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: colourSpace}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, err
+	}
 	// NACK, RTCP reports and transport-wide congestion control feedback. The library
 	// doesn't notice when a lost packet arrives after all, so without a limit it would ask
 	// for it ten times a second and flood the sender's line (pion/webrtc issue 3063).

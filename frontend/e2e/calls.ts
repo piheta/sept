@@ -183,6 +183,23 @@ test.describe("a screen in its own window", () => {
   });
 });
 
+test("a screen arrives in its own colours", async ({ world }) => {
+  const { bob, inCall } = await watching(world);
+  await bob.sees(inCall);
+  const [red, green, blue] = await inCall.evaluate((v: HTMLVideoElement) => {
+    const g = new OffscreenCanvas(1, 1).getContext("2d")!;
+    g.drawImage(v, 640, 100, 1, 1, 0, 0, 1, 1);
+    return [...g.getImageData(0, 0, 1, 1).data];
+  });
+  // Ann's is #224. Whoever has to guess what the numbers in a picture mean gets something else.
+  for (const [got, want] of [
+    [red, 0x22],
+    [green, 0x22],
+    [blue, 0x44],
+  ])
+    expect(Math.abs(got - want)).toBeLessThanOrEqual(3);
+});
+
 test("a screen's sound arrives in stereo", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

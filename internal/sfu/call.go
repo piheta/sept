@@ -47,6 +47,7 @@ type track struct {
 	video  bool
 
 	mu      sync.Mutex
+	colours colours
 	had     map[*Peer]bool // who got the last full picture and stopped watching
 	viewers map[*Peer]*viewer
 	since   []*rtp.Packet // the last full picture and what came after it, as long as that isn't much
@@ -61,19 +62,24 @@ type track struct {
 
 // viewer is someone who gets a track, and what still has to go out to them before anything else.
 type viewer struct {
-	out    *webrtc.TrackLocalStaticRTP
-	before []*rtp.Packet
+	out     *webrtc.TrackLocalStaticRTP
+	colours uint8 // the number under which they hear of the picture's colours, or 0
+	before  []*rtp.Packet
 }
 
-func (v *viewer) send(packet *rtp.Packet) {
+func (v *viewer) send(packet *rtp.Packet, c colours) {
+	packet.Extension, packet.Extensions = false, nil
+	if packet.Marker && v.colours > 0 { // browsers look for it in a picture's last packet
+		_ = packet.SetExtension(v.colours, c[:])
+	}
 	if err := v.out.WriteRTP(packet); err != nil {
 		slog.Debug("forward packet", "error", err)
 	}
 }
 
 // next sends the first of what has to go out before anything else.
-func (v *viewer) next() {
-	v.send(v.before[0])
+func (v *viewer) next(c colours) {
+	v.send(v.before[0], c)
 	v.before = v.before[1:]
 }
 
@@ -115,7 +121,9 @@ func (c *Call) Join(offer func(sdp string)) (*Peer, error) {
 		shares: map[string]*share{}, watched: map[string]bool{},
 		senders: map[*track]*webrtc.RTPSender{}, fresh: map[*track]*webrtc.TrackLocalStaticRTP{},
 	}
-	pub.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) { p.receive(remote) })
+	pub.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
+		p.receive(remote, colourNumber(receiver.GetParameters().HeaderExtensions))
+	})
 	sub.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateConnected {
 			p.refreshVideo()
@@ -263,8 +271,9 @@ func describe(pc *webrtc.PeerConnection, desc webrtc.SessionDescription) (string
 	return pc.LocalDescription().SDP, nil
 }
 
-// receive copies packets from a publisher to all of its subscribers.
-func (p *Peer) receive(remote *webrtc.TrackRemote) {
+// receive copies packets from a publisher to all of its subscribers. The publisher tells a picture's
+// colours under the given number.
+func (p *Peer) receive(remote *webrtc.TrackRemote, number uint8) {
 	p.call.mu.Lock()
 	s := p.shares[remote.StreamID()]
 	video := remote.Kind() == webrtc.RTPCodecTypeVideo
@@ -279,7 +288,7 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 	if !video {
 		codec = red
 	}
-	t := &track{owner: p, remote: remote, codec: codec, video: video, viewers: map[*Peer]*viewer{}, had: map[*Peer]bool{}}
+	t := &track{owner: p, remote: remote, codec: codec, video: video, colours: coloursFrom(nil), viewers: map[*Peer]*viewer{}, had: map[*Peer]bool{}}
 	s.tracks = append(s.tracks, t)
 	p.call.mu.Unlock()
 	p.call.sync()
@@ -297,8 +306,8 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 			continue
 		}
 		// Extension ids are negotiated per connection, so the publisher's would
-		// mean something else to a subscriber.
-		packet.Extension, packet.Extensions = false, nil
+		// mean something else to a subscriber, and `send` leaves them out.
+		said := packet.GetExtension(number)
 		t.mu.Lock()
 		if video && (packet.Timestamp == full || startsFullPicture(remote.Codec().MimeType, packet.Payload)) {
 			if packet.Timestamp != full {
@@ -318,6 +327,9 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 				t.until = time.Now().Add(keyframeInterval)
 			}
 		}
+		if said != nil || packet.Marker && packet.Timestamp == full {
+			t.colours = coloursFrom(said) // a full picture that says nothing takes back what was said
+		}
 		if len(t.since) >= 1000 || all > 0 && len(t.since) >= 3*int(all) {
 			t.since = nil // another full picture is less than that
 		} else if t.since != nil {
@@ -326,9 +338,9 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 		for _, v := range t.viewers {
 			if len(v.before) > 0 {
 				v.before = append(v.before, packet.Clone())
-				v.next() // besides those from catchUp, or a moving screen would stay behind
+				v.next(t.colours) // besides those from catchUp, or a moving screen would stay behind
 			} else {
-				v.send(&packet)
+				v.send(&packet, t.colours)
 			}
 		}
 		t.mu.Unlock()
@@ -344,7 +356,7 @@ const keepFor = 10 * time.Second
 // take no picture twice, so whoever comes back to the same one needs another.
 func (t *track) show(p *Peer, out *webrtc.TrackLocalStaticRTP) {
 	t.mu.Lock()
-	v := &viewer{out: out}
+	v := &viewer{out: out, colours: colourNumber(p.senders[t].GetParameters().HeaderExtensions)}
 	t.viewers[p] = v
 	old := !t.full.IsZero() && time.Since(t.full) > keepFor
 	kept := len(t.since) > 0 && !old && !t.had[p]
@@ -364,7 +376,7 @@ func (t *track) catchUp(v *viewer) {
 	for begin, sent := time.Now(), int64(0); ; time.Sleep(time.Millisecond) {
 		t.mu.Lock()
 		for ; len(v.before) > 0 && sent <= time.Since(begin).Milliseconds()/2; sent++ {
-			v.next()
+			v.next(t.colours)
 		}
 		done := len(v.before) == 0
 		t.mu.Unlock()

@@ -48,6 +48,7 @@ func newSFU(t *testing.T) *SFU {
 type stream struct {
 	packets, bytes, lost atomic.Int64
 	codec                atomic.Value
+	colours              atomic.Value // what the last picture that says it has
 }
 
 // client stands in for the app's side of a call.
@@ -60,6 +61,7 @@ type client struct {
 	asked    atomic.Int64 // for lost packets
 	partly   atomic.Bool  // more of the same picture comes
 	left     atomic.Bool
+	colours  atomic.Value // what we say that our pictures have
 
 	mu       sync.Mutex
 	received map[string]*stream
@@ -68,11 +70,12 @@ type client struct {
 func join(t *testing.T, call *Call) *client {
 	t.Helper()
 	c := &client{t: t, received: map[string]*stream{}}
-	// Unlike browsers, the library doesn't know RED by itself.
+	// Unlike browsers, the library doesn't know RED and colours by itself.
 	media := &webrtc.MediaEngine{}
 	if err := errors.Join(
 		media.RegisterDefaultCodecs(),
 		media.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: red, PayloadType: 63}, webrtc.RTPCodecTypeAudio),
+		media.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: colourSpace}, webrtc.RTPCodecTypeVideo),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -130,9 +133,10 @@ func (c *client) answer(sdp string) {
 	}
 }
 
-func (c *client) count(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+func (c *client) count(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 	s := c.stream(remote.StreamID())
 	s.codec.Store(remote.Codec().MimeType)
+	number := colourNumber(receiver.GetParameters().HeaderExtensions)
 	last, started := uint16(0), false
 	for {
 		p, _, err := remote.ReadRTP()
@@ -145,6 +149,9 @@ func (c *client) count(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 			s.lost.Add(int64(gap - 1))
 		}
 		last, started = p.SequenceNumber, true
+		if p.Marker && number > 0 {
+			s.colours.Store(slices.Clone(p.GetExtension(number)))
+		}
 	}
 }
 
@@ -221,7 +228,11 @@ func (c *client) share(id, mime string, always bool) func(payload []byte, step u
 		if payload == nil {
 			return
 		}
-		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: !c.partly.Load()}, Payload: payload})
+		packet := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: !c.partly.Load()}, Payload: payload}
+		if said, _ := c.colours.Load().([]byte); said != nil && packet.Marker {
+			_ = packet.SetExtension(colourNumber(sender.GetParameters().HeaderExtensions), said)
+		}
+		_ = track.WriteRTP(packet)
 	}
 }
 
@@ -608,6 +619,40 @@ func TestFullPictures(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Without a word about a picture's colours, those who watch guess, and show it too dark or in other
+// colours. What Chromium says isn't all true either.
+func TestColours(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice, bob, carol := join(t, call), join(t, call), join(t, call)
+	send := alice.share("screen", webrtc.MimeTypeVP9, false)
+	bob.peer.Watch([]string{"screen"})
+	full, other := []byte{0x08, 1, 2, 3}, []byte{0x48, 1, 2, 3}
+	sees := func(c *client, what string, picture, want []byte) {
+		t.Helper()
+		var got []byte
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			send(picture, 900)
+			if got, _ = c.stream("screen").colours.Load().([]byte); slices.Equal(got, want) {
+				return
+			}
+		}
+		t.Fatalf("%s: got %v, want %v", what, got, want)
+	}
+
+	sees(bob, "a Mac says nothing", full, []byte{1, 13, 1, 0x10})
+	alice.colours.Store([]byte{6, 6, 6, 0x10})
+	sees(bob, "Chromium's screen", full, []byte{1, 13, 6, 0x10})
+	alice.colours.Store([]byte(nil))
+	bob.stream("screen").colours.Store([]byte{})
+	sees(bob, "until there is something new", other, []byte{1, 13, 6, 0x10})
+	carol.peer.Watch([]string{"screen"})
+	sees(carol, "who comes later", other, []byte{1, 13, 6, 0x10})
+	alice.colours.Store([]byte{1, 1, 1, 0x20})
+	sees(bob, "all numbers in use", other, []byte{1, 13, 1, 0x20})
+	alice.colours.Store([]byte{2, 2, 2, 0})
+	sees(bob, "it doesn't know", full, []byte{1, 13, 1, 0x10})
 }
 
 // Who begins to watch gets the last full picture and what came after it, so nobody has to send

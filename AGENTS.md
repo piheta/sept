@@ -225,7 +225,9 @@ released, and what to keep in mind while doing it.
   with keys from `App.CallJoin`, so the node can't see or hear them. Before that, it puts a copy
   of older sound into each packet (RED), which fills gaps without asking anyone. The node keeps
   the last whole picture of each screen and camera, sealed, until the next one comes or its owner
-  leaves the call. Whoever begins to watch gets that first, unless it's too old (`keepFor`). People
+  leaves the call. Whoever begins to watch gets that first, unless it's too old (`keepFor`). It also
+  tells them what the numbers in a picture mean (`internal/sfu/colours.go`), or colours come out
+  wrong. No canvas shows that on a Mac: it reads other colours than the screen gets. People
   choose which screens they receive. Cameras come by themselves, but only while their
   tile is on screen. What doesn't fit through our line takes the voices with it, so it goes
   (`#stuck` in `lib/call.svelte.ts`). A camera is never turned on without a click, and its track
