@@ -1,5 +1,16 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { agoOf, longStamp, startOf, timeOf, whenIs } from "../src/lib/time";
+import {
+  agoOf,
+  columnOf,
+  daysOf,
+  longStamp,
+  movedBy,
+  startOf,
+  timeFrom,
+  timeOf,
+  weekdays,
+  whenIs,
+} from "../src/lib/time";
 
 // It has the zone of this computer, like that of time.ts.
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -59,4 +70,47 @@ test("the picture of a screen says how old it is", () => {
   expect(ago(60)).toBe("1 min ago");
   expect(ago(299)).toBe("4 min ago");
   expect(ago(-30)).toBe("Just now"); // their clock is ahead of ours
+});
+
+test("a time can be typed in many ways", () => {
+  const read: Record<string, string | undefined> = {
+    "20:30": "20:30",
+    "2030": "20:30",
+    "20.30": "20:30",
+    "20 30": "20:30",
+    " 8 ": "08:00",
+    "830": "08:30",
+    "8:30 PM": "20:30",
+    "8\u202fpm": "20:00",
+    "8 p.m.": "20:00",
+    "12am": "00:00",
+    "12 pm": "12:00",
+    "": "",
+    "24": undefined,
+    "13 pm": undefined,
+    "0 am": undefined,
+    "8:60": undefined,
+    "20:": undefined,
+    soon: undefined,
+  };
+  for (const [text, time] of Object.entries(read))
+    expect([text, timeFrom(text)]).toEqual([text, time]);
+});
+
+test("a calendar has all days, each below its name", () => {
+  const march = daysOf("2027-03-14"); // the clocks change in there
+  expect([march.length, march[0], march[30]]).toEqual([31, "2027-03-01", "2027-03-31"]);
+  expect(daysOf("2028-02-29")).toHaveLength(29);
+  expect(weekdays).toHaveLength(7);
+  for (const day of march)
+    expect(weekdays[columnOf(day) - 1]).toBe(named(day, { weekday: "narrow" }));
+  expect(columnOf("2027-03-08")).toBe(columnOf("2027-03-01"));
+});
+
+test("the arrow keys go to another day, also over the end of a month or year", () => {
+  expect(movedBy("2026-12-31", 1)).toBe("2027-01-01");
+  expect(movedBy("2027-03-14", -7)).toBe("2027-03-07");
+  expect(movedBy("2027-03-13", 1)).toBe("2027-03-14");
+  expect(movedBy("2027-01-31", 0, 1)).toBe("2027-02-28");
+  expect(movedBy("2027-01-31", 0, -1)).toBe("2026-12-31");
 });

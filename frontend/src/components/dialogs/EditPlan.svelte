@@ -1,31 +1,34 @@
 <script lang="ts">
   import { backend } from "../../lib/services";
-  import { startOf, timed } from "../../lib/time";
+  import { isoDay, startOf, timed } from "../../lib/time";
   import type { Plan, Server } from "../../lib/types";
+  import Choice from "../ui/Choice.svelte";
+  import DayField from "../ui/DayField.svelte";
   import Field from "../ui/Field.svelte";
   import Modal from "../ui/Modal.svelte";
+  import TimeField from "../ui/TimeField.svelte";
   import Form from "./Form.svelte";
 
   let { server, plan, onclose }: { server: Server; plan?: Plan; onclose: () => void } = $props();
 
-  // Swedish dates look like those of the fields.
-  const day = (date: Date) => date.toLocaleDateString("sv");
-  const today = day(new Date());
+  const today = isoDay(new Date());
   // svelte-ignore state_referenced_locally
   const start = plan && startOf(plan.start);
 
   // svelte-ignore state_referenced_locally
   let fields = $state({
     name: plan?.name ?? "",
-    day: start ? day(start) : "",
+    day: start ? isoDay(start) : "",
     time: plan && timed(plan.start) ? start!.toLocaleTimeString("sv").slice(0, 5) : "",
     end: plan?.end ?? "",
     channel: plan?.channel ?? "",
   });
+  /** The first day can be after the last one by now. */
+  const end = $derived(fields.end > fields.day ? fields.end : "");
   const calls = $derived(server.channels.filter((c) => c.kind === "voice"));
 
   function save() {
-    const { name, day, time, end, channel } = fields;
+    const { name, day, time, channel } = fields;
     return backend.savePlan(server.id, {
       id: "",
       key: "",
@@ -33,7 +36,7 @@
       ...plan,
       name: name.trim(),
       start: time ? new Date(`${day}T${time}`).toISOString() : day,
-      end: end === day ? "" : end,
+      end,
       channel,
     });
   }
@@ -48,25 +51,30 @@
   >
     <Field label="Name" bind:value={fields.name} placeholder="Game night" maxlength={40} focus />
     <div class="grid grid-cols-2 gap-3">
-      <Field label="Day" type="date" bind:value={fields.day} min={start ? undefined : today} />
-      <Field label="Time (optional)" type="time" bind:value={fields.time} />
-      <Field
+      <DayField
+        label="Day"
+        empty="Pick a day"
+        bind:value={fields.day}
+        min={start ? undefined : today}
+      />
+      <TimeField label="Time (optional)" bind:value={fields.time} />
+      <DayField
         label="Last day (optional)"
-        type="date"
-        bind:value={fields.end}
+        empty="The same day"
+        optional
+        bind:value={() => end, (day) => (fields.end = day)}
         min={fields.day || today}
       />
       {#if calls.length}
-        <label class="block">
-          <span class="mb-1 block text-[0.85rem] text-gray-300">Channel (optional)</span>
-          <select
-            class="field h-9 w-full cursor-pointer px-2 text-[0.95rem]"
-            bind:value={fields.channel}
-          >
-            <option value=""></option>
-            {#each calls as { id, name } (id)}<option value={id}>{name}</option>{/each}
-          </select>
-        </label>
+        <Choice
+          label="Channel (optional)"
+          options={[
+            { value: "", label: "None" },
+            ...calls.map((c) => ({ value: c.id, label: c.name })),
+          ]}
+          value={fields.channel}
+          onpick={(id) => (fields.channel = id)}
+        />
       {/if}
     </div>
   </Form>

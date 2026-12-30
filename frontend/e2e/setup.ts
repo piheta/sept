@@ -330,10 +330,11 @@ test("a server's page shows everyone what the others put there", async ({ world 
   await expect(bob.page.getByRole("img", { name: "No plans yet" })).toBeVisible();
   await bob.button("New plan").click();
   await bob.page.getByRole("textbox", { name: "Name" }).fill("Game night");
-  const day = new Date(Date.now() + 864e5).toLocaleDateString("sv");
-  await bob.page.getByLabel("Day", { exact: true }).fill(day);
+  await bob.page.getByLabel("Day", { exact: true }).click();
+  await bob.page.keyboard.press("ArrowRight"); // from today
+  await bob.page.keyboard.press("Enter");
   await bob.page.getByLabel("Time").fill("20:00");
-  await bob.page.getByRole("combobox", { name: "Channel" }).selectOption("Lounge");
+  await bob.choose("Channel", "Lounge");
   await bob.button("Create").click();
   await ann.openPage("The Den");
   await expect(ann.page.getByText(/^Tomorrow at .+, in Lounge$/)).toBeVisible();

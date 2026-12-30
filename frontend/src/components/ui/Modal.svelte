@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { overlay } from "../../lib/overlay.svelte";
+  import { justClosed, overlay } from "../../lib/overlay.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import IconButton from "./IconButton.svelte";
 
@@ -14,7 +14,10 @@
   };
   let { title, onclose, size = "sm", class: className = "", children }: Props = $props();
 
-  /** A click there closes the dialog, but not the second one of a double click on what opened it. */
+  /**
+   * A click there closes the dialog, but not the second one of a double click on what opened it,
+   * and not the one that closes a list or a menu in it.
+   */
   let pressedBackdrop = false;
 
   /** What had the focus before, if that wasn't visible. */
@@ -52,7 +55,11 @@
   onclose={closed}
   onpointerdown={(e) => (pressedBackdrop = e.target === e.currentTarget)}
   onclick={(e) =>
-    pressedBackdrop && e.detail < 2 && e.target === e.currentTarget && e.currentTarget.close()}
+    pressedBackdrop &&
+    e.detail < 2 &&
+    e.target === e.currentTarget &&
+    !justClosed() &&
+    e.currentTarget.close()}
 >
   {#if size === "sm"}
     <div class="mb-3 flex items-center justify-between">

@@ -6,6 +6,7 @@
     anchor: Anchor;
     side?: "top" | "bottom" | "right";
     align?: "start" | "end";
+    id?: string;
     label: string;
     role?: "dialog" | "menu" | "listbox";
     /** "manual" keeps it open until the parent removes it. */
@@ -19,6 +20,7 @@
     anchor,
     side = "bottom",
     align = "start",
+    id,
     label,
     role = "dialog",
     mode = "auto",
@@ -65,6 +67,7 @@
 </script>
 
 <div
+  {id}
   popover={mode}
   {role}
   aria-label={label}

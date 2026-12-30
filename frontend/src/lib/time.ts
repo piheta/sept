@@ -46,6 +46,75 @@ export const timed = (start: string) => start.includes("T");
 /** When a plan starts here. A day is the same one everywhere, and a time the same moment. */
 export const startOf = (start: string) => new Date(timed(start) ? start : `${start}T00:00`);
 
+/** A day as 2027-01-16, like Swedish dates. */
+export const isoDay = (date: Date) => date.toLocaleDateString("sv");
+
+const near = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+const far = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const wholeDay = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+
+/** "Fri, 31 Dec", or "31 Dec 2027" for what isn't about now. */
+export function shortDayOf(day: string): string {
+  const date = startOf(day);
+  return (Math.abs(+date - Date.now()) < 300 * DAY ? near : far).format(date);
+}
+export const longDayOf = (day: string) => wholeDay.format(startOf(day));
+
+/** The day that is so many days and months later. The 31st becomes the last one of a shorter month. */
+export function movedBy(day: string, days: number, months = 0): string {
+  const from = startOf(day);
+  const last = new Date(from.getFullYear(), from.getMonth() + months + 1, 0).getDate();
+  return isoDay(
+    new Date(from.getFullYear(), from.getMonth() + months, Math.min(from.getDate(), last) + days),
+  );
+}
+
+/** All days of the month that a day is in. */
+export function daysOf(day: string): string[] {
+  const from = startOf(day);
+  const last = new Date(from.getFullYear(), from.getMonth() + 1, 0).getDate();
+  return Array.from({ length: last }, (_, i) =>
+    isoDay(new Date(from.getFullYear(), from.getMonth(), i + 1)),
+  );
+}
+
+type Weeks = { firstDay: number };
+const place = new Intl.Locale(clock.resolvedOptions().locale) as Intl.Locale & {
+  getWeekInfo?: () => Weeks;
+  weekInfo?: Weeks;
+};
+/** The day that weeks begin with here, from 0 for Sunday. */
+const weekStart = ((place.getWeekInfo?.() ?? place.weekInfo)?.firstDay ?? 1) % 7;
+
+/** In which column of a calendar a day is, from 1. */
+export const columnOf = (day: string) => ((startOf(day).getDay() - weekStart + 7) % 7) + 1;
+
+const initial = new Intl.DateTimeFormat(undefined, { weekday: "narrow" });
+/** The names over a calendar's columns. The first of March 2026 is a Sunday. */
+export const weekdays = Array.from({ length: 7 }, (_, i) =>
+  initial.format(new Date(2026, 2, 1 + weekStart + i)),
+);
+
+/** A time such as 20:30 as people here write it. */
+export const clockOf = (time: string) => timeOf(+new Date(`2026-03-01T${time}`));
+
+/** Reads a time that someone typed, such as "20:30", "2030", "20.30", "8" or "8:30 pm". */
+export function timeFrom(text: string): string | undefined {
+  if (!text.trim()) return "";
+  const parts = /^(\d{1,2})(?:[:. ]?(\d{2}))?\s*(?:([ap])\.?m?\.?)?$/i.exec(text.trim());
+  if (!parts) return;
+  let hour = +parts[1];
+  const half = parts[3]?.toLowerCase();
+  if (half && (hour < 1 || hour > 12)) return;
+  if (half) hour = (hour % 12) + (half === "p" ? 12 : 0);
+  if (hour > 23 || +(parts[2] ?? 0) > 59) return;
+  return `${String(hour).padStart(2, "0")}:${parts[2] ?? "00"}`;
+}
+
 /** When something is, for beside its date: "Tomorrow at 20:00" or "Friday to Sunday". */
 export function whenIs({ start, end }: { start: string; end: string }, now: number): string {
   const first = startOf(start);

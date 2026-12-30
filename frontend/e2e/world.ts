@@ -226,6 +226,12 @@ export class Person {
     return this.page.locator("[data-tile]").getByRole("button", { name });
   }
 
+  /** Picks something from the list of a field. */
+  async choose(field: string, what: string) {
+    await this.page.getByRole("combobox", { name: field }).click();
+    await this.page.getByRole("option", { name: what }).click();
+  }
+
   async openPage(server = "Den") {
     await this.button(`${server}'s page`).first().click();
   }

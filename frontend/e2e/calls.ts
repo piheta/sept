@@ -645,7 +645,7 @@ test("a headset is used as soon as it's there, unless another microphone is chos
 
   await ann.button("Settings").first().click();
   await ann.button("Voice and video").first().click();
-  await ann.page.getByRole("combobox", { name: "Microphone" }).selectOption("Built in");
+  await ann.choose("Microphone", "Built in");
   await expect.poll(() => ann.microphones()).toHaveLength(4);
   await ann.plug("Headset", "Built in");
   await ann.page.waitForTimeout(1500);

@@ -41,6 +41,9 @@ released, and what to keep in mind while doing it.
   person in the People tab the chat with them, with no separate list of chats.
   What a server has besides its channels is on its page. The house beside its name opens that,
   and so does its picture above a chat. A click on the name only folds the channels.
+
+  Fields for a day, a time or one of a few things are our own (`DayField`, `TimeField` and
+  `Choice`). Those of the system look different everywhere.
 - **Writing.** Comments, UI text, docs and release notes use short sentences and
   plain words. Error messages say what happened in words a person can act on,
   in lower case without a full stop, such as "you can't write to yourself".

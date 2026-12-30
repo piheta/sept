@@ -2,6 +2,7 @@
   import { app } from "../../lib/app.svelte";
   import { call } from "../../lib/services";
   import type { AudioSettings } from "../../lib/types";
+  import Choice from "../ui/Choice.svelte";
   import Toggle from "../ui/Toggle.svelte";
 
   let inputs = $state.raw<MediaDeviceInfo[]>([]);
@@ -26,22 +27,22 @@
 </script>
 
 {#snippet picker(label: string, devices: MediaDeviceInfo[], field: "input" | "output" | "camera")}
-  <label class="mb-3 block">
-    <span class="mb-1 block text-[0.85rem] text-gray-300">{label}</span>
-    <select
-      class="field h-9 w-full cursor-pointer px-2 text-[0.92rem]"
-      value={call.audio[field]}
-      onchange={(e) => set({ [field]: e.currentTarget.value })}
-    >
-      <option value="">System default</option>
-      {#each devices.filter((d) => d.deviceId && d.deviceId !== "default") as device, i (device.deviceId)}
-        <option value={device.deviceId}>{device.label || `${label} ${i + 1}`}</option>
-      {/each}
-      {#if call.audio[field] && !devices.some((d) => d.deviceId === call.audio[field])}
-        <option value={call.audio[field]}>The one you chose before</option>
-      {/if}
-    </select>
-  </label>
+  {const chosen = $derived(call.audio[field])}
+  {const known = $derived(devices.filter((d) => d.deviceId && d.deviceId !== "default"))}
+  <div class="mb-3">
+    <Choice
+      {label}
+      options={[
+        { value: "", label: "System default" },
+        ...known.map((d, i) => ({ value: d.deviceId, label: d.label || `${label} ${i + 1}` })),
+        ...(chosen && !devices.some((d) => d.deviceId === chosen)
+          ? [{ value: chosen, label: "The one you chose before" }]
+          : []),
+      ]}
+      value={chosen}
+      onpick={(id) => set({ [field]: id })}
+    />
+  </div>
 {/snippet}
 
 {@render picker("Microphone", inputs, "input")}
