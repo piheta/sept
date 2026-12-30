@@ -189,7 +189,8 @@ func TestDeleteWhatOthersWrote(t *testing.T) {
 	for _, some := range must(carol.store.IDs(server, every))(t) {
 		ids = append(ids, some...)
 	}
-	entries := must(carol.store.Entries(server, ids, 1<<30))(t)
+	// Not what Bob did before he had the role. That may have come from Alice by now.
+	entries := slices.DeleteFunc(must(carol.store.Entries(server, ids, 1<<30))(t), func(e store.Signed) bool { return bytes.Equal(e.Sig, early.Sig) })
 	for i, kind := range []string{store.KindDelete, store.KindPart, store.KindProfile} {
 		dave.locked(func() {
 			dave.accept(dave.servers[server], slices.DeleteFunc(slices.Clone(entries), func(e store.Signed) bool {
