@@ -396,6 +396,49 @@ test("a screen stops when the line is too slow for it, but not when packets get 
   await bob.sees(screen);
 });
 
+test("a screen stays when whoever shares it has the bad line", async ({ world }) => {
+  const ann = await world.person("Ann", { line: true });
+  const bob = await world.person("Bob");
+  const cat = await world.person("Cat");
+  await world.server(ann, bob, cat);
+  for (const person of [ann, bob, cat]) await person.join();
+  await cat.button("Turn on camera").click();
+  await bob.sees(bob.tile("Cat").locator("video"));
+  await ann.share({ busy: true });
+  await bob.button("Watch").click();
+  const screen = bob.page.getByLabel("Ann's screen", { exact: true });
+  await bob.sees(screen);
+
+  // Bob misses a lot, but his own line is fine. Cat's camera arrives without any repeats.
+  ann.line!.gap = 10;
+  await bob.page.waitForTimeout(12_000);
+  await expect(screen).toBeVisible();
+  ann.line!.gap = 0;
+  await bob.sees(screen);
+});
+
+test("cameras go when the line is too slow for them, and the voices stay", async ({ world }) => {
+  const ann = await world.person("Ann");
+  const bob = await world.person("Bob", { line: true });
+  const cat = await world.person("Cat");
+  await world.server(ann, bob, cat);
+  for (const person of [ann, bob, cat]) await person.join();
+  for (const person of [ann, cat]) await person.button("Turn on camera").click();
+  for (const name of ["Ann", "Cat"]) await bob.sees(bob.tile(name).locator("video"));
+
+  bob.line!.speed = 500;
+  const hidden = bob.page.getByRole("button", { name: "camera hidden" });
+  await expect(hidden).toHaveCount(1);
+  await expect(bob.page.getByText("Your connection is too slow for all cameras.")).toBeVisible();
+  await expect(hidden).toHaveCount(2);
+  await expect.poll(() => bob.madeUp()).toBeLessThan(0.02);
+
+  bob.line!.speed = Infinity;
+  await bob.tile("Cat").click({ button: "right" });
+  await bob.page.getByRole("menuitem", { name: "Show camera" }).click();
+  await bob.sees(bob.tile("Cat").locator("video"));
+});
+
 test("a voice has no holes when packets get lost in a row", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
   await world.server(ann, bob);

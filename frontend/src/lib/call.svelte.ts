@@ -49,8 +49,17 @@ const REACH_TIMEOUT = 12_000;
 const MISSING = 15;
 /** and a screen shows fewer pictures than this in a second. Repeats make up for other loss. */
 const PICTURES = 3;
+/**
+ * It can also be the line of whoever sends. It's ours if this much of all pictures had to be sent
+ * to us again, in percent: a line that is too narrow loses about every other packet,
+ */
+const REPEATS = 40;
+/** or if the node takes longer than this to answer, in ms: without UDP, everything waits. */
+const WAITS = 500;
 
 const NO_STATS: CallStats = { rtt: 0, up: 0, down: 0, loss: 0, held: "" };
+/** Bytes in both directions, and packets: all that we got or missed, pictures, and repeats. */
+const NO_TRAFFIC = { up: 0, down: 0, received: 0, lost: 0, pictures: 0, again: 0 };
 
 /** A screen we share. */
 interface Screen {
@@ -73,7 +82,7 @@ interface Camera {
 /** Totals of every connection at some moment. */
 interface Traffic {
   at: number;
-  totals: Map<RTCPeerConnection, { up: number; down: number; received: number; lost: number }>;
+  totals: Map<RTCPeerConnection, typeof NO_TRAFFIC>;
 }
 
 const keyName = (share: string, kind: string) => `${share}/${kind}`;
@@ -172,6 +181,7 @@ class Call implements CallEngine {
   speaking = $state<Record<string, boolean>>({});
   streams = $state.raw<Record<string, MediaStream>>({});
   watching = $state<string[]>([]);
+  hidden = $state<string[]>([]);
   sharing = $state<string[]>([]);
   stats = $state<CallStats>(NO_STATS);
   audio = $state<AudioSettings>(
@@ -258,6 +268,7 @@ class Call implements CallEngine {
     this.status = "connecting";
     this.server = server;
     this.channel = channel;
+    this.hidden = [];
     try {
       // From another call it's still on: turning it off and on again can take a while.
       if (this.#mic?.readyState !== "live") await this.#openMic();
@@ -912,6 +923,10 @@ class Call implements CallEngine {
     if (owner) this.#adjust(owner.key);
   }
 
+  hideCamera(key: string, hide: boolean) {
+    this.hidden = this.hidden.filter((k) => k !== key).concat(hide ? key : []);
+  }
+
   setView(view: string) {
     if (view === this.#view) return;
     this.#view = view;
@@ -1109,7 +1124,7 @@ class Call implements CallEngine {
 
   #traffic: Traffic | null = null;
 
-  /** The last measurement, and the screen that got stuck in it, see #stuck. */
+  /** The last measurement, and the picture that got stuck in it, see #stuck. */
   #measured: (Pick<CallStats, "rtt" | "loss" | "held"> & { stuck: string }) | null = null;
 
   async #measureTraffic() {
@@ -1120,7 +1135,7 @@ class Call implements CallEngine {
     let held: CallStats["held"] = "";
     const moving = new Set<MediaStreamTrack>();
     for (const pc of this.#connections) {
-      const total = { up: 0, down: 0, received: 0, lost: 0 };
+      const total = { ...NO_TRAFFIC };
       if (pc.connectionState === "disconnected") lostUp = 1; // nothing gets through
       const film = this.#camera?.track;
       const lines = pc.getTransceivers();
@@ -1139,6 +1154,13 @@ class Call implements CallEngine {
           total.down += report.bytesReceived;
           total.received += report.packetsReceived;
           total.lost += report.packetsLost;
+          if (report.kind === "video") {
+            total.pictures += report.packetsReceived;
+            // There is no count before the first repeat. Web views before macOS 14.4 never have
+            // one, nor an assembly time, so there it's always our line.
+            const none = report.totalAssemblyTime === undefined ? report.packetsReceived : 0;
+            total.again += report.retransmittedPacketsReceived ?? none;
+          }
           const line = lines.find((t) => t.mid === report.mid);
           if (line && report.framesPerSecond >= PICTURES) moving.add(line.receiver.track);
         }
@@ -1149,11 +1171,11 @@ class Call implements CallEngine {
     const before = this.#traffic;
     this.#traffic = now;
     if (!before) return;
-    const since = { up: 0, down: 0, received: 0, lost: 0 };
+    const since = { ...NO_TRAFFIC };
     for (const [pc, total] of now.totals) {
       const last = before.totals.get(pc);
       if (!last) continue;
-      for (const key of ["up", "down", "received", "lost"] as const)
+      for (const key of Object.keys(since) as (keyof typeof since)[])
         since[key] += Math.max(0, total[key] - last[key]);
     }
     const rate = (bytes: number) => Math.round((bytes * 8) / (now.at - before.at));
@@ -1163,12 +1185,15 @@ class Call implements CallEngine {
     // Short trouble is normal, for instance when a screen share starts, so only
     // what lasts for two measurements counts.
     const last = this.#measured;
-    const stuck = missing > MISSING ? this.#stuck(moving) : "";
-    this.#measured = { rtt, loss, held, stuck };
-    if (stuck && stuck === last?.stuck) {
-      this.unwatch(stuck);
-      this.error = "Your connection is too slow for this screen. You can try again later.";
+    // A page that hardly changes has so few packets that chance would decide.
+    const again = since.again > 10 ? (100 * since.again) / since.pictures : 0;
+    const ours = again > REPEATS || rtt > WAITS;
+    let stuck = missing > MISSING ? this.#stuck(moving) : "";
+    if (stuck && last?.stuck && ours) {
+      this.#giveUp(stuck);
+      stuck = ""; // it takes two more before the next one goes
     }
+    this.#measured = { rtt, loss, held, stuck };
     this.stats = {
       rtt: Math.min(rtt, last?.rtt ?? rtt),
       up: rate(since.up),
@@ -1179,15 +1204,28 @@ class Call implements CallEngine {
   }
 
   /**
-   * The last screen we began to watch that shows no moving picture. If that's because it
-   * doesn't fit through our line, it takes the voices with it.
+   * What takes the voices with it if our line is too slow: the last screen we began to watch that
+   * shows no moving picture. Without a screen it's the last camera, whether it moves or not.
    */
   #stuck(moving: Set<MediaStreamTrack>): string {
-    const screens = this.#others().flatMap((p) => p.shares.filter((s) => s.kind === "screen"));
-    const isStuck = (id: string) =>
-      screens.some((s) => s.id === id) &&
-      !this.#incoming.get(id)?.some(({ track }) => moving.has(track));
-    return this.#watched.findLast(isStuck) ?? "";
+    const screens = this.#watched.filter((id) => !this.#filmedBy(id));
+    const still = (id: string) => !this.#incoming.get(id)?.some(({ track }) => moving.has(track));
+    return (screens.length ? screens.findLast(still) : this.#watched.at(-1)) ?? "";
+  }
+
+  /** Whose camera this is, if it's one. */
+  #filmedBy(id: string) {
+    return this.#others().find((p) => p.shares.some((s) => s.id === id && s.kind === "camera"));
+  }
+
+  /** Stops a picture that our line is too slow for. */
+  #giveUp(id: string) {
+    const person = this.#filmedBy(id);
+    if (person) this.hideCamera(person.key, true);
+    else this.unwatch(id);
+    this.error = person
+      ? "Your connection is too slow for all cameras. You can show them again later."
+      : "Your connection is too slow for this screen. You can try again later.";
   }
 
   dismissError() {

@@ -203,7 +203,8 @@ released, and what to keep in mind while doing it.
   the last whole picture of each screen and camera, sealed, until the next one comes or its owner
   leaves the call. Whoever begins to watch gets that first, unless it's too old (`keepFor`). People
   choose which screens they receive. Cameras come by themselves, but only while their
-  tile is on screen. A camera is never turned on without a click, and its track
+  tile is on screen. What doesn't fit through our line takes the voices with it, so it goes
+  (`#stuck` in `lib/call.svelte.ts`). A camera is never turned on without a click, and its track
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs
   only as sharp as that needs.

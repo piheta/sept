@@ -465,6 +465,11 @@ export interface CallEngine {
   readonly streams: Record<string, MediaStream>;
   /** Ids of other people's screens and cameras we asked to receive. */
   readonly watching: string[];
+  /**
+   * Whose cameras we don't receive for as long as the call lasts, because someone hid them
+   * here or our line is too slow for them.
+   */
+  readonly hidden: string[];
   /** Ids of the screens we are sharing. */
   readonly sharing: string[];
   /** Whether our camera is on, or about to be. */
@@ -483,6 +488,7 @@ export interface CallEngine {
   setCamera(on: boolean): Promise<void>;
   watch(id: string): void;
   unwatch(id: string): void;
+  hideCamera(key: string, hide: boolean): void;
   /** Says which cameras we show large, so that they are sent sharper. See Participant. */
   setView(view: string): void;
 

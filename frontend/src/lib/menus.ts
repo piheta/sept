@@ -169,10 +169,10 @@ export function personMenu(
     )
       items.push({ type: "volume", key, of: "screen" });
     if (inCall.some((p) => p.shares.some((s) => s.kind === "camera"))) {
-      const hidden = app.hiddenCameras.includes(key);
+      const hidden = call.hidden.includes(key);
       items.push(
         action(hidden ? "Show camera" : "Hide camera", hidden ? "video" : "video-off", () =>
-          app.hideCamera(key, !hidden),
+          call.hideCamera(key, !hidden),
         ),
       );
     }

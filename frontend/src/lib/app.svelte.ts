@@ -163,8 +163,6 @@ class App {
   /** What people's screens look like in calls that we aren't in, by server and screen. See lookAt. */
   stills = $state<Record<string, { url: string; at: number; got: number }>>({});
   #screens = new LiveScreens();
-  /** Whose cameras we don't want to receive, for as long as the call lasts. */
-  hiddenCameras = $state<string[]>([]);
   /** The screen or camera that we want large, or "". */
   picked = $state("");
   /** Whether we want everything the same size. Otherwise shared screens are larger. */
@@ -688,7 +686,6 @@ class App {
   async joinCall(server: string, channel: string, screens: string[] = []) {
     this.open(server, channel);
     if (call.status !== "idle" && call.server === server && call.channel === channel) return;
-    this.hiddenCameras = [];
     this.picked = "";
     this.even = false;
     await this.attempt("Couldn't join the call", async () => {
@@ -719,11 +716,7 @@ class App {
   /** The id of someone's camera, or "" if it's off or we hide it. */
   cameraOf({ key, shares }: Participant) {
     const camera = shares.find((s) => s.kind === "camera");
-    return camera && !this.hiddenCameras.includes(key) ? camera.id : "";
-  }
-
-  hideCamera(key: string, hide: boolean) {
-    this.hiddenCameras = this.hiddenCameras.filter((k) => k !== key).concat(hide ? key : []);
+    return camera && !call.hidden.includes(key) ? camera.id : "";
   }
 
   toggleMute() {

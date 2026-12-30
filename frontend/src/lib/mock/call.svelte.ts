@@ -83,6 +83,7 @@ class MockCall implements CallEngine {
   speaking = $state<Record<string, boolean>>({});
   streams = $state.raw<Record<string, MediaStream>>({});
   watching = $state<string[]>([]);
+  hidden = $state<string[]>([]);
   sharing = $state<string[]>([]);
   camera = $state(false);
   stats = $state<CallStats>({ rtt: 0, up: 0, down: 0, loss: 0, held: "" });
@@ -112,7 +113,7 @@ class MockCall implements CallEngine {
 
   async join(server: string, channel: string) {
     if (this.status !== "idle") void this.leave(); // at once, so nobody sees us in no call
-    Object.assign(this, { server, channel, status: "connecting", error: "" });
+    Object.assign(this, { server, channel, status: "connecting", error: "", hidden: [] });
     await new Promise((r) => setTimeout(r, 350));
     if (mode.has("nomic")) {
       Object.assign(this, { status: "idle", server: "", channel: "" });
@@ -227,6 +228,10 @@ class MockCall implements CallEngine {
       self?.shares.push({ id, kind: "camera" });
     }
     changed();
+  }
+
+  hideCamera(key: string, hide: boolean) {
+    this.hidden = this.hidden.filter((k) => k !== key).concat(hide ? key : []);
   }
 
   setView() {}
