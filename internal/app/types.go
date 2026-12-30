@@ -202,6 +202,7 @@ const (
 	EventNotify   = "notify"
 	EventTyping   = "typing"
 	EventCall     = "call"
+	EventStill    = "still"
 	EventFile     = "file"
 	EventLink     = "link"
 )
@@ -227,6 +228,14 @@ type TypingEvent struct {
 	Server  string `json:"server"`
 	Channel string `json:"channel"`
 	Key     string `json:"key"`
+}
+
+// StillEvent brings the picture of a screen that LookAt asked for, a JPEG, and when it was made.
+type StillEvent struct {
+	Server  string `json:"server"`
+	Screen  string `json:"screen"`
+	Picture []byte `json:"picture"`
+	At      int64  `json:"at"`
 }
 
 // FileEvent tells how many bytes of a file have been fetched so far.

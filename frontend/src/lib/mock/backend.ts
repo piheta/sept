@@ -24,6 +24,7 @@ import {
   pictures,
   state,
 } from "./data";
+import { drawScreen, kindOf } from "./screen";
 
 type Handlers = { [K in keyof Events]: Set<(data: Events[K]) => void> };
 const handlers: Handlers = {
@@ -31,6 +32,7 @@ const handlers: Handlers = {
   messages: new Set(),
   notify: new Set(),
   typing: new Set(),
+  still: new Set(),
   link: new Set(),
   file: new Set(),
   update: new Set(),
@@ -517,6 +519,15 @@ export const backend: Backend = {
     changed();
   },
   async typing() {},
+  async lookAt(server, screen) {
+    await wait();
+    const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
+    const g = canvas.getContext("2d")!;
+    g.scale(1 / 4, 1 / 4);
+    drawScreen(g, kindOf(screen), 40);
+    const picture = canvas.toDataURL("image/jpeg", 0.5).split(",")[1];
+    emit("still", { server, screen, picture, at: Date.now() - 3 * 60_000 });
+  },
   async search(s, query) {
     await wait(120);
     const q = query.toLowerCase();

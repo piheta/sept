@@ -9,6 +9,28 @@ export const sizes = {
   banner: { width: 1400, height: 350 },
 };
 
+/** What people outside a call see of each screen in it: a small picture, and now and then a new one. */
+export const STILL = {
+  width: 320,
+  height: 180,
+  /** The same limit as in Go, where every one is filled up to it. */
+  bytes: 10 << 10,
+  /** How long until there is another, in ms. */
+  every: 5 * 60_000,
+  /** How much smaller everything gets at least, so that nobody can read normal text in there. */
+  times: 4,
+};
+
+/** How large the STILL of a screen gets. */
+export function stillSize(screen: { width: number; height: number }, pixelRatio: number) {
+  const scale = Math.min(
+    STILL.width / screen.width,
+    STILL.height / screen.height,
+    1 / (STILL.times * pixelRatio),
+  );
+  return { width: Math.ceil(screen.width * scale), height: Math.ceil(screen.height * scale) };
+}
+
 /** The middle part of a picture that has the same shape as a box. */
 export function middle(from: { width: number; height: number }, to: typeof from) {
   const scale = Math.min(from.width / to.width, from.height / to.height);
@@ -38,6 +60,51 @@ export async function toPng(url: string): Promise<Blob> {
   return png;
 }
 
+/** Makes a JPEG that is as good as fits into so many bytes, or null. */
+async function compress(canvas: HTMLCanvasElement, best: number, bytes: number) {
+  for (let quality = best; quality > 0.1; quality -= 0.1) {
+    const jpeg = await new Promise<Blob | null>((done) =>
+      canvas.toBlob(done, "image/jpeg", quality),
+    );
+    if (jpeg && jpeg.size <= bytes) return jpeg;
+  }
+  return null;
+}
+
+/** TypeScript doesn't know it yet. */
+type Grabber = ImageCapture & { grabFrame(): Promise<ImageBitmap> };
+
+/** What is on a screen now, or once something moves there. */
+async function frameOf(screen: MediaStreamTrack): Promise<ImageBitmap> {
+  // On a Mac, only this works while Sept is hidden, for example behind a game.
+  if (typeof ImageCapture === "function" && "grabFrame" in ImageCapture.prototype)
+    return (new ImageCapture(screen) as Grabber).grabFrame();
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([screen]);
+  try {
+    await video.play();
+    return await createImageBitmap(video);
+  } finally {
+    video.srcObject = null;
+  }
+}
+
+/** Makes a STILL of a screen. */
+export async function still(screen: MediaStreamTrack): Promise<Blob> {
+  const frame = await frameOf(screen);
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas, stillSize(frame, devicePixelRatio));
+  const context = canvas.getContext("2d")!;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+  frame.close();
+  const jpeg = await compress(canvas, 0.5, STILL.bytes);
+  if (!jpeg) throw new Error("the screen has too much detail");
+  return jpeg;
+}
+
 /**
  * Makes a small JPEG of any picture this system can show. Drawing it again also
  * leaves out what cameras add, such as where it was taken.
@@ -59,13 +126,9 @@ export async function shrink(file: File, size: { width: number; height: number }
       ...([part.x, part.y, part.width, part.height] as const),
       ...([0, 0, size.width, size.height] as const),
     );
-    for (let quality = 0.9; quality > 0.1; quality -= 0.1) {
-      const jpeg = await new Promise<Blob | null>((done) =>
-        canvas.toBlob(done, "image/jpeg", quality),
-      );
-      if (jpeg && jpeg.size <= MAX_BYTES) return jpeg;
-    }
-    throw new Error("the picture has too much detail");
+    const jpeg = await compress(canvas, 0.9, MAX_BYTES);
+    if (!jpeg) throw new Error("the picture has too much detail");
+    return jpeg;
   } finally {
     URL.revokeObjectURL(url);
   }

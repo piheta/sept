@@ -11,6 +11,9 @@ interface Screen {
   gone: number;
 }
 
+/** The screens that someone shares. */
+export const screensOf = ({ shares }: Participant) => shares.filter((s) => s.kind === "screen");
+
 /** Everyone's microphone is published once per connection, and keeps its id for as long. */
 const connection = ({ shares, session }: Participant) =>
   shares.find((s) => s.kind === "mic")?.id ?? session;

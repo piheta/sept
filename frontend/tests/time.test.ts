@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { startOf, timeOf, whenIs } from "../src/lib/time";
+import { agoOf, startOf, timeOf, whenIs } from "../src/lib/time";
 
 // It has the zone of this computer, like that of time.ts.
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -43,4 +43,12 @@ test("days count right when the clocks change", () => {
 test("a day is the same one everywhere, and a time the same moment", () => {
   expect(startOf("2027-01-16").getDate()).toBe(16);
   expect(startOf("2027-01-16T19:00:00.000Z").getHours()).toBe(14);
+});
+
+test("the picture of a screen says how old it is", () => {
+  const ago = (seconds: number) => agoOf(1e12 - seconds * 1000, 1e12);
+  expect(ago(59)).toBe("Just now");
+  expect(ago(60)).toBe("1 min ago");
+  expect(ago(299)).toBe("4 min ago");
+  expect(ago(-30)).toBe("Just now"); // their clock is ahead of ours
 });

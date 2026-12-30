@@ -83,10 +83,11 @@ const (
 	TStatus    = "status"
 )
 
-// TRTC carries SDP in both directions, and TBox what is in a box.
+// TRTC carries SDP in both directions, TBox what is in a box, and TStill a picture.
 const (
-	TRTC = "rtc"
-	TBox = "box"
+	TRTC   = "rtc"
+	TBox   = "box"
+	TStill = "still"
 )
 
 type Hello struct {
@@ -256,6 +257,18 @@ type Unpublish struct {
 type Watch struct {
 	IDs []string `json:"ids"`
 }
+
+// Still is a small picture of a screen that someone shares, sealed for the members. With Data, whoever
+// shares gives the node a new one. Without, a member of the room asks for it. The node answers with the
+// newest that it has, if any, and nobody else hears of that. So asking never makes another one.
+type Still struct {
+	Room string `json:"room,omitempty"`
+	ID   string `json:"id"` // of the share
+	Data []byte `json:"data,omitempty"`
+}
+
+// MaxStill is how large it can be.
+const MaxStill = 16 << 10
 
 type Status struct {
 	Muted    bool `json:"muted"`

@@ -123,6 +123,7 @@ type session struct {
 	peer       *sfu.Peer
 	status     proto.Status
 	shares     []proto.Share
+	stills     map[string][]byte // the frame with the picture of each screen, by share
 }
 
 func New(cfg Config) (*Node, error) {
@@ -477,6 +478,8 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 			}
 			return err
 		})
+	case proto.TStill:
+		return with(f, func(d proto.Still) error { return n.still(s, d) })
 	case proto.TStatus:
 		return with(f, func(d proto.Status) error {
 			if len(d.View) > maxView {
@@ -718,7 +721,7 @@ func (n *Node) joinCall(s *session, d proto.CallJoin) error {
 		slog.Error("join call", "error", err)
 		return errors.New("the node could not set up the call")
 	}
-	s.room, s.call, s.peer, s.shares, s.status = d.Room, d.Call, peer, nil, proto.Status{}
+	s.room, s.call, s.peer, s.shares, s.stills, s.status = d.Room, d.Call, peer, nil, map[string][]byte{}, proto.Status{}
 	c.participants = append(c.participants, s)
 	r.calls[d.Call] = c
 	s.owed += n.announceCalls(d.Room)
@@ -736,7 +739,7 @@ func (n *Node) leaveCall(s *session) {
 	if len(c.participants) == 0 {
 		delete(r.calls, s.call)
 	}
-	s.room, s.call, s.peer, s.shares = "", "", nil, nil
+	s.room, s.call, s.peer, s.shares, s.stills = "", "", nil, nil, nil
 	s.owed += n.announceCalls(name)
 }
 
@@ -757,13 +760,16 @@ func (n *Node) publish(s *session, d proto.Share) error {
 	if err != nil {
 		return err
 	}
-	if d.Kind == proto.KindCamera {
-		n.mu.Lock()
-		another := slices.ContainsFunc(s.shares, func(v proto.Share) bool { return v.Kind == d.Kind && v.ID != d.ID })
-		n.mu.Unlock()
-		if another {
-			return errors.New("only one camera each")
-		}
+	n.mu.Lock()
+	another := d.Kind == proto.KindCamera &&
+		slices.ContainsFunc(s.shares, func(v proto.Share) bool { return v.Kind == d.Kind && v.ID != d.ID })
+	taken := n.taken(s, d.ID)
+	n.mu.Unlock()
+	if another {
+		return errors.New("only one camera each")
+	}
+	if taken {
+		return errors.New("that share id is taken")
 	}
 	if err := peer.Publish(d.ID, d.Kind == proto.KindMic); err != nil {
 		return err
@@ -778,6 +784,23 @@ func (n *Node) publish(s *session, d proto.Share) error {
 	return nil
 }
 
+// taken tells whether someone else in the room has a share with this id, also in another call. Then
+// members who ask for the picture of one screen would get that of the other. Expects n.mu.
+func (n *Node) taken(s *session, id string) bool {
+	r := n.rooms[s.room]
+	if r == nil {
+		return false
+	}
+	for _, c := range r.calls {
+		for _, p := range c.participants {
+			if p != s && slices.ContainsFunc(p.shares, func(v proto.Share) bool { return v.ID == id }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (n *Node) unpublish(s *session, id string) error {
 	peer, err := n.peer(s)
 	if err != nil {
@@ -787,7 +810,37 @@ func (n *Node) unpublish(s *session, id string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s.shares = slices.DeleteFunc(s.shares, func(v proto.Share) bool { return v.ID == id })
+	delete(s.stills, id)
 	s.owed += n.announceCalls(s.room)
+	return nil
+}
+
+// still keeps a picture of someone's screen, or gives it to a member who asks.
+func (n *Node) still(s *session, d proto.Still) error {
+	if len(d.Data) > proto.MaxStill {
+		return errors.New("picture too large")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(d.Data) > 0 {
+		if !slices.Contains(s.shares, proto.Share{ID: d.ID, Kind: proto.KindScreen}) {
+			return errors.New("no such screen")
+		}
+		d.Room = s.room
+		s.stills[d.ID] = encode(proto.TStill, d)
+		return nil
+	}
+	if !s.rooms[d.Room] {
+		return errors.New("not in that room")
+	}
+	for _, c := range n.rooms[d.Room].calls {
+		for _, p := range c.participants {
+			if frame := p.stills[d.ID]; frame != nil {
+				s.offer(frame)
+				s.owed += len(frame)
+			}
+		}
+	}
 	return nil
 }
 

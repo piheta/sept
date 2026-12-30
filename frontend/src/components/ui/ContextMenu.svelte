@@ -91,6 +91,8 @@
         {#each menu.items as item, i (i)}
           {#if item.type === "line"}
             <div class="my-1 h-px bg-line"></div>
+          {:else if item.type === "note"}
+            <p class="px-2 pt-1 pb-1.5 text-[0.8rem] text-gray-400">{item.text}</p>
           {:else if item.type === "profile"}
             <ProfileCard id={item.key} name={item.name} roles={item.roles} class="-m-1 mb-1 w-72" />
           {:else if item.type === "volume"}

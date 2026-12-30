@@ -119,7 +119,12 @@
                       <Marks unread={unreadIn(server, channel)} mentions={channel.mentions} />
                     </span>
                   </Row>
-                  {#if people.length && open}<VoicePeople {server} {people} />{/if}
+                  {#if people.length && open}<VoicePeople
+                      {server}
+                      {channel}
+                      {people}
+                      {joined}
+                    />{/if}
                 </li>
               {/if}
             {/each}

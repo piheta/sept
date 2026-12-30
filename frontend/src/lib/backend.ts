@@ -14,7 +14,7 @@ const PIECE = 1000 << 10;
 /** Pieces of a file that are on their way at the same time. */
 const AT_ONCE = 3;
 
-const base64 = (data: Blob) =>
+export const base64 = (data: Blob) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve((reader.result as string).split(",")[1]);
@@ -140,6 +140,7 @@ export const backend: Backend = {
   savePlan: App.SavePlan,
   markRead: App.MarkRead,
   typing: App.Typing,
+  lookAt: App.LookAt,
   search: (...args) => messages(App.Search(...args)),
 
   desktopStatus: Desktop.Status,

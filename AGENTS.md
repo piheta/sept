@@ -208,6 +208,17 @@ released, and what to keep in mind while doing it.
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs
   only as sharp as that needs.
+- **Pictures of screens** (`internal/app/still.go`, `STILL` in `lib/picture.ts`) are for members who
+  aren't in the call, and show in a card in the sidebar. Whoever shares makes a small one when the
+  screen begins, and another every five minutes. The node keeps the newest of each screen in
+  memory, sealed, and gives it to members who ask.
+  - Nothing that someone outside the call does may make a newer one come. Otherwise a changed
+    app could follow the screen without anyone in the call seeing that. So only the clock of
+    whoever shares counts, and no question ever reaches them. After a lost connection their
+    app gives the node the same picture again.
+  - Never use the whole picture that the node keeps for those who begin to watch. It's sharp, and
+    always new.
+  - All are filled up to the same size, or that would tell the node how much is on a screen.
 - **Screens in their own window** (`lib/popouts.svelte.ts`, `internal/desktop/popout_*.go`). The page
   opens these with `window.open`, and not Wails, so that they share its memory. They show the
   same stream, without receiving or decoding it again. Sound, tips and menus stay in the main

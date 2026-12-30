@@ -94,8 +94,8 @@ gone.
 What a node does is keep encrypted messages and files for up to 30 days for people who are
 offline, and forward calls. It can't read any of them, but it does see IP addresses,
 public keys and when people are online. It can also work out which devices are the same
-person's. If it loses its data, members restore the history from each other, though not
-the files.
+person's, and it hears who looks at the picture of whose screen before joining a call. If
+it loses its data, members restore the history from each other, though not the files.
 
 ## Calls
 
@@ -107,8 +107,13 @@ Click a screen or a camera to make it large, and the background to give everythi
 same size. You can also move someone's screen to a window of its own while you're in the
 call. Your own camera is off until you turn it on in a call.
 
+Before you join, you can see what someone shares: rest the pointer on the screen next to
+their name in the sidebar. Everyone in the server gets the same small picture there, which
+is up to five minutes old. Normal text is too small to read in it, but large headings
+aren't. Whoever shares doesn't hear who looked.
+
 Sound and video are encrypted a second time inside the app, so the node can't see
-or hear them.
+or hear them. The same goes for those pictures.
 
 On Linux, calls don't work yet, because the system's web view comes without what they
 need. Chats do.

@@ -1,7 +1,7 @@
 import { Events as Wails } from "@wailsio/runtime";
 import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
 import type { CallEvent } from "../../bindings/github.com/piheta/sept/internal/app/models";
-import { backend } from "./backend";
+import { backend, base64 } from "./backend";
 import type { KeyMessage, TransformOptions } from "./e2ee.worker";
 import E2EEWorker from "./e2ee.worker?worker";
 import {
@@ -20,6 +20,7 @@ import {
   type Quality,
   type Slot,
 } from "./media";
+import { STILL, still } from "./picture";
 import { Player } from "./player";
 import type {
   AudioSettings,
@@ -57,6 +58,8 @@ interface Screen {
   quality: ShareQuality;
   /** The share's id, or empty while it isn't published. */
   id: string;
+  /** What people outside the call see of it, and when that was made. */
+  still?: { jpeg: string; at: number };
 }
 
 /** Our camera, from the click that turns it on until it's off. */
@@ -701,6 +704,7 @@ class Call implements CallEngine {
     for (const track of stream.getVideoTracks()) track.contentHint = hint;
     const screen: Screen = { stream, quality, id: "" };
     this.#screens.add(screen);
+    void this.#keepStill(screen);
     for (const video of stream.getVideoTracks())
       video.onended = () => void this.#stopScreen(screen);
     if (this.status !== "connected") return; // connecting publishes it
@@ -725,6 +729,31 @@ class Call implements CallEngine {
     screen.id = slot.id;
     this.streams = { ...this.streams, [slot.id]: new MediaStream([video]) };
     this.sharing = [...this.sharing, slot.id];
+    this.#sendStill(screen);
+  }
+
+  /**
+   * Makes a picture of a screen for people outside the call, and another when it's time. Only this
+   * clock decides that: if they had a say in it, they could follow the screen from out there.
+   */
+  async #keepStill(screen: Screen) {
+    const [video] = screen.stream.getVideoTracks();
+    while (this.#screens.has(screen)) {
+      try {
+        screen.still = { jpeg: await base64(await still(video)), at: Date.now() };
+        this.#sendStill(screen);
+      } catch (error) {
+        if (this.#screens.has(screen)) console.warn("picture of a screen", error);
+      }
+      await sleep(STILL.every);
+    }
+  }
+
+  /** Shows them the last one, also after a lost connection, when the node has none any more. */
+  #sendStill(screen: Screen) {
+    const { id, still } = screen;
+    if (id && still && this.#screens.has(screen))
+      App.CallStill(id, still.jpeg, still.at).catch(() => {});
   }
 
   async stopShare(id: string) {

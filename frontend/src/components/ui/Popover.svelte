@@ -10,7 +10,8 @@
     role?: "dialog" | "menu" | "listbox";
     /** "manual" keeps it open until the parent removes it. */
     mode?: "auto" | "manual";
-    onclose: () => void;
+    /** Without it, only the parent closes it. */
+    onclose?: () => void;
     class?: string;
     children: Snippet;
   };
@@ -70,7 +71,7 @@
   class="fixed inset-auto m-0 max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] floating animate-appear overflow-hidden rounded-lg text-white {className}"
   {@attach open}
   onbeforetoggle={(e) => e.newState === "closed" && noteClosed()}
-  ontoggle={(e) => e.newState === "closed" && onclose()}
+  ontoggle={(e) => e.newState === "closed" && onclose?.()}
 >
   {@render children()}
 </div>

@@ -258,6 +258,8 @@ export interface Events {
     request: boolean;
   };
   typing: { server: string; channel: string; key: string };
+  /** The picture of a screen that `lookAt` asked for, a JPEG in base64, and when it was made. */
+  still: { server: string; screen: string; picture: string; at: number };
   /**
    * How adding a device goes on. `asks` is what someone has to agree to: the name of the new
    * device, or on that one, who it becomes. In the end it's `done`, or there is a `reason`.
@@ -393,6 +395,8 @@ export interface Backend {
   savePlan(server: string, plan: Plan): Promise<void>;
   markRead(server: string, channel: string): Promise<void>;
   typing(server: string, channel: string): Promise<void>;
+  /** Asks for the picture of a screen in a call that we aren't in. If there is one, it comes as an event. */
+  lookAt(server: string, screen: string): Promise<void>;
   /** Newest first, across every text channel of the server. */
   search(server: string, query: string): Promise<Message[]>;
 

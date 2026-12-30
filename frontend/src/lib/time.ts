@@ -60,6 +60,12 @@ export function whenIs({ start, end }: { start: string; end: string }, now: numb
   return `${day}${time} to ${(days(first, last) < 7 ? weekday : short).format(last)}`;
 }
 
+/** How old something is that is never old, in minutes. */
+export function agoOf(ms: number, now: number): string {
+  const minutes = Math.floor((now - ms) / 60_000);
+  return minutes < 1 ? "Just now" : `${minutes} min ago`;
+}
+
 /** "14:02" today, "3 Dec 14:02" otherwise. */
 export function stamp(ms: number): string {
   return sameDay(ms, Date.now()) ? timeOf(ms) : `${short.format(ms)} ${timeOf(ms)}`;

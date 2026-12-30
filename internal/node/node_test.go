@@ -728,6 +728,91 @@ func TestCamera(t *testing.T) {
 	}
 }
 
+// A member who asks gets the newest picture of a screen, and nobody else hears anything of that.
+func TestStills(t *testing.T) {
+	free, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Close()
+	media, err := sfu.New(sfu.Config{Port: free.LocalAddr().(*net.UDPAddr).Port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { media.Close() })
+	_, addr := start(t, Config{SFU: media})
+	alice := connect(t, addr, newIdentity(t), "")
+	bob := connect(t, addr, newIdentity(t), "")
+	eve := connect(t, addr, newIdentity(t), "")
+	alice.catchUp("room")
+	bob.catchUp("room")
+	eve.catchUp("elsewhere")
+
+	// got returns the pictures that have come. The node always answers what is asked last here.
+	got := func(a *app) (stills []string) {
+		t.Helper()
+		a.send(proto.TBox, proto.Box{ID: "none"})
+		for {
+			f, err := a.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch f.Type {
+			case proto.TStill:
+				var d proto.Still
+				if err := json.Unmarshal(f.Data, &d); err != nil || d.Room != "room" {
+					t.Fatalf("got %s, %v", f.Data, err)
+				}
+				stills = append(stills, d.ID+" "+string(d.Data))
+			case proto.TBox:
+				return stills
+			}
+		}
+	}
+	show := func(id, picture string) {
+		alice.send(proto.TStill, proto.Still{ID: id, Data: []byte(picture)})
+	}
+	expect := func(what string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", what, got, want)
+		}
+	}
+	ask := func(a *app, ids ...string) []string {
+		t.Helper()
+		expect("whoever shares", got(alice)) // and then the node has what she sent
+		for _, id := range ids {
+			a.send(proto.TStill, proto.Still{Room: "room", ID: id})
+		}
+		return got(a)
+	}
+
+	show("screen", "too early")
+	alice.send(proto.TCallJoin, proto.CallJoin{Room: "room", Call: "lounge"})
+	alice.send(proto.TPublish, proto.Share{ID: "camera", Kind: proto.KindCamera})
+	alice.send(proto.TPublish, proto.Share{ID: "screen", Kind: proto.KindScreen})
+	alice.send(proto.TPublish, proto.Share{ID: "second", Kind: proto.KindScreen})
+	expect("before there is one", ask(bob, "screen"))
+	show("camera", "not a screen")
+	show("screen", "first")
+	show("screen", "newest")
+	show("screen", strings.Repeat("x", proto.MaxStill+1))
+	show("second", "other")
+	expect("a member who doesn't ask", got(bob))
+	expect("a member who asks", ask(bob, "camera", "screen", "second", "screen"), "screen newest", "second other", "screen newest")
+	expect("someone who isn't in the room", ask(eve, "screen"))
+
+	bob.send(proto.TCallJoin, proto.CallJoin{Room: "room", Call: "office"})
+	bob.send(proto.TPublish, proto.Share{ID: "screen", Kind: proto.KindScreen})
+	bob.send(proto.TStill, proto.Still{ID: "screen", Data: []byte("made up")})
+	expect("after someone in another call took its id", ask(bob, "screen"), "screen newest")
+
+	alice.send(proto.TUnpublish, proto.Unpublish{ID: "screen"})
+	expect("after a screen ended", ask(bob, "screen", "second"), "second other")
+	alice.send(proto.TCallLeave, struct{}{})
+	expect("after the call", ask(bob, "second"))
+}
+
 // drain reads and forgets what an app gets.
 func drain(a *app) {
 	go func() {

@@ -271,6 +271,90 @@ test("a call comes back after the node was away", async ({ world }) => {
   await bob.sees(screen);
 });
 
+/** What someone outside the call sees of Ann's screen when they rest on its icon in the sidebar. */
+async function preview({ page }: Person) {
+  await page.mouse.move(500, 300);
+  const icon = page.getByRole("complementary").getByText("Sharing a screen").locator("..");
+  await icon.hover();
+  const card = page.getByRole("dialog", { name: "Ann's screen" });
+  const picture = card.getByRole("img", { name: /^The screen/ });
+  await expect(picture).toBeVisible();
+  return { icon, card, picture, src: await picture.getAttribute("src") };
+}
+
+test("people outside a call see an old picture of a screen, whatever they do", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  for (const { page } of [ann, bob]) await page.clock.install();
+  await ann.share();
+  const { icon, card, picture, src } = await preview(bob);
+  await expect(card).toContainText("Just now");
+  // It's the screen: dark, with a white bar across the middle.
+  const colours = await picture.evaluate((img: HTMLImageElement) => {
+    const { naturalWidth: width, naturalHeight: height } = img;
+    const g = new OffscreenCanvas(width, height).getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const at = (x: number, y: number) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)];
+    const middle = Array.from({ length: width }, (_, x) => Math.min(...at(x, height / 2)));
+    return { size: [width, height], corner: at(5, 5), bar: Math.max(...middle) };
+  });
+  expect(colours.size).toEqual([320, 180]);
+  for (const [i, value] of [34, 34, 68].entries())
+    expect(Math.abs(colours.corner[i] - value)).toBeLessThan(12);
+  expect(colours.bar).toBeGreaterThan(230);
+
+  // Neither asking again nor someone new makes another one.
+  await ann.page.clock.fastForward("04:30");
+  for (let i = 0; i < 3; i++) {
+    await bob.page.clock.fastForward("01:01"); // from then on, the app asks again
+    await expect(card).toContainText(`${i + 1} min ago`); // it's still open
+    expect((await preview(bob)).src).toBe(src);
+  }
+  const cat = await world.person("Cat");
+  await ann.button("Den's page").first().click();
+  await ann.button("Invite").first().click();
+  const invite = (await ann.page.getByText(/^sept:/).textContent())!.trim();
+  await ann.page.keyboard.press("Escape");
+  await cat.button("I have an invite").click();
+  await cat.page.getByRole("textbox", { name: "Invite" }).fill(invite);
+  await cat.button("Join").click();
+  expect((await preview(cat)).src).toBe(src);
+
+  // The clock of whoever shares does.
+  await ann.page.clock.fastForward("00:40");
+  const later = async () => {
+    await bob.page.clock.fastForward("01:01");
+    return (await preview(bob)).src;
+  };
+  await expect.poll(later).not.toBe(src);
+
+  await ann.stopSharing();
+  await expect(card).toBeHidden();
+  await expect(icon).toBeHidden();
+});
+
+test("the picture of a screen stays the same after the node was away", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await ann.share();
+  const { src } = await preview(bob);
+  await world.stopNode();
+  await expect(ann.page.getByText("Reconnecting").first()).toBeVisible();
+  await world.startNode();
+  await expect(ann.page.getByText("Reconnecting")).toHaveCount(0, { timeout: 45_000 });
+  // Bob's app forgot it together with the call, and asks for it again.
+  await expect(async () => expect((await preview(bob)).src).toBe(src)).toPass();
+
+  // Joining from there opens the screen, too.
+  await bob.page.getByRole("dialog", { name: "Ann's screen" }).getByText("Join").click();
+  await bob.sees(bob.page.locator("[data-tile]").getByLabel("Ann's screen", { exact: true }));
+  await expect.poll(() => bob.hearing()).toBe(1);
+});
+
 test("a call goes over TCP when a network blocks UDP", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann", { udp: false }), await world.person("Bob")];
   await world.server(ann, bob);

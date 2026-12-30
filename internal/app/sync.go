@@ -219,6 +219,8 @@ func (a *App) frame(l *link, f proto.Frame) {
 		err = on(a, l, f, func(d proto.Ack) string { return d.Room }, a.acked)
 	case proto.TCalls:
 		err = on(a, l, f, func(d proto.Calls) string { return d.Room }, func(s *server, d proto.Calls) { a.setCalls(s, d.Calls) })
+	case proto.TStill:
+		err = on(a, l, f, func(d proto.Still) string { return d.Room }, a.still)
 	case proto.TJoined:
 		a.callEvent(l, CallEvent{Type: "joined"})
 	case proto.TFailed:

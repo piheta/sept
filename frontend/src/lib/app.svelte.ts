@@ -1,7 +1,7 @@
 import { reason } from "./reason";
 import { Chat } from "./chat.svelte";
 import { inWords } from "./lists";
-import { LiveScreens } from "./live";
+import { LiveScreens, screensOf } from "./live";
 import { desktop } from "./desktop.svelte";
 import { plain } from "./markdown";
 import { isMuted, unreadEverywhere } from "./muted.svelte";
@@ -79,6 +79,8 @@ export interface Toast {
 export const inFront = () => document.hasFocus() && !document.hidden;
 
 const TYPING_MS = 6000;
+/** How long the picture of a screen will do before we ask whether there is a newer one. */
+const STILL_MS = 60_000;
 let nextToast = 1;
 let nextPane = 1;
 
@@ -159,6 +161,8 @@ class App {
   soundsOn = $state(load("sounds", true));
 
   #typing = $state<Record<string, number>>({});
+  /** What people's screens look like in calls that we aren't in, by server and screen. See lookAt. */
+  stills = $state<Record<string, { url: string; at: number; got: number }>>({});
   #screens = new LiveScreens();
   /** Whose cameras we don't want to receive, for as long as the call lasts. */
   hiddenCameras = $state<string[]>([]);
@@ -264,6 +268,26 @@ class App {
     );
   }
 
+  /** Asks for the pictures of someone's screens, unless we just did. */
+  lookAt(server: string, person: Participant) {
+    for (const { id } of screensOf(person)) {
+      const got = this.stills[`${server}/${id}`]?.got ?? 0;
+      if (Date.now() - got > STILL_MS) backend.lookAt(server, id).catch(() => {});
+    }
+  }
+
+  /** Drops those of screens that nobody shares any more. */
+  #forgetStills() {
+    for (const id of Object.keys(this.stills)) {
+      const shared = this.servers.some(({ id: server, calls }) =>
+        calls.some((c) =>
+          c.participants.some((p) => screensOf(p).some((s) => id === `${server}/${s.id}`)),
+        ),
+      );
+      if (!shared) delete this.stills[id];
+    }
+  }
+
   /** Who is typing in what a pane shows. */
   typingIn(pane: Pane) {
     const here = `${pane.serverId}/${pane.channelId}/`;
@@ -291,6 +315,10 @@ class App {
       setTimeout(() => {
         if ((this.#typing[id] ?? 0) <= Date.now()) delete this.#typing[id];
       }, TYPING_MS + 50);
+    });
+    backend.on("still", ({ server, screen, picture, at }) => {
+      const url = `data:image/jpeg;base64,${picture}`;
+      this.stills[`${server}/${screen}`] = { url, at, got: Date.now() };
     });
     backend.on("notify", (n) => this.#notify(n));
     backend.on("open", ({ server, channel }) => {
@@ -351,6 +379,7 @@ class App {
     const inCall = call.status === "connected";
     this.snapshot = next;
     if (next.me) this.#meetDevices(next.me);
+    this.#forgetStills();
 
     // A second pane whose channel is gone closes, but one stays to say that we are out of
     // its server. The last one shows the server's page, or that of another.
@@ -656,14 +685,18 @@ class App {
     save("sounds", on);
   }
 
-  /** Joins the voice channel, leaving any other call, and shows its stage. */
-  async joinCall(server: string, channel: string) {
+  /** Joins the voice channel, leaving any other call, and shows its stage with these screens on. */
+  async joinCall(server: string, channel: string, screens: string[] = []) {
     this.open(server, channel);
     if (call.status !== "idle" && call.server === server && call.channel === channel) return;
     this.hiddenCameras = [];
     this.picked = "";
     this.even = false;
-    await this.attempt("Couldn't join the call", () => call.join(server, channel));
+    await this.attempt("Couldn't join the call", async () => {
+      await call.join(server, channel);
+      if (call.server === server && call.channel === channel)
+        screens.forEach((id) => call.watch(id));
+    });
   }
 
   async leaveCall() {
