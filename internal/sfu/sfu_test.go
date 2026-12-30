@@ -29,6 +29,12 @@ func freePort(t *testing.T) int {
 func newSFU(t *testing.T) *SFU {
 	t.Helper()
 	s, err := New(Config{Port: freePort(t)})
+	for range 5 { // another test can take the port before we do
+		if err == nil {
+			break
+		}
+		s, err = New(Config{Port: freePort(t)})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,34 +476,37 @@ func TestFullPictures(t *testing.T) {
 		webrtc.MimeTypeVP8: {{0x10, 0, 2, 3}, {0x10, 1, 2, 3}},
 	} {
 		for what, test := range map[string]struct {
-			answer  []byte
-			deaf    int64
-			slow    bool
-			askLate bool
-			want    int64
+			answer               []byte
+			deaf                 int64
+			slow, holed, askLate bool
+			want                 int64
 		}{
-			"the first serves both":        {begins[0], 0, false, false, 1},
-			"the wish gets lost":           {begins[0], 3, false, false, 1},
-			"it takes a while":             {begins[0], 0, true, false, 2},
-			"it gets lost":                 {begins[0], 0, false, true, 2},
-			"the publisher doesn't answer": {begins[1], 0, false, false, 2},
+			"the first serves both":        {answer: begins[0], want: 1},
+			"the wish gets lost":           {answer: begins[0], deaf: 3, want: 1},
+			"it takes a while":             {answer: begins[0], slow: true, want: 1},
+			"a part of it gets lost":       {answer: begins[0], slow: true, holed: true, want: 2},
+			"it gets lost":                 {answer: begins[0], askLate: true, want: 2},
+			"the publisher doesn't answer": {answer: begins[1], want: 2},
 		} {
 			t.Run(strings.TrimPrefix(codec, "video/")+" "+what, func(t *testing.T) {
 				t.Parallel()
-				alice := join(t, newSFU(t).NewCall())
+				call := newSFU(t).NewCall()
+				alice, bob := join(t, call), join(t, call)
+				alice.keep(alice.share("mic", webrtc.MimeTypeOpus, true))
+				eventually(t, "Bob hears Alice", func() bool { return bob.flows("mic") })
+				alice.deaf.Store(test.deaf)
 				send := alice.share("screen", codec, false)
+				bob.peer.Watch([]string{"screen"})
 				var screen *track
 				eventually(t, "the screen reaches the node", func() bool {
 					send(begins[1], 900)
-					alice.peer.call.mu.Lock()
-					defer alice.peer.call.mu.Unlock()
+					call.mu.Lock()
+					defer call.mu.Unlock()
 					if tracks := alice.peer.shares["screen"].tracks; len(tracks) > 0 {
 						screen = tracks[0]
 					}
 					return screen != nil
 				})
-				alice.deaf.Store(test.deaf)
-				screen.requestKeyframe()
 				eventually(t, "the node asks", func() bool { return alice.wishes.Load() == 1 })
 				screen.requestKeyframe()
 				alice.partly.Store(test.slow)
@@ -507,8 +516,10 @@ func TestFullPictures(t *testing.T) {
 					time.Sleep(50 * time.Millisecond)
 					send(test.answer, 0)
 				}
+				if test.holed {
+					send(nil, 0)
+				}
 				if alice.partly.Swap(false) {
-					send(nil, 0) // one is still missing when the last one comes
 					send(test.answer, 0)
 				}
 				time.Sleep(200 * time.Millisecond)
@@ -517,6 +528,7 @@ func TestFullPictures(t *testing.T) {
 				}
 				if test.askLate {
 					screen.requestKeyframe()
+					send(test.answer, 0) // browsers send some of it twice
 				}
 				time.Sleep(2 * keyframeInterval)
 				if n := alice.wishes.Load(); n != test.want {
@@ -529,6 +541,202 @@ func TestFullPictures(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// Who begins to watch gets the last full picture and what came after it, so nobody has to send
+// another one for them.
+func TestLastFullPicture(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice, bob, carol, dan := join(t, call), join(t, call), join(t, call), join(t, call)
+	alice.keep(alice.share("mic", webrtc.MimeTypeOpus, true))
+	send := alice.share("screen", webrtc.MimeTypeVP9, false)
+	eventually(t, "everyone hears Alice", func() bool {
+		return bob.flows("mic") && carol.flows("mic") && dan.flows("mic")
+	})
+	begins, other := []byte{0x08, 1, 2, 3}, []byte{0x48, 1, 2, 3}
+	picture := func(packets int) {
+		alice.partly.Store(true)
+		send(begins, 900)
+		for range packets - 2 {
+			send(other, 0)
+		}
+		alice.partly.Store(false)
+		send(other, 0)
+	}
+	has := func(c *client, want int64) {
+		t.Helper()
+		s := c.stream("screen")
+		eventually(t, fmt.Sprintf("%d packets arrive", want), func() bool { return s.packets.Load() >= want })
+		if s.packets.Load() != want || s.lost.Load() > 0 {
+			t.Errorf("%d packets came with %d missing in between, want %d", s.packets.Load(), s.lost.Load(), want)
+		}
+	}
+	asked := func(want int64) {
+		t.Helper()
+		eventually(t, "the node asks for another", func() bool { return alice.wishes.Load() >= want })
+	}
+
+	picture(100)
+	var screen *track
+	eventually(t, "the screen reaches the node", func() bool {
+		call.mu.Lock()
+		defer call.mu.Unlock()
+		if tracks := alice.peer.shares["screen"].tracks; len(tracks) > 0 {
+			screen = tracks[0]
+		}
+		return screen != nil
+	})
+	// behind is how much still has to go out to someone before anything new, or -1 for nobody.
+	behind := func(c *client) int {
+		screen.mu.Lock()
+		defer screen.mu.Unlock()
+		if v := screen.viewers[c.peer]; v != nil {
+			return len(v.before)
+		}
+		return -1
+	}
+	eventually(t, "all of the picture is there", func() bool {
+		screen.mu.Lock()
+		defer screen.mu.Unlock()
+		return !screen.full.IsZero()
+	})
+	bob.peer.Watch([]string{"screen"})
+	eventually(t, "Bob watches", func() bool { return behind(bob) >= 0 })
+	begin, came := time.Now(), int64(100)
+	for ; behind(bob) > 0 && came < 1000; came++ { // as much as a moving screen sends
+		send(other, 900)
+		time.Sleep(time.Millisecond)
+	}
+	if took := time.Since(begin); came == 1000 || took < 150*time.Millisecond {
+		t.Errorf("after %v he got what came before, and %d packets after that", took, came-100)
+	}
+	has(bob, came)
+	if n := alice.wishes.Load(); n > 0 {
+		t.Errorf("the node asked for %d more", n)
+	}
+
+	// Bob's app has seen that picture, and wouldn't take it again.
+	bob.peer.Watch(nil)
+	eventually(t, "Bob stops watching", func() bool { return behind(bob) < 0 })
+	bob.peer.Watch([]string{"screen"})
+	asked(1)
+	has(bob, came)
+
+	// Nobody gets to see what was on a screen long before they came.
+	screen.mu.Lock()
+	screen.full = screen.full.Add(-keepFor)
+	screen.mu.Unlock()
+	dan.peer.Watch([]string{"screen"})
+	eventually(t, "Dan watches", func() bool { return behind(dan) >= 0 })
+	time.Sleep(100 * time.Millisecond)
+	has(dan, 0)
+	dan.peer.Watch(nil)
+	eventually(t, "Dan stops watching", func() bool { return behind(dan) < 0 })
+
+	// Whoever stops in the middle of a picture doesn't have it yet.
+	alice.partly.Store(true)
+	send(begins, 900)
+	dan.peer.Watch([]string{"screen"})
+	has(dan, 1)
+	dan.peer.Watch(nil)
+	eventually(t, "Dan stops watching", func() bool { return behind(dan) < 0 })
+	dan.peer.Watch([]string{"screen"})
+	has(dan, 2)
+	send(other, 0)
+	alice.partly.Store(false)
+	send(other, 0)
+	has(dan, 4)
+	dan.peer.Watch(nil)
+	eventually(t, "Dan stops watching", func() bool { return behind(dan) < 0 })
+
+	for range 7 {
+		send(other, 900)
+	}
+	has(bob, came+10)
+	wishes := alice.wishes.Load()
+	carol.peer.Watch([]string{"screen"}) // by now another one is less to send than all of that
+	asked(wishes + 1)
+	has(carol, 0)
+
+	// What was shared before is over, and what comes now needs a picture of its own.
+	picture(3)
+	has(carol, 3)
+	alice.peer.Unpublish("screen")
+	for _, c := range []*client{bob, carol} {
+		c.peer.Watch(nil)
+		eventually(t, "nobody watches", func() bool { return behind(c) < 0 })
+	}
+	wishes = alice.wishes.Load()
+	if err := alice.peer.Publish("screen", false); err != nil {
+		t.Fatal(err)
+	}
+	asked(wishes + 1)
+	dan.peer.Watch([]string{"screen"})
+	eventually(t, "Dan watches", func() bool { return behind(dan) >= 0 })
+	time.Sleep(100 * time.Millisecond)
+	has(dan, 4)
+
+	dan.leave()
+	eventually(t, "nothing goes to Dan any more", func() bool { return behind(dan) < 0 })
+}
+
+// The first full picture of a camera that comes back can be over before anyone watches. Then the
+// next one may come sooner, but not so soon that browsers ignore the wish.
+func TestFullPictureForNobody(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice, bob := join(t, call), join(t, call)
+	send := alice.share("camera", webrtc.MimeTypeVP9, false)
+	begins, other := []byte{0x08, 1, 2, 3}, []byte{0x48, 1, 2, 3}
+	var camera *track
+	eventually(t, "the camera reaches the node", func() bool {
+		send(other, 900)
+		call.mu.Lock()
+		defer call.mu.Unlock()
+		if tracks := alice.peer.shares["camera"].tracks; len(tracks) > 0 {
+			camera = tracks[0]
+		}
+		return camera != nil
+	})
+	// came sends a full picture, and more than the node keeps after it.
+	came := func() {
+		t.Helper()
+		send(begins, 900)
+		for range 3 {
+			send(other, 900)
+		}
+		eventually(t, "a full picture came and is over", func() bool {
+			camera.mu.Lock()
+			defer camera.mu.Unlock()
+			return camera.full.After(camera.last) && camera.since == nil
+		})
+	}
+	asked := func(want int64) time.Time {
+		t.Helper()
+		eventually(t, "the node asks for a full picture", func() bool { return alice.wishes.Load() == want })
+		camera.mu.Lock()
+		defer camera.mu.Unlock()
+		return camera.last
+	}
+
+	alice.peer.Unpublish("camera")
+	if err := alice.peer.Publish("camera", false); err != nil {
+		t.Fatal(err)
+	}
+	asked(1)
+	came()
+	camera.mu.Lock()
+	if wait := camera.until.Sub(camera.last); wait < 300*time.Millisecond || wait >= keyframeInterval {
+		t.Errorf("whoever watches now gets another one %v after the last", wait)
+	}
+	camera.mu.Unlock()
+
+	bob.peer.Watch([]string{"camera"})
+	last := asked(2)
+	came()
+	camera.requestKeyframe()
+	if after := asked(3).Sub(last); after < keyframeInterval {
+		t.Errorf("a viewer made the node ask again after %v", after)
 	}
 }
 

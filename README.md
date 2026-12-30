@@ -96,7 +96,7 @@ restarts by itself. Only the `.deb` has to be updated by hand.
   large, and the background to give everything the same size. You can also move
   someone's screen to a window of its own while you're in the call. Your own camera is
   off until you turn it on in a call. Sound and video are encrypted a second
-  time inside the app, so the node only forwards them.
+  time inside the app, so the node can't see or hear them.
 - **Closing the window** ends the call you're in, but Sept keeps running, with an icon
   in the menu bar or the tray, so you still get messages. You quit it from that icon.
   Your system tells you about new messages while you look elsewhere, and Sept's icon

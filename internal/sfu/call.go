@@ -39,20 +39,42 @@ type share struct {
 	tracks []*track
 }
 
-// track is one incoming RTP stream and the copy that is fanned out.
+// track is one incoming RTP stream and everyone who gets it.
 type track struct {
-	owner *Peer
-	out   *webrtc.TrackLocalStaticRTP
-	ssrc  webrtc.SSRC
-	video bool
+	owner  *Peer
+	remote *webrtc.TrackRemote
+	codec  webrtc.RTPCodecCapability
+	video  bool
 
 	mu      sync.Mutex
-	last    time.Time // when we last asked the publisher for a full picture
-	wish    uint8     // the number of that wish
-	asked   time.Time // when a viewer last asked us
-	full    time.Time // when the last one began to arrive
-	until   time.Time // when we may ask again
+	had     map[*Peer]bool // who got the last full picture and stopped watching
+	viewers map[*Peer]*viewer
+	since   []*rtp.Packet // the last full picture and what came after it, as long as that isn't much
+	last    time.Time     // when we last asked the publisher for a full picture
+	wish    uint8         // the number of that wish
+	asked   time.Time     // when a viewer last asked us
+	full    time.Time     // when all of the last one was there, and zero until then
+	until   time.Time     // when we may ask again
+	next    time.Time     // the same once it's there, so that viewers can't make them come too often
 	waiting bool
+}
+
+// viewer is someone who gets a track, and what still has to go out to them before anything else.
+type viewer struct {
+	out    *webrtc.TrackLocalStaticRTP
+	before []*rtp.Packet
+}
+
+func (v *viewer) send(packet *rtp.Packet) {
+	if err := v.out.WriteRTP(packet); err != nil {
+		slog.Debug("forward packet", "error", err)
+	}
+}
+
+// next sends the first of what has to go out before anything else.
+func (v *viewer) next() {
+	v.send(v.before[0])
+	v.before = v.before[1:]
 }
 
 // Peer is one participant. It has a connection for what it sends and another
@@ -71,9 +93,9 @@ type Peer struct {
 	// subMu serialises changes to sub. Lock it before call.mu, never after.
 	subMu    sync.Mutex
 	senders  map[*track]*webrtc.RTPSender
-	fresh    []*track // added since the last offer
-	awaiting bool     // an offer is out and unanswered
-	dirty    bool     // something changed in the meantime
+	fresh    map[*track]*webrtc.TrackLocalStaticRTP // added since the last offer
+	awaiting bool                                   // an offer is out and unanswered
+	dirty    bool                                   // something changed in the meantime
 }
 
 // Join adds a peer. offer is called with SDP whenever the streams sent to this
@@ -90,7 +112,8 @@ func (c *Call) Join(offer func(sdp string)) (*Peer, error) {
 	}
 	p := &Peer{
 		call: c, offer: offer, pub: pub, sub: sub,
-		shares: map[string]*share{}, watched: map[string]bool{}, senders: map[*track]*webrtc.RTPSender{},
+		shares: map[string]*share{}, watched: map[string]bool{},
+		senders: map[*track]*webrtc.RTPSender{}, fresh: map[*track]*webrtc.TrackLocalStaticRTP{},
 	}
 	pub.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) { p.receive(remote) })
 	sub.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
@@ -121,6 +144,11 @@ func (p *Peer) Close() {
 	if err := errors.Join(p.pub.Close(), p.sub.Close()); err != nil {
 		slog.Debug("close peer", "error", err)
 	}
+	p.subMu.Lock()
+	for t := range p.senders {
+		t.hide(p, false)
+	}
+	p.subMu.Unlock()
 	c.sync()
 }
 
@@ -152,6 +180,12 @@ func (p *Peer) Publish(id string, always bool) error {
 		return errors.New("a microphone can't become a screen")
 	}
 	s.active = true
+	for _, t := range s.tracks {
+		t.mu.Lock()
+		t.since = nil // that was shared before, and is over
+		t.mu.Unlock()
+		t.requestKeyframe() // what is shared now may go on without one
+	}
 	c.mu.Unlock()
 	c.sync()
 	return nil
@@ -200,13 +234,14 @@ func (p *Peer) Answer(sdp string) error {
 		p.subMu.Unlock()
 		return err
 	}
-	fresh, again := p.fresh, p.dirty
-	p.fresh, p.awaiting, p.dirty = nil, false, false
+	for t, out := range p.fresh {
+		t.show(p, out)
+	}
+	clear(p.fresh)
+	again := p.dirty
+	p.awaiting, p.dirty = false, false
 	p.subMu.Unlock()
 
-	for _, t := range fresh {
-		t.requestKeyframe()
-	}
 	if again {
 		p.sync()
 	}
@@ -244,13 +279,7 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 	if !video {
 		codec = red
 	}
-	out, err := webrtc.NewTrackLocalStaticRTP(codec, remote.Kind().String(), s.id)
-	if err != nil {
-		p.call.mu.Unlock()
-		slog.Error("forward track", "error", err)
-		return
-	}
-	t := &track{owner: p, out: out, ssrc: remote.SSRC(), video: video}
+	t := &track{owner: p, remote: remote, codec: codec, video: video, viewers: map[*Peer]*viewer{}, had: map[*Peer]bool{}}
 	s.tracks = append(s.tracks, t)
 	p.call.mu.Unlock()
 	p.call.sync()
@@ -270,26 +299,88 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 		// Extension ids are negotiated per connection, so the publisher's would
 		// mean something else to a subscriber.
 		packet.Extension, packet.Extensions = false, nil
+		t.mu.Lock()
 		if video && (packet.Timestamp == full || startsFullPicture(remote.Codec().MimeType, packet.Payload)) {
-			t.mu.Lock()
 			if packet.Timestamp != full {
 				full, first, got, all = packet.Timestamp, packet.SequenceNumber, 0, 0
-				t.full = time.Now()
+				t.full, t.since = time.Time{}, []*rtp.Packet{}
+				clear(t.had)
 			}
 			got++
 			if packet.Marker {
 				all = packet.SequenceNumber - first + 1
 			}
-			if all > 0 && got >= all {
-				t.until = t.last.Add(keyframeInterval)
-			} else {
+			switch {
+			case !t.full.IsZero(): // browsers send some twice
+			case all > 0 && got >= all:
+				t.full, t.until = time.Now(), t.next
+			default:
 				t.until = time.Now().Add(keyframeInterval)
 			}
-			t.mu.Unlock()
 		}
-		if err := out.WriteRTP(&packet); err != nil {
-			slog.Debug("forward packet", "error", err)
+		if len(t.since) >= 1000 || all > 0 && len(t.since) >= 3*int(all) {
+			t.since = nil // another full picture is less than that
+		} else if t.since != nil {
+			t.since = append(t.since, packet.Clone())
 		}
+		for _, v := range t.viewers {
+			if len(v.before) > 0 {
+				v.before = append(v.before, packet.Clone())
+				v.next() // besides those from catchUp, or a moving screen would stay behind
+			} else {
+				v.send(&packet)
+			}
+		}
+		t.mu.Unlock()
+	}
+}
+
+// keepFor is how old a full picture may be that someone gets first. It's what they see until the
+// rest is there, and it can show what was closed before they came.
+const keepFor = 10 * time.Second
+
+// show sends the track to someone from now on. They get the last full picture first if we still
+// have it: another one would take a while, and the publisher's line would have to carry it. Apps
+// take no picture twice, so whoever comes back to the same one needs another.
+func (t *track) show(p *Peer, out *webrtc.TrackLocalStaticRTP) {
+	t.mu.Lock()
+	v := &viewer{out: out}
+	t.viewers[p] = v
+	old := !t.full.IsZero() && time.Since(t.full) > keepFor
+	kept := len(t.since) > 0 && !old && !t.had[p]
+	if kept {
+		v.before = slices.Clone(t.since)
+		go t.catchUp(v)
+	}
+	t.mu.Unlock()
+	if !kept {
+		t.requestKeyframe()
+	}
+}
+
+// catchUp sends a packet every two milliseconds, which is 5 Mbit/s. All at once would hold up the
+// voices on a slow line.
+func (t *track) catchUp(v *viewer) {
+	for begin, sent := time.Now(), int64(0); ; time.Sleep(time.Millisecond) {
+		t.mu.Lock()
+		for ; len(v.before) > 0 && sent <= time.Since(begin).Milliseconds()/2; sent++ {
+			v.next()
+		}
+		done := len(v.before) == 0
+		t.mu.Unlock()
+		if done {
+			return
+		}
+	}
+}
+
+// hide stops that. Whoever is still in the call can come back.
+func (t *track) hide(p *Peer, back bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.viewers, p)
+	if back {
+		t.had[p] = !t.full.IsZero()
 	}
 }
 
@@ -320,10 +411,16 @@ func (t *track) ask() {
 		}
 		t.last = now
 		t.until = now.Add(2 * keyframeInterval) // a still screen has one picture a second
+		t.next = now.Add(keyframeInterval)
+		if len(t.viewers) == 0 {
+			// It can be over before anyone watches. But browsers ignore a wish within 300 ms of the
+			// last one, however often we repeat it.
+			t.next = now.Add(keyframeInterval / 2)
+		}
 		t.wish++
 	}
 	if t.full.Before(t.last) {
-		_ = t.owner.pub.WriteRTCP([]rtcp.Packet{&rtcp.FullIntraRequest{FIR: []rtcp.FIREntry{{SSRC: uint32(t.ssrc), SequenceNumber: t.wish}}}})
+		_ = t.owner.pub.WriteRTCP([]rtcp.Packet{&rtcp.FullIntraRequest{FIR: []rtcp.FIREntry{{SSRC: uint32(t.remote.SSRC()), SequenceNumber: t.wish}}}})
 	}
 	t.waiting = true
 	time.AfterFunc(50*time.Millisecond, func() {
@@ -410,6 +507,8 @@ func (p *Peer) sync() {
 				slog.Debug("remove track", "error", err)
 			}
 			delete(p.senders, t)
+			delete(p.fresh, t)
+			t.hide(p, true)
 			changed = true
 		}
 	}
@@ -417,13 +516,17 @@ func (p *Peer) sync() {
 		if p.senders[t] != nil {
 			continue
 		}
-		sender, err := p.sub.AddTrack(t.out)
+		out, err := webrtc.NewTrackLocalStaticRTP(t.codec, t.remote.Kind().String(), t.remote.StreamID())
+		if err != nil {
+			slog.Error("forward track", "error", err)
+			continue
+		}
+		sender, err := p.sub.AddTrack(out)
 		if err != nil {
 			slog.Error("add track", "error", err)
 			continue
 		}
-		p.senders[t] = sender
-		p.fresh = append(p.fresh, t)
+		p.senders[t], p.fresh[t] = sender, out
 		changed = true
 		go listen(sender, t)
 	}
