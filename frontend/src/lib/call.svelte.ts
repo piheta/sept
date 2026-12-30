@@ -663,8 +663,11 @@ class Call implements CallEngine {
           ? "screen"
           : "voice";
       const sdp = tuneSound(await answer, kindOf);
-      const loud = this.#slots.some((s) => s.kind === "screen" && s.audio);
-      await pub.setRemoteDescription({ type: "answer", sdp: loud ? startFast(sdp) : sdp });
+      // Only a screen, as a camera needs less and would take it from the voices. What comes after
+      // these first pictures starts well by itself, because the browser knows the line by then.
+      const first = pub.getTransceivers().find((t) => t.receiver.track.kind === "video");
+      const fast = this.#slots.some((s) => s.kind === "screen" && s.line?.video === first);
+      await pub.setRemoteDescription({ type: "answer", sdp: fast ? startFast(sdp) : sdp });
     });
   }
 

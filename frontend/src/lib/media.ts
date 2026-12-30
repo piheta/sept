@@ -143,9 +143,9 @@ export function tuneSound(sdp: string, kindOf: (mid?: string) => keyof typeof SO
   return sections.join("");
 }
 
-/** Lets pictures start at 1.5 Mbit/s, and not at the little that voices needed before. */
+/** Lets the first pictures start at 1.5 Mbit/s, and not at the little that voices needed before. */
 export const startFast = (sdp: string) =>
-  sdp.replace(/^a=fmtp:\d+ profile-id=0.*$/gm, "$&;x-google-start-bitrate=1500");
+  sdp.replace(/^a=fmtp:\d+ profile-id=0.*$/m, "$&;x-google-start-bitrate=1500");
 
 /** Asks for lost sound again. By themselves, browsers do that only for pictures. */
 export const askAgain = (sdp: string) =>

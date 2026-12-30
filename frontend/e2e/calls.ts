@@ -196,6 +196,36 @@ test("a screen's sound arrives in stereo", async ({ world }) => {
   expect(await bob.bitrates()).toEqual([64]);
 });
 
+test("a call's first screen starts fast, but not what comes later or a camera", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  /** For each screen and camera of someone, whether their browser was told to start it fast. */
+  const told = ({ page }: Person) =>
+    page.evaluate(() =>
+      window.connections
+        .filter((c) => c.remoteDescription?.type === "answer")
+        .flatMap((c) => c.remoteDescription!.sdp.split("m=video").slice(1))
+        .map((answer) => answer.includes("x-google-start-bitrate=1500")),
+    );
+  // When only screens with sound asked for this, some of the others didn't move for up to ten
+  // seconds: one in twenty, and one in five on Wi-Fi.
+  await ann.join();
+  await ann.share();
+  await expect.poll(() => told(ann)).toEqual([true]);
+  // Without it the screen would start over, and with one more all that is known about the line.
+  await ann.button("Turn on camera").click();
+  await expect.poll(() => told(ann)).toEqual([true, false]);
+
+  // A camera would take it from the voice, and tells the browser more about the line.
+  await bob.join();
+  await bob.button("Turn on camera").click();
+  await expect.poll(() => told(bob)).toEqual([false]);
+  await bob.share();
+  await expect.poll(() => told(bob)).toEqual([false, false]);
+});
+
 test("the others close up when someone with a camera leaves", async ({ world }) => {
   const [ann, bob, cat] = [
     await world.person("Ann"),
