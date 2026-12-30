@@ -47,8 +47,10 @@ type client struct {
 	t        *testing.T
 	peer     *Peer
 	pub, sub *webrtc.PeerConnection
-	plis     atomic.Int64
+	wishes   atomic.Int64 // for full pictures
+	deaf     atomic.Int64 // how many of those get lost first
 	asked    atomic.Int64 // for lost packets
+	partly   atomic.Bool  // more of the same picture comes
 	left     atomic.Bool
 
 	mu       sync.Mutex
@@ -164,6 +166,7 @@ func (c *client) share(id, mime string, always bool) func(payload []byte, step u
 		c.t.Fatal(err)
 	}
 	go func() {
+		var wish uint8
 		for {
 			packets, _, err := sender.ReadRTCP()
 			if err != nil {
@@ -171,8 +174,12 @@ func (c *client) share(id, mime string, always bool) func(payload []byte, step u
 			}
 			for _, p := range packets {
 				switch p := p.(type) {
-				case *rtcp.PictureLossIndication:
-					c.plis.Add(1)
+				case *rtcp.FullIntraRequest:
+					// Browsers answer each number once.
+					if n := p.FIR[0].SequenceNumber; c.deaf.Add(-1) < 0 && n != wish {
+						wish = n
+						c.wishes.Add(1)
+					}
 				case *rtcp.TransportLayerNack:
 					for _, pair := range p.Nacks {
 						c.asked.Add(int64(len(pair.PacketList())))
@@ -206,7 +213,7 @@ func (c *client) share(id, mime string, always bool) func(payload []byte, step u
 		if payload == nil {
 			return
 		}
-		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: true}, Payload: payload})
+		_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: ts, Marker: !c.partly.Load()}, Payload: payload})
 	}
 }
 
@@ -265,10 +272,10 @@ func TestCall(t *testing.T) {
 		t.Errorf("a voice comes as %v, so what is in its packets would play as noise", codec)
 	}
 
-	before := alice.plis.Load()
+	before := alice.wishes.Load()
 	bob.peer.Watch([]string{"alice-screen"})
 	eventually(t, "a watched screen arrives", func() bool { return bob.flows("alice-screen") })
-	eventually(t, "a new viewer triggers a full picture", func() bool { return alice.plis.Load() > before })
+	eventually(t, "a new viewer triggers a full picture", func() bool { return alice.wishes.Load() > before })
 
 	// Someone who joins later gets everything already going on.
 	carol := join(t, call)
@@ -464,12 +471,16 @@ func TestFullPictures(t *testing.T) {
 	} {
 		for what, test := range map[string]struct {
 			answer  []byte
+			deaf    int64
+			slow    bool
 			askLate bool
 			want    int64
 		}{
-			"the first serves both":        {begins[0], false, 1},
-			"it gets lost":                 {begins[0], true, 2},
-			"the publisher doesn't answer": {begins[1], false, 2},
+			"the first serves both":        {begins[0], 0, false, false, 1},
+			"the wish gets lost":           {begins[0], 3, false, false, 1},
+			"it takes a while":             {begins[0], 0, true, false, 2},
+			"it gets lost":                 {begins[0], 0, false, true, 2},
+			"the publisher doesn't answer": {begins[1], 0, false, false, 2},
 		} {
 			t.Run(strings.TrimPrefix(codec, "video/")+" "+what, func(t *testing.T) {
 				t.Parallel()
@@ -485,18 +496,37 @@ func TestFullPictures(t *testing.T) {
 					}
 					return screen != nil
 				})
+				alice.deaf.Store(test.deaf)
 				screen.requestKeyframe()
-				eventually(t, "the node asks", func() bool { return alice.plis.Load() == 1 })
+				eventually(t, "the node asks", func() bool { return alice.wishes.Load() == 1 })
 				screen.requestKeyframe()
+				alice.partly.Store(test.slow)
 				send(test.answer, 900)
+				for start := time.Now(); test.slow && time.Since(start) < 2*keyframeInterval; {
+					screen.requestKeyframe()
+					time.Sleep(50 * time.Millisecond)
+					send(test.answer, 0)
+				}
+				if alice.partly.Swap(false) {
+					send(nil, 0) // one is still missing when the last one comes
+					send(test.answer, 0)
+				}
 				time.Sleep(200 * time.Millisecond)
+				if n := alice.wishes.Load(); n != 1 {
+					t.Errorf("the node asked %d times before it had the first full picture", n)
+				}
 				if test.askLate {
 					screen.requestKeyframe()
 				}
-				time.Sleep(keyframeInterval)
-				if n := alice.plis.Load(); n != test.want {
+				time.Sleep(2 * keyframeInterval)
+				if n := alice.wishes.Load(); n != test.want {
 					t.Errorf("the node asked for %d full pictures, want %d", n, test.want)
 				}
+				eventually(t, "the node stops asking", func() bool {
+					screen.mu.Lock()
+					defer screen.mu.Unlock()
+					return !screen.waiting
+				})
 			})
 		}
 	}

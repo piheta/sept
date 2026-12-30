@@ -48,8 +48,10 @@ type track struct {
 
 	mu      sync.Mutex
 	last    time.Time // when we last asked the publisher for a full picture
+	wish    uint8     // the number of that wish
 	asked   time.Time // when a viewer last asked us
 	full    time.Time // when the last one began to arrive
+	until   time.Time // when we may ask again
 	waiting bool
 }
 
@@ -255,7 +257,8 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 
 	buf := make([]byte, 1600)
 	var packet rtp.Packet
-	var full uint32 // the last full picture, which can come more than once
+	var full uint32            // the last full picture,
+	var first, got, all uint16 // its first packet, and how many of all came
 	for {
 		n, _, err := remote.Read(buf)
 		if err != nil {
@@ -267,10 +270,21 @@ func (p *Peer) receive(remote *webrtc.TrackRemote) {
 		// Extension ids are negotiated per connection, so the publisher's would
 		// mean something else to a subscriber.
 		packet.Extension, packet.Extensions = false, nil
-		if video && packet.Timestamp != full && startsFullPicture(remote.Codec().MimeType, packet.Payload) {
-			full = packet.Timestamp
+		if video && (packet.Timestamp == full || startsFullPicture(remote.Codec().MimeType, packet.Payload)) {
 			t.mu.Lock()
-			t.full = time.Now()
+			if packet.Timestamp != full {
+				full, first, got, all = packet.Timestamp, packet.SequenceNumber, 0, 0
+				t.full = time.Now()
+			}
+			got++
+			if packet.Marker {
+				all = packet.SequenceNumber - first + 1
+			}
+			if all > 0 && got >= all {
+				t.until = t.last.Add(keyframeInterval)
+			} else {
+				t.until = time.Now().Add(keyframeInterval)
+			}
 			t.mu.Unlock()
 		}
 		if err := out.WriteRTP(&packet); err != nil {
@@ -290,27 +304,36 @@ func (t *track) requestKeyframe() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.asked = time.Now()
-	if t.waiting {
-		return
+	if !t.waiting {
+		t.ask()
 	}
-	send := func() {
-		t.last = time.Now()
-		_ = t.owner.pub.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(t.ssrc)}})
+}
+
+// ask makes the publisher send a full picture, once the last one is there. On a slow line that
+// takes seconds, and if everyone who waits for it made it start over, it would never arrive.
+// Wishes get lost as well. So each goes out until its picture comes, with a number that browsers
+// answer once.
+func (t *track) ask() {
+	if now := time.Now(); now.After(t.until) {
+		if t.asked.Before(t.last) {
+			return // it never came, and nobody waits any more
+		}
+		t.last = now
+		t.until = now.Add(2 * keyframeInterval) // a still screen has one picture a second
+		t.wish++
 	}
-	wait := keyframeInterval - time.Since(t.last)
-	if wait <= 0 {
-		send()
-		return
+	if t.full.Before(t.last) {
+		_ = t.owner.pub.WriteRTCP([]rtcp.Packet{&rtcp.FullIntraRequest{FIR: []rtcp.FIREntry{{SSRC: uint32(t.ssrc), SequenceNumber: t.wish}}}})
 	}
 	t.waiting = true
-	time.AfterFunc(wait, func() {
+	time.AfterFunc(50*time.Millisecond, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.waiting = false
 		// Who starts to watch asks twice. Mostly the first picture serves both, and another
 		// would only make everyone's blurry again.
 		if t.full.Before(t.asked) {
-			send()
+			t.ask()
 		}
 	})
 }
