@@ -101,11 +101,11 @@ type Peer struct {
 // Join adds a peer. offer is called with SDP whenever the streams sent to this
 // peer change, and the reply belongs in Answer.
 func (c *Call) Join(offer func(sdp string)) (*Peer, error) {
-	pub, err := c.sfu.api.NewPeerConnection(webrtc.Configuration{})
+	pub, err := c.sfu.connection()
 	if err != nil {
 		return nil, err
 	}
-	sub, err := c.sfu.api.NewPeerConnection(webrtc.Configuration{})
+	sub, err := c.sfu.connection()
 	if err != nil {
 		pub.Close()
 		return nil, err

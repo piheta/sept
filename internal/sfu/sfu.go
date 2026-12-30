@@ -14,6 +14,7 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
+	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -28,7 +29,10 @@ type Config struct {
 }
 
 type SFU struct {
-	api    *webrtc.API
+	media        *webrtc.MediaEngine
+	interceptors *interceptor.Registry
+	settings     webrtc.SettingEngine
+
 	mux    *ice.MultiUDPMuxDefault
 	tcp    ice.TCPMux
 	public []string
@@ -66,6 +70,9 @@ func New(cfg Config) (*SFU, error) {
 	settings.SetLite(true)
 	settings.SetICETimeouts(10*time.Second, 20*time.Second, 2*time.Second)
 	networks := []webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6}
+	// What gets lost while someone joins is sent again that soon. A second is usual, and would be
+	// one of silence.
+	settings.SetDTLSRetransmissionInterval(100 * time.Millisecond)
 	s := &SFU{mux: mux, public: cfg.PublicIPs}
 	if cfg.Listener != nil {
 		s.tcp = ice.NewTCPMuxDefault(ice.TCPMuxParams{
@@ -92,11 +99,25 @@ func New(cfg Config) (*SFU, error) {
 		}
 	}
 
-	s.api = webrtc.NewAPI(
-		webrtc.WithMediaEngine(media),
-		webrtc.WithInterceptorRegistry(interceptors),
-		webrtc.WithSettingEngine(settings))
+	s.media, s.interceptors, s.settings = media, interceptors, settings
 	return s, nil
+}
+
+// connection makes one for someone who joins.
+func (s *SFU) connection() (*webrtc.PeerConnection, error) {
+	settings, known := s.settings, false
+	// Browsers try all ways to us, and then tell which one they take. When that gets lost, they
+	// repeat it after a second. So the first way that they try will do until then.
+	settings.SetICEBindingRequestHandler(func(*stun.Message, ice.Candidate, ice.Candidate, *ice.CandidatePair) bool {
+		first := !known
+		known = true
+		return first
+	})
+	return webrtc.NewAPI(
+		webrtc.WithMediaEngine(s.media),
+		webrtc.WithInterceptorRegistry(s.interceptors),
+		webrtc.WithSettingEngine(settings),
+	).NewPeerConnection(webrtc.Configuration{})
 }
 
 // elsewhere returns the public addresses that this machine doesn't have itself, and

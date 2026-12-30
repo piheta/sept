@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -426,6 +428,70 @@ func TestEveryAddress(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// badLine loses what the client says about the way it takes, and what the node says to get to know it.
+type badLine struct {
+	net.PacketConn
+	lost atomic.Int64
+}
+
+func (l *badLine) WriteTo(p []byte, to net.Addr) (int, error) {
+	if m := (&stun.Message{Raw: p}); stun.IsMessage(p) && m.Decode() == nil && m.Contains(stun.AttrUseCandidate) {
+		return len(p), nil
+	}
+	return l.PacketConn.WriteTo(p, to)
+}
+
+func (l *badLine) ReadFrom(p []byte) (int, net.Addr, error) {
+	for {
+		n, from, err := l.PacketConn.ReadFrom(p)
+		if n == 0 || p[0] < 20 || p[0] > 63 {
+			return n, from, err
+		}
+		l.lost.Add(1)
+	}
+}
+
+// Whoever joins hears nobody until they are connected, so nothing that gets lost may take a second.
+func TestJoinOnBadLine(t *testing.T) {
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := &badLine{PacketConn: conn}
+	mux := ice.NewUDPMuxDefault(ice.UDPMuxParams{UDPConn: line})
+	defer mux.Close()
+	var settings webrtc.SettingEngine
+	settings.SetICEUDPMux(mux)
+	settings.SetIncludeLoopbackCandidate(true)
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	peer, err := newSFU(t).NewCall().Join(func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	_, err = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio)
+	offer, more := pc.CreateOffer(nil)
+	if err := errors.Join(err, more, pc.SetLocalDescription(offer)); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := peer.Offer(offer.SDP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	eventually(t, "the node tries three times", func() bool { return line.lost.Load() >= 3 })
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("the node took %v to try three times", took)
 	}
 }
 
