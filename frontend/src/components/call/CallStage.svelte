@@ -259,7 +259,7 @@
       {#if people.length}
         <div class="flex -space-x-1.5">
           {#each people.slice(0, 8) as person (person.session)}
-            <Avatar id={person.key} size="2.25rem" class="rounded-md ring-2 ring-gray-900" />
+            <Avatar id={person.key} size="2.25rem" class="ring-2 ring-gray-900" />
           {/each}
         </div>
         <p class="text-gray-300">
