@@ -7,6 +7,61 @@ export const MAX_SIZE = 100 << 20;
 /** Pictures and videos up to this size load by themselves once they are in view. */
 export const AUTO_LOAD = 8 << 20;
 
+/**
+ * How many pixels a picture or a video may have to load by itself, and once someone clicks on it. Each
+ * takes about five bytes of memory, and three times as much in a video.
+ */
+export const PIXELS = {
+  image: { alone: 25e6, most: 120e6, weight: 1 },
+  video: { alone: 9e6, most: 36e6, weight: 3 },
+};
+
+/** Something on the page, and whether it has to stay as it's in view. */
+export interface Loaded {
+  inView: boolean;
+  load(): void;
+  unload(): void;
+}
+
+/** What is on the page can only take so much in all. What is out of view makes room for more. */
+export class Room {
+  #taken = new Map<Loaded, number>();
+  /** What there was no room for. */
+  #waiting = new Set<Loaded>();
+
+  constructor(readonly most: number) {}
+
+  take(one: Loaded, pixels: number): boolean {
+    this.leave(one);
+    let left = this.most - pixels;
+    for (const taken of this.#taken.values()) left -= taken;
+    for (const [other, taken] of this.#taken) {
+      if (left >= 0) break;
+      if (other.inView) continue;
+      this.#taken.delete(other);
+      other.unload();
+      left += taken;
+    }
+    if (left >= 0) this.#taken.set(one, pixels);
+    else this.#waiting.add(one);
+    return left >= 0;
+  }
+
+  leave(one: Loaded) {
+    this.#taken.delete(one);
+    this.#waiting.delete(one);
+  }
+
+  /** Something came into view or went out of it, which makes room for what waits in there. */
+  move(one: Loaded, inView: boolean) {
+    one.inView = inView;
+    if (!inView) for (const other of [...this.#waiting]) if (other.inView) other.load();
+  }
+}
+
+/** For the pixels of what loaded by itself. This is ten photos of a phone. */
+export const room = new Room(125e6);
+
 // Only what cannot run anything, and what both WebKit and Chromium can show.
 const IMAGES = ["png", "jpeg", "gif", "webp", "avif", "bmp"].map((t) => `image/${t}`);
 const VIDEOS = ["mp4", "webm", "quicktime"].map((t) => `video/${t}`);

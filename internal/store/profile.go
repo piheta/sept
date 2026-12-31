@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"crypto/sha256"
@@ -9,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/gif"
 	"image/jpeg"
 	"io"
 	"strings"
@@ -80,11 +80,13 @@ func validMoving(still []byte, files []File) error {
 
 // CheckGIF tells whether a GIF has a size worth showing.
 func CheckGIF(r io.Reader) error {
-	size, err := gif.DecodeConfig(r)
-	if err != nil {
+	in := bufio.NewReader(r)
+	kind, _ := in.Peek(4)
+	size, err := SizeOf(in)
+	if err != nil || string(kind) != "GIF8" { // it has to be one, whatever someone's app says
 		return errors.New("the GIF can't be read")
 	}
-	return validSides(size)
+	return validSides(image.Config{Width: size.Width, Height: size.Height})
 }
 
 func validSides(size image.Config) error {

@@ -74,12 +74,13 @@ async function blobUrl(url: string, type: string) {
 }
 
 const fetchFile: Backend["fetchFile"] = async (server, message, index, file, wanted) => {
-  await App.FetchFile(server, message, index, wanted);
+  const pixels = await App.FetchFile(server, message, index, wanted);
   const url = `/files/${server}/${file.id}?type=${encodeURIComponent(file.type)}`;
-  if (kindOf(file) === "image") return url;
+  if (kindOf(file) === "image") return { url, pixels };
   // Not every web view can play media straight from the app's own address.
   // QuickTime files are close enough to MP4 for Chromium, if it isn't told.
-  return blobUrl(url, file.type === "video/quicktime" ? "video/mp4" : file.type);
+  const type = file.type === "video/quicktime" ? "video/mp4" : file.type;
+  return { url: await blobUrl(url, type), pixels };
 };
 
 export const backend: Backend = {

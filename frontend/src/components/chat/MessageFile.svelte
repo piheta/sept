@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AUTO_LOAD, fit, kindOf, sizeLabel } from "../../lib/files";
+  import { AUTO_LOAD, fit, kindOf, PIXELS, room, sizeLabel } from "../../lib/files";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
   import type { SharedFile } from "../../lib/types";
@@ -20,12 +20,13 @@
   let loading = $state(false);
   let done = $state(0);
   let problem = $state("");
-  /** The web view turned out not to know this format. */
+  /** The web view turned out not to know this format, or it's too large. */
   let unplayable = $state(false);
   let viewing = $state(false);
   let wantsPlay = $state(false);
-  /** Someone clicked on it. */
+  /** Someone clicked on it, so it stays. */
   let wanted = false;
+  let loadsAlone = false;
 
   const kind = $derived(unplayable ? "file" : kindOf(file));
   const visual = $derived(kind === "image" || kind === "video");
@@ -33,15 +34,15 @@
   const percent = $derived(Math.floor((100 * done) / file.size));
 
   async function load() {
-    if (loading || url) return;
+    if (loading || url || unplayable) return;
     loading = true;
     problem = "";
     done = 0;
     const stop = backend.on("file", (e) => e.id === file.id && (done = e.done));
     try {
       const loaded = await backend.fetchFile(server, message, index, file, wanted);
-      if (gone) URL.revokeObjectURL(loaded);
-      else url = loaded;
+      if (!gone && (kind !== "image" || fits(loaded.pixels))) url = loaded.url;
+      else URL.revokeObjectURL(loaded.url);
     } catch (err) {
       problem = reason(err);
     } finally {
@@ -50,31 +51,67 @@
     }
   }
 
+  function unload() {
+    URL.revokeObjectURL(url);
+    url = "";
+  }
+
+  const shown = { inView: false, load: () => void load(), unload };
+
+  /** Goes by how large it really is, as its message can say anything. */
+  function fits(pixels: number): boolean {
+    if (kind !== "image" && kind !== "video") return true;
+    const { alone, most, weight } = PIXELS[kind];
+    unplayable = !pixels || pixels > most;
+    loadsAlone &&= pixels <= alone;
+    // The file itself takes memory as well, however small it looks.
+    const taken = pixels * weight + file.size / 5;
+    return !unplayable && (wanted || (loadsAlone && room.take(shown, taken)));
+  }
+
+  function keep() {
+    wanted = true;
+    room.leave(shown);
+  }
+
   let gone = false;
   $effect(() => () => {
     gone = true;
-    URL.revokeObjectURL(url);
+    room.leave(shown);
+    unload();
   });
 
   /** Loads small pictures and videos once they are in view, or nearly. */
   function whenVisible(node: HTMLElement) {
-    if (!visual || file.size > AUTO_LOAD) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) return;
-        observer.disconnect();
-        void load();
-      },
-      // The margin only counts for the element that scrolls.
-      { root: node.closest("[role=log]"), rootMargin: "400px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (kind !== "image" && kind !== "video") return;
+    loadsAlone = file.size <= AUTO_LOAD && file.width! * file.height! <= PIXELS[kind].alone;
+    if (!loadsAlone) return;
+    // It also loads what is nearly in view. But that makes room for what really is.
+    const watch = (rootMargin: string, then: (here: boolean) => void) => {
+      const observer = new IntersectionObserver(
+        (entries) => then(entries.at(-1)!.isIntersecting),
+        // The margin only counts for the element that scrolls.
+        { root: node.closest("[role=log]"), rootMargin },
+      );
+      observer.observe(node);
+      return observer;
+    };
+    const come = (here: boolean) => {
+      if (here && loadsAlone && !problem) void load();
+    };
+    const observers = [
+      watch("400px", come),
+      watch("0px", (here) => {
+        room.move(shown, here);
+        come(here);
+      }),
+    ];
+    return () => observers.forEach((o) => o.disconnect());
   }
 
   function play() {
     wantsPlay = true;
-    wanted = true;
+    keep();
     void load();
   }
 </script>
@@ -91,7 +128,10 @@
         type="button"
         class="flex size-full items-center justify-center"
         aria-label="Open {file.name}"
-        onclick={() => (viewing = true)}
+        onclick={() => {
+          keep();
+          viewing = true;
+        }}
       >
         <img
           src={url}
@@ -110,6 +150,10 @@
         preload="metadata"
         autoplay={wantsPlay}
         aria-label={file.name}
+        onresize={({ currentTarget: { videoWidth, videoHeight } }) => {
+          if (!fits(videoWidth * videoHeight)) unload();
+        }}
+        onplay={keep}
         onerror={() => (unplayable = true)}
       ></video>
     {:else}

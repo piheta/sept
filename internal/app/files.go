@@ -326,10 +326,10 @@ func (a *App) find(server, message string, n int) (f store.File, path string, er
 	return list[n], a.files.path(server, list[n].ID()), nil
 }
 
-// FetchFile returns once the nth file of a message is on this device, where ServeHTTP finds it. If the
-// node doesn't have it any more, it asks the other members. So everyone can know who wants to see it, and
-// that takes a click.
-func (a *App) FetchFile(server, message string, n int, ask bool) error {
+// FetchFile returns once the nth file of a message is on this device, where ServeHTTP finds it. For a
+// picture, that's with how many pixels it really has, or 0 if it can't be shown. If the node doesn't have it
+// any more, it asks the other members. So everyone can know who wants to see it, and that takes a click.
+func (a *App) FetchFile(server, message string, n int, ask bool) (pixels int, err error) {
 	f, path, err := a.find(server, message, n)
 	if err == nil {
 		err = a.fetch(server, f, path)
@@ -337,7 +337,16 @@ func (a *App) FetchFile(server, message string, n int, ask bool) error {
 	if ask && errors.Is(err, client.ErrGone) {
 		err = a.askFor(server, message, f, path)
 	}
-	return err
+	if err != nil || !slices.Contains(pictures, f.Type) {
+		return 0, err
+	}
+	picture, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer picture.Close()
+	size, _ := store.SizeOf(picture)
+	return size.Pixels(), nil
 }
 
 // askFor gets a file of a message once another member put it back on the node.
@@ -586,7 +595,7 @@ func (a *App) SaveFile(server, message string, n int) error {
 	if err != nil {
 		return err
 	}
-	if err := a.FetchFile(server, message, n, true); err != nil {
+	if _, err := a.FetchFile(server, message, n, true); err != nil {
 		return err
 	}
 	target, err := a.AskWhere(f.Name)

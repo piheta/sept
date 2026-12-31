@@ -385,8 +385,9 @@ export interface Backend {
   /** Forgets an upload that won't be sent. */
   dropUpload(id: string): void;
   /**
-   * Gets a message's nth file and returns an address to show it from. Revoke it after use. If someone
-   * clicked on it, others are asked for what the node lost.
+   * Gets a message's nth file and returns an address to show it from. Revoke it after use. Also
+   * tells how many pixels a picture really has, or 0 if it can't be shown. If someone clicked on it,
+   * others are asked for what the node lost.
    */
   fetchFile(
     server: string,
@@ -394,7 +395,7 @@ export interface Backend {
     index: number,
     file: SharedFile,
     wanted: boolean,
-  ): Promise<string>;
+  ): Promise<{ url: string; pixels: number }>;
   /** Asks where to save a copy. Resolves quietly if the user cancels. */
   saveFile(server: string, message: string, index: number): Promise<void>;
   edit(server: string, id: string, text: string): Promise<void>;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dropped, fit, kindOf, sizeLabel } from "../src/lib/files";
+import { dropped, fit, kindOf, Room, sizeLabel } from "../src/lib/files";
 import { judge } from "../src/lib/health";
 
 const size = { width: 100, height: 50 };
@@ -22,6 +22,29 @@ test("sizes are readable", () => {
   ]);
   expect(fit(4000, 3000, 400, 320)).toEqual({ width: 400, height: 300 });
   expect(fit(20, 10, 400, 320)).toEqual({ width: 20, height: 10 });
+});
+
+test("pictures out of view make room for others", () => {
+  const room = new Room(100);
+  const log: string[] = [];
+  const one = (name: string) => ({
+    inView: true,
+    load: () => void log.push(`${name} again`),
+    unload: () => void log.push(name),
+  });
+  const [a, b, c, d] = ["a", "b", "c", "d"].map(one);
+  expect([room.take(a, 40), room.take(b, 40), room.take(c, 40)]).toEqual([true, true, false]);
+  a.inView = b.inView = false;
+  expect(room.take(c, 40)).toBe(true);
+  expect(log).toEqual(["a"]); // which was there first, and b can stay
+  expect(room.take(c, 60)).toBe(true); // it turned out larger, and doesn't count twice
+  room.leave(b);
+  expect(room.take(d, 40)).toBe(true);
+  expect(room.take(a, 101)).toBe(false);
+  expect(log).toEqual(["a"]);
+  room.move(a, true);
+  room.move(d, false); // which can make room for a
+  expect(log).toEqual(["a", "a again"]);
 });
 
 test("a dropped folder has nothing to send", () => {

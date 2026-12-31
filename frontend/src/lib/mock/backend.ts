@@ -423,7 +423,9 @@ export const backend: Backend = {
       emit("file", { id: file.id, done: (file.size * step) / 5 });
     }
     if (!data) throw new Error("the node doesn't have this file any more");
-    return URL.createObjectURL(await data);
+    const picture = await createImageBitmap(await data).catch(() => null);
+    const pixels = picture ? picture.width * picture.height : 0;
+    return { url: URL.createObjectURL(await data), pixels };
   },
   async saveFile() {},
   async send(s, channel, text, replyTo, ids) {

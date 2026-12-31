@@ -580,7 +580,7 @@ func TestLettingBackIn(t *testing.T) {
 		if len(m.Files) == 0 {
 			continue
 		}
-		if err := mallory.FetchFile(server, m.ID, 0, false); !errors.Is(err, client.ErrGone) {
+		if _, err := mallory.FetchFile(server, m.ID, 0, false); !errors.Is(err, client.ErrGone) {
 			t.Errorf("Mallory's file: %v", err)
 		}
 	}
@@ -965,7 +965,7 @@ func TestWithoutCopyOfNewKey(t *testing.T) {
 	if got := erin.texts(server); !slices.Equal(got, []string{"a file"}) {
 		t.Errorf("Erin still has %q", got)
 	}
-	if err := erin.FetchFile(server, erin.last(server).ID, 0, false); !errors.Is(err, errOut) {
+	if _, err := erin.FetchFile(server, erin.last(server).ID, 0, false); !errors.Is(err, errOut) {
 		t.Errorf("Erin looks for the file: %v", err)
 	}
 	if err := erin.Send(server, erin.general(server), "hello?", "", nil); !errors.Is(err, errOut) {

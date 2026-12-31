@@ -49,7 +49,7 @@ func (a *testApp) fetched(server string) []byte {
 		a.t.Fatal("no message with a file", err)
 	}
 	last := messages[len(messages)-1]
-	if err := a.FetchFile(server, last.ID, 0, true); err != nil {
+	if _, err := a.FetchFile(server, last.ID, 0, true); err != nil {
 		a.t.Fatal(err)
 	}
 	data, err := os.ReadFile(a.files.path(server, last.Files[0].ID))
@@ -131,8 +131,8 @@ func TestFiles(t *testing.T) {
 		t.Errorf("status %d before fetching", got)
 	}
 	for i := range m.Files {
-		if err := bob.FetchFile(server, m.ID, i, true); err != nil {
-			t.Fatal(err)
+		if pixels, err := bob.FetchFile(server, m.ID, i, true); err != nil || pixels != 0 { // neither is a picture
+			t.Fatal(pixels, err)
 		}
 	}
 	if !bob.saw(func(e any) bool { p, ok := e.(FileEvent); return ok && p.ID == f.ID && p.Done == f.Size }) {
@@ -234,12 +234,19 @@ func TestUnfinishedFiles(t *testing.T) {
 	if err := alice.Send(server, general, "look", "", []string{done, done}); err != nil {
 		t.Error(err)
 	}
+	photo := alice.upload(server, "a.png", "image/png", picture(t, 30)) // which says that it's 640 x 480
+	if err := alice.Send(server, general, "", "", []string{photo}); err != nil {
+		t.Error(err)
+	}
+	if pixels, err := alice.FetchFile(server, alice.last(server).ID, 0, true); err != nil || pixels != 30*180 {
+		t.Errorf("the picture has %d pixels: %v", pixels, err)
+	}
 	n.stop()
 	eventually(t, "Alice is offline", func() bool { return !alice.state(server).Online })
 	if _, err := alice.NewFile(server, "a", "", 5, 0, 0); err == nil || !strings.Contains(err.Error(), "connected") {
 		t.Errorf("sending while offline: %v", err)
 	}
-	if err := alice.FetchFile(server, alice.last(server).ID, 0, true); err != nil {
+	if _, err := alice.FetchFile(server, alice.last(server).ID, 0, true); err != nil {
 		t.Errorf("our own file needs the node: %v", err)
 	}
 	if err := alice.LeaveServer(server); err != nil || len(alice.kept()) != 0 {
@@ -273,7 +280,7 @@ func TestFilesFromBadNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		db.Close()
-		if err := bob.FetchFile(server, bob.last(server).ID, 0, true); err == nil || !strings.Contains(err.Error(), v.want) {
+		if _, err := bob.FetchFile(server, bob.last(server).ID, 0, true); err == nil || !strings.Contains(err.Error(), v.want) {
 			t.Errorf("after %s: %v", v.change, err)
 		}
 	}
@@ -310,7 +317,7 @@ func TestDeletingACopiedFile(t *testing.T) {
 		photo = bob.last(server)
 		return len(photo.Files) == 1 && len(mallory.last(server).Files) == 1
 	})
-	if err := bob.FetchFile(server, photo.ID, 0, true); err != nil {
+	if _, err := bob.FetchFile(server, photo.ID, 0, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -359,7 +366,7 @@ func TestLostFiles(t *testing.T) {
 		eventually(t, "the files are gone", func() bool { return nodePieces(t, n, `SELECT count(*) FROM pieces`) == 0 })
 	}
 	wiped()
-	if err := bob.FetchFile(server, bob.last(server).ID, 0, false); !errors.Is(err, client.ErrGone) || len(bob.kept()) > 0 {
+	if _, err := bob.FetchFile(server, bob.last(server).ID, 0, false); !errors.Is(err, client.ErrGone) || len(bob.kept()) > 0 {
 		t.Errorf("Bob didn't click on it, and got %v", err)
 	}
 	if got := bob.fetched(server); !bytes.Equal(got, data) { // from Alice
