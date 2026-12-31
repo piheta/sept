@@ -1,4 +1,5 @@
 import { app, type Pane, type Where } from "./app.svelte";
+import { own } from "./own";
 import { markDropped, SLOP } from "./press";
 import { load, save } from "./storage";
 
@@ -19,8 +20,8 @@ export type Place = { server: string; channel: string } | { person: string };
 /** What the dragged thing looks like. */
 export type Look = { name: string; icon?: "hash" | "volume"; person?: string };
 
-/** Where a drop goes: next to the one pane, or in place of one of two. */
-export type Target = { side: "left" | "right" } | { pane: Pane };
+/** Where a drop goes: next to the one pane, in place of one of two, or into a window of its own. */
+export type Target = { side: "left" | "right" } | { pane: Pane } | { window: true };
 
 class Split {
   /** What is being dragged out of the sidebar, and where the pointer is. */
@@ -44,7 +45,22 @@ class Split {
 export const split = new Split();
 
 /** Whether something could be shown next to what is open now. */
-export const canSplit = () => app.tab !== "settings" && app.roomForTwo && !!app.pane.server;
+export const canSplit = () => !own && app.tab !== "settings" && app.roomForTwo && !!app.pane.server;
+
+/** Whether something can have a window of its own, which chats and text channels can. */
+export function canLeave(place: Place) {
+  if (own) return false;
+  if ("person" in place) return true;
+  const channel = app.find(place.server)?.channels.find((c) => c.id === place.channel);
+  return channel?.kind === "text";
+}
+
+/** How far outside of our window something has to be dropped. Closer to it may be a slip. */
+const OUT = 12;
+
+/** Whether a point is outside of our window. */
+export const outside = (x: number, y: number) =>
+  x < -OUT || y < -OUT || x > innerWidth + OUT || y > innerHeight + OUT;
 
 /** Whether a pane on screen shows the place already. */
 export const isShown = (place: Place) =>
@@ -56,7 +72,11 @@ const same = (a: Target | null, b: Target | null) =>
   a === b ||
   (!!a &&
     !!b &&
-    ("side" in a ? "side" in b && a.side === b.side : "pane" in b && a.pane === b.pane));
+    ("side" in a
+      ? "side" in b && a.side === b.side
+      : "pane" in a
+        ? "pane" in b && a.pane === b.pane
+        : "window" in b));
 
 /** Works out where a drop at the pointer would go. */
 function aim(place: Place) {
@@ -64,7 +84,9 @@ function aim(place: Place) {
   const { x, y } = split;
   let next: Target | null = null;
   const over = area && x >= area.left && x <= area.right && y >= area.top && y <= area.bottom;
-  if (area && over && !isShown(place)) {
+  if (outside(x, y)) {
+    if (canLeave(place)) next = { window: true };
+  } else if (area && over && canSplit() && !isShown(place)) {
     const middle = area.left + area.width / 2;
     if (app.shown.length < 2) next = { side: x < middle ? "left" : "right" };
     else {
@@ -77,6 +99,10 @@ function aim(place: Place) {
 
 /** Opens the dropped place where it was dropped. */
 async function land(place: Place, target: Target) {
+  if ("window" in target) {
+    split.target = null;
+    return app.openWindow(place, { x: Math.round(split.x), y: Math.round(split.y) });
+  }
   const where: Where = "pane" in target ? target.pane : target.side;
   split.landing = true;
   if ("person" in place) await app.placeChat(place.person, where);
@@ -90,10 +116,11 @@ type At = { pointerId: number; clientX: number; clientY: number };
 
 /**
  * Carries a place from the sidebar over the main area, where it shows where it
- * would go. Dropped there, the view splits. Escape or a drop elsewhere cancel.
+ * would go. Dropped there, the view splits. Dropped outside of our window, a chat gets
+ * one of its own. Escape or a drop elsewhere cancel.
  */
 export function carry(at: At, handle: HTMLElement, place: Place, look: Look) {
-  if (!canSplit()) return;
+  if (!canSplit() && !canLeave(place)) return;
   const id = at.pointerId;
   const root = document.documentElement.style;
   split.drag = { place, look };
@@ -132,6 +159,7 @@ export function carry(at: At, handle: HTMLElement, place: Place, look: Look) {
     k.preventDefault();
     k.stopPropagation();
     end(false);
+    addEventListener("pointerup", markDropped, { once: true }); // which is no click, either
   }
   addEventListener("pointermove", onmove);
   addEventListener("pointerup", onup);
@@ -139,9 +167,9 @@ export function carry(at: At, handle: HTMLElement, place: Place, look: Look) {
   addEventListener("keydown", onkey, true);
 }
 
-/** Lets a row of the sidebar be dragged to the main area. A press that doesn't move is a click. */
+/** Lets a row of the sidebar be dragged out of it. A press that doesn't move is a click. */
 export function dragPlace(e: PointerEvent, place: Place, look: Look) {
-  if (e.button !== 0 || !canSplit()) return;
+  if (e.button !== 0 || (!canSplit() && !canLeave(place))) return;
   const handle = e.currentTarget as HTMLElement;
   const { pointerId, clientX, clientY } = e;
 

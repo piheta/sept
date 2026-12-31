@@ -1,9 +1,9 @@
-import { Events as Wails } from "@wailsio/runtime";
+import { Events as Wails, Window } from "@wailsio/runtime";
 import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
 import * as Desktop from "../../bindings/github.com/piheta/sept/internal/desktop/desktop";
 import * as Updates from "../../bindings/github.com/piheta/sept/internal/update/updates";
 import { kindOf } from "./files";
-import type { Backend, Events, Message, State, UpdateStatus } from "./types";
+import type { Backend, Events, Message, OwnWindow, State, UpdateStatus } from "./types";
 
 // The generated types allow null for every list, because Go does. Our Go code
 // always sends empty lists instead, hence the casts.
@@ -151,6 +151,15 @@ export const backend: Backend = {
   keepRunning: Desktop.KeepRunning,
   startAtLogin: Desktop.StartAtLogin,
   showButtons: Desktop.ShowButtons,
+
+  openChatWindow: Desktop.OpenChat,
+  chatWindows: () => Desktop.Chats() as Promise<OwnWindow[]>,
+  closeChatWindow: Desktop.CloseChat,
+  chatInFront: Desktop.ChatInFront,
+  holdChat: Desktop.HoldChat,
+  nameWindow: (title) => Window.SetTitle(title),
+  openInMain: Desktop.OpenInMain,
+  pressInMain: Desktop.PressInMain,
 
   pageShown: () => Updates.Shown() as Promise<UpdateStatus>,
   checkUpdate: Updates.Check,

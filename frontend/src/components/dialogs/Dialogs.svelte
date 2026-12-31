@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type Dialog } from "../../lib/app.svelte";
   import { plain } from "../../lib/markdown";
+  import { own } from "../../lib/own";
   import { backend, call } from "../../lib/services";
   import AddDevice from "./AddDevice.svelte";
   import AddServer from "./AddServer.svelte";
@@ -20,6 +21,10 @@
   const server = $derived(
     dialog && "server" in dialog ? app.servers.find((s) => s.id === dialog.server) : undefined,
   );
+  async function leaveWindow() {
+    await backend.holdChat(own!, false);
+    await backend.closeChatWindow(own!);
+  }
   /** Whether we have others than this one. */
   const several = $derived(!!app.me?.devices.some((d) => d.key !== app.me?.device));
 </script>
@@ -52,6 +57,11 @@
         {onclose}
       >
         It disappears for everyone, along with its messages.
+      </Confirm>
+    {:else if dialog.kind === "leave-window" && own}
+      <Confirm title="Close this window?" confirm="Close window" onconfirm={leaveWindow} {onclose}>
+        Files or changes to messages that aren't sent yet would be lost. The text you're writing
+        goes to the main window.
       </Confirm>
     {:else if dialog.kind === "roles" && server}
       <Roles {server} {onclose} />

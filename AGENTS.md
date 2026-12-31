@@ -67,7 +67,7 @@ released, and what to keep in mind while doing it.
 |------|------------|
 | `main.go`, `windowdrag_*.go`, `webview_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools, the Siri button and trackpad pressure are turned off in the page |
 | `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
-| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login, and windows that the page opens on a Mac |
+| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login, windows for chats, and those that the page opens on a Mac |
 | `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
 | `internal/proto` | Frames between apps and nodes |
 | `internal/client` | Keeps an app connected to a node |
@@ -265,6 +265,24 @@ released, and what to keep in mind while doing it.
   give such windows our files, so they get the styles as text. WebKitGTK can't open any, and
   the button is hidden there. Our own screens have none either, as they would show themselves.
   `lib/popout.ts` has the rules for when one stays or closes.
+- **Chats in their own window** (`internal/desktop/chats.go`, `lib/windows.svelte.ts`). A channel or a
+  chat that is dragged out of the main window gets one, or by its menu. Unlike that of a screen, it's a
+  window of Wails with the whole page in it, and `own` (`lib/own.ts`) is the chat in its address:
+  - What belongs to all of Sept stays with the main window: the call, updates, the number on the icon,
+    new devices and the layout. So ask for `own` before a page does anything of that kind. What opens
+    something else (`App.open`, search, settings) goes to the main window.
+  - The main window can show the same chat. Each page marks as read what someone looks at. Only the
+    main one tells about new messages, or that would happen twice, and it leaves out what someone
+    looks at in a window of its own (`ChatInFront`). A notification's click goes to that window.
+  - What someone writes goes along when the window opens, through `passed/` in the page's storage, which
+    all windows share. After that each window has its own text. When the window closes, its text goes
+    after what the main one has, on a new line. Files can't go either way: with some, the text stays
+    in the main window, and a window that has some asks before it closes (`HoldChat`).
+  - It has no title bar on a Mac and on Windows (`handle`). The chat's header moves it, with all but its
+    buttons, and has the X that closes it. So the picture is no button there. A dialog covers the header,
+    and brings a strip with the X along (`TitleBar.svelte`). Linux draws a title bar of its own.
+  - These windows don't come back after Sept quits, but the text does, in the main window. An update doesn't
+    restart Sept while one is open. Closing one never ends the call.
 - **Private chats** (`internal/app/chats.go`):
   - A chat is a server with two members and the single channel `chat`. Its id comes from
     both people's ids. Whoever starts it makes its first key, and either can make the next

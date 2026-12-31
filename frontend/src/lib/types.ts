@@ -233,6 +233,9 @@ export interface Place {
   channel: string;
 }
 
+/** A chat that has a window of its own, and whether someone looks at it there. */
+export type OwnWindow = Place & { front: boolean };
+
 /** What the system lets Sept do outside its window. */
 export interface DesktopStatus {
   /** False while the system doesn't let us notify. */
@@ -275,8 +278,14 @@ export interface Events {
   idle: null;
   /** Someone clicked a notification about this place. The window is in front by then. */
   open: Place;
-  /** The window closed, and Sept keeps running. */
+  /** The main window closed, and Sept keeps running. */
   closed: null;
+  /** The chats that have a window of their own now. */
+  windows: OwnWindow[];
+  /** Someone closes the window of this chat, and something in it would be lost. */
+  leaving: Place;
+  /** A shortcut that someone pressed in another window, for the main one. */
+  keys: string;
 }
 
 export interface Backend {
@@ -424,6 +433,23 @@ export interface Backend {
   startAtLogin(on: boolean): Promise<void>;
   /** Shows or hides the three buttons in the top left of a Mac's window. */
   showButtons(on: boolean): Promise<void>;
+
+  /** Opens a chat in a window of its own, or brings that to the front. `at` is a point in this one. */
+  openChatWindow(place: Place, title: string, at: { x: number; y: number } | null): Promise<void>;
+  /** The chats that have one. */
+  chatWindows(): Promise<OwnWindow[]>;
+  /** Closes it as someone would, so its page may ask first. */
+  closeChatWindow(place: Place): Promise<void>;
+  /** Says whether someone looks at a chat in its window. */
+  chatInFront(place: Place, on: boolean): Promise<void>;
+  /** Says whether closing the window of a chat would lose something. Then its page gets to ask. */
+  holdChat(place: Place, on: boolean): Promise<void>;
+  /** The title of the window that this page is in. */
+  nameWindow(title: string): Promise<void>;
+  /** Shows a place in the main window. */
+  openInMain(place: Place): Promise<void>;
+  /** Runs a shortcut in the main window, and brings that to the front if asked. */
+  pressInMain(keys: string, show: boolean): Promise<void>;
 
   /** Says that the page is up. After an update, that shows that the new version works. */
   pageShown(): Promise<UpdateStatus>;

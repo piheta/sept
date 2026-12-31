@@ -1,7 +1,9 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
   import { frame, type Command } from "../../lib/frame.svelte";
+  import { handle } from "../../lib/own";
   import { isWindows } from "../../lib/platform";
+  import CloseWindow from "./CloseWindow.svelte";
   import Wordmark from "./Wordmark.svelte";
 
   const buttons = $derived<{ label: string; run: Command; d: string }[]>([
@@ -15,7 +17,19 @@
 
 <!-- That of the window, which has none of its own on Windows. Dialogs bring one along, as
      nothing outside of them can be clicked. It takes no focus, like one of Windows. -->
-{#if isWindows}
+{#if handle}
+  <!-- The window of a chat has none: the chat's header moves it and closes it, see Header.svelte.
+       So a dialog there brings a header's worth along, behind itself. The one that asks
+       whether to close the window has that button already. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="drag fixed inset-x-2 top-0 -z-1 flex h-16 items-center justify-end pt-2 pr-2 short:h-13"
+    onmousedown={(e) => e.preventDefault()}
+    ondblclick={(e) => isWindows && e.target === e.currentTarget && frame.run("ToggleMaximise")}
+  >
+    {#if app.dialog?.kind !== "leave-window"}<CloseWindow tabindex={-1} />{/if}
+  </div>
+{:else if isWindows}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="drag fixed inset-x-0 top-0 z-40 flex h-(--bar) justify-end overflow-hidden"

@@ -4,7 +4,7 @@ import { inOrder } from "./lists";
 import { setServerOrder } from "./order.svelte";
 import { markDropped, SLOP } from "./press";
 import { backend } from "./services";
-import { canSplit, carry, dragPlace, type Look } from "./split.svelte";
+import { canLeave, canSplit, carry, dragPlace, outside, type Look } from "./split.svelte";
 import type { Channel, Role, Server, State } from "./types";
 
 /** Near this many pixels from the edge of the sidebar, it scrolls. */
@@ -118,7 +118,7 @@ type List = {
   /** Takes a press that goes sideways, or a row that can't move. Without it, the row moves anyway. */
   aside?: (at: Pointer) => void;
   /** Whether the pointer has gone far enough out of the sidebar to hand the row to `aside`. */
-  away?: (x: number) => boolean;
+  away?: (x: number, y: number) => boolean;
   /** Puts the row before or after another, once it has slid there. */
   drop: (other: HTMLElement, after: boolean) => void;
 };
@@ -172,7 +172,7 @@ function reorder(e: PointerEvent, handle: HTMLElement, row: HTMLElement, list: L
   }
 
   function follow() {
-    if (list.away?.(pointerX)) return handOff();
+    if (list.away?.(pointerX, pointerY)) return handOff();
     if (scroller) {
       const box = scroller.getBoundingClientRect();
       if (pointerY < box.top + EDGE) scroller.scrollTop -= 6;
@@ -281,7 +281,7 @@ function reorder(e: PointerEvent, handle: HTMLElement, row: HTMLElement, list: L
 
 /**
  * Lets a channel be dragged. Sideways, or out of the sidebar, it is carried to
- * the main area to show next to what is open. Otherwise it moves up or down
+ * the main area to show next to what is open, or out of the window. Otherwise it moves up or down
  * among the channels of its kind, for those who may change them.
  */
 export function dragChannel(
@@ -307,7 +307,10 @@ export function dragChannel(
       return [kinds.indexOf(channel.kind), kinds.lastIndexOf(channel.kind)];
     },
     aside: (at) => carry(at, handle, spot, look),
-    away: (x) => !!sidebar && canSplit() && x > sidebar.getBoundingClientRect().right + EDGE,
+    away: (x, y) =>
+      outside(x, y)
+        ? canLeave(spot)
+        : !!sidebar && canSplit() && x > sidebar.getBoundingClientRect().right + EDGE,
     drop(other, after) {
       const { id } = server;
       const ids = arranged(server).map((c) => c.id);

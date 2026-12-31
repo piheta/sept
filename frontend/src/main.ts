@@ -1,10 +1,13 @@
 import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
+import ChatWindow from "./components/ChatWindow.svelte";
+import { own } from "./lib/own";
 import { isMac, isWindows } from "./lib/platform";
 
 const { classList } = document.documentElement;
 classList.toggle("solid", !isMac);
-classList.toggle("windows", isWindows);
+classList.toggle("windows", isWindows && !own); // which draws a title bar, see app.css
 
-export default mount(App, { target: document.getElementById("app")! });
+const target = document.getElementById("app")!;
+export default own ? mount(ChatWindow, { target, props: { own } }) : mount(App, { target });

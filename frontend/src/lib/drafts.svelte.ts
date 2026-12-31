@@ -1,9 +1,11 @@
+import { untrack } from "svelte";
 import { app } from "./app.svelte";
 import { kindOf, MAX_FILES, MAX_SIZE, measure } from "./files";
+import { own } from "./own";
 import { withoutPlace } from "./place";
 import { backend } from "./services";
-import { load, save } from "./storage";
-import type { Message } from "./types";
+import { forget, load, save, saved } from "./storage";
+import type { Message, Place } from "./types";
 
 /** A file that is about to be sent. */
 export interface Attached {
@@ -56,7 +58,7 @@ export class Outgoing {
 let nextId = 1;
 
 /** Texts from before the app restarted for an update. */
-const kept: Record<string, string> = load("drafts", {});
+const kept: Record<string, string> = own ? {} : load("drafts", {});
 if (Object.keys(kept).length) save("drafts", {});
 
 /** What is being written in a channel, kept for as long as the app is open. */
@@ -132,8 +134,52 @@ export function draftOf(server: string, channel: string): Draft {
     drafts.set(key, (draft = new Draft(server, channel)));
     draft.text = kept[key] ?? "";
     delete kept[key];
+    if (own) receive(draft);
   }
   return draft;
+}
+
+/** What is being written in a chat, on its way to that chat's window or back. */
+type Passed = { text: string; reply: Message | null; chosen: [string, string][] };
+const PASSED = "passed/";
+
+/** Adds it after what is written here already, on a new line. */
+function receive(draft: Draft) {
+  const got = load<Passed | null>(`${PASSED}${draft.server}/${draft.channel}`, null);
+  if (!got) return;
+  draft.text = [draft.text, got.text].filter(Boolean).join("\n");
+  draft.reply ??= got.reply;
+  for (const [name, key] of got.chosen) draft.chosen.set(name, key);
+}
+
+/** In the window of a chat: keeps what is written there within reach of the main window. */
+export function keepPassed({ server, channel, text, reply, chosen }: Draft) {
+  const now: Passed = { text, reply, chosen: [...chosen] };
+  save(`${PASSED}${server}/${channel}`, now);
+}
+
+/**
+ * Leaves what is written for the window that a chat is about to get. Files can't go along, so
+ * with some, all of it stays here: both windows can write in the chat.
+ */
+export function pass({ server, channel }: Place) {
+  const draft = draftOf(server, channel);
+  const stays = draft.files.length > 0 || draft.outgoing.length > 0;
+  keepPassed(stays ? new Draft(server, channel) : draft);
+  if (stays) return;
+  Object.assign(draft, { text: "", reply: null });
+  draft.chosen.clear();
+}
+
+/** Takes back what was written in windows that aren't there any more, also after a restart. */
+export function gather(windows: Place[]) {
+  const there = windows.map((w) => `${PASSED}${w.server}/${w.channel}`);
+  for (const key of saved(PASSED)) {
+    if (there.includes(key)) continue;
+    const [server, channel] = key.slice(PASSED.length).split("/");
+    receive(draftOf(server, channel));
+    forget(key);
+  }
 }
 
 /** Saves the texts, for a restart. */
@@ -142,18 +188,22 @@ export function keepDrafts() {
   save("drafts", { ...kept, ...texts });
 }
 
-let unsaved = 0;
+let unsaved = $state(0);
 
 /** Tells, for as long as a component is there, whether something is being written in it. */
 export function writing(is: () => boolean) {
   $effect(() => {
     if (!is()) return;
-    unsaved++;
+    untrack(() => unsaved++);
     return () => {
-      unsaved--;
+      untrack(() => unsaved--);
     };
   });
 }
+
+/** Whether closing the window of a chat would lose something that the main one can't take over. */
+export const holding = ({ files, outgoing }: Draft) =>
+  unsaved > 0 || files.length > 0 || outgoing.length > 0;
 
 /** Whether a restart would lose something that `keepDrafts` doesn't save. */
 export const losing = () =>

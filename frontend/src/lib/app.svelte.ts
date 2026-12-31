@@ -5,13 +5,16 @@ import { LiveScreens, screensOf } from "./live";
 import { desktop } from "./desktop.svelte";
 import { plain } from "./markdown";
 import { isMuted, unreadEverywhere } from "./muted.svelte";
+import { own } from "./own";
 import { isMac } from "./platform";
 import { can, canWrite, type Right } from "./roles";
 import { backend, call } from "./services";
 import { play, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
 import { sidebar } from "./sidebar.svelte";
+import type { Place as Spot } from "./split.svelte";
 import { load, save } from "./storage";
+import { windows } from "./windows.svelte";
 import type {
   CallStatus,
   Channel,
@@ -24,6 +27,7 @@ import type {
   Plan,
   Profile,
   Role,
+  Place,
   Server,
   State,
 } from "./types";
@@ -60,6 +64,7 @@ export type Dialog =
   | { kind: "delete-message"; server: string; message: Message }
   | { kind: "plan"; server: string; plan?: Plan }
   | { kind: "delete-plan"; server: string; plan: Plan }
+  | { kind: "leave-window" }
   | { kind: "add-device" }
   | { kind: "remove-device"; device: Device | null }
   | { kind: "erase" };
@@ -120,6 +125,10 @@ type Layout = { places: { server: string; channel: string }[]; active: number };
 
 /** The panes saved last time, or one pane with the server an older version saved. */
 function restore(): { panes: Pane[]; active: Pane } {
+  if (own) {
+    const pane = new Pane(own.server, own.channel);
+    return { panes: [pane], active: pane };
+  }
   const saved = load<Layout | null>("panes", null);
   const places = saved?.places.filter((p) => p.server).slice(0, 2) ?? [];
   if (!places.length) {
@@ -272,6 +281,12 @@ class App {
     );
   }
 
+  /** What the window of a chat is called. */
+  titleOf(server: Server, channel: Channel) {
+    if (!server.peer) return `#${channel.name} in ${server.name}`;
+    return this.nameOf(server.peer, server) + (server.peer === this.me?.key ? " (you)" : "");
+  }
+
   /** Asks for the pictures of someone's screens, unless we just did. */
   lookAt(server: string, person: Participant) {
     for (const { id } of screensOf(person)) {
@@ -301,6 +316,7 @@ class App {
   }
 
   #saveLayout() {
+    if (own) return;
     const places = this.panes.map((p) => ({ server: p.serverId, channel: p.channelId }));
     save("panes", { places, active: this.panes.indexOf(this.pane) } satisfies Layout);
   }
@@ -325,6 +341,12 @@ class App {
       this.stills[`${server}/${screen}`] = { url, at, got: Date.now() };
     });
     backend.on("notify", (n) => this.#notify(n));
+    if (own) this.#startOwn(own);
+    else await this.#startMain();
+    await this.reload();
+  }
+
+  async #startMain() {
     backend.on("open", ({ server, channel }) => {
       if (this.find(server)) this.open(server, channel);
     });
@@ -333,7 +355,15 @@ class App {
       this.#hearCall();
       this.#tellSystem();
     });
-    await this.reload();
+    await windows.start();
+  }
+
+  /** In the window of a chat. */
+  #startOwn(own: Place) {
+    const ours = (p: Place) => p.server === own.server && p.channel === own.channel;
+    backend.on("leaving", (p) => {
+      if (ours(p)) this.dialog = { kind: "leave-window" };
+    });
   }
 
   /** Plays a sound when we get into a call, and when it ends for us, however that comes about. */
@@ -382,12 +412,13 @@ class App {
     const peopleBefore = this.callPeople.length;
     const inCall = call.status === "connected";
     this.snapshot = next;
-    if (next.me) this.#meetDevices(next.me);
+    if (next.me && !own) this.#meetDevices(next.me);
     this.#forgetStills();
 
     // A second pane whose channel is gone closes, but one stays to say that we are out of
     // its server. The last one shows the server's page, or that of another.
-    for (const pane of this.panes) {
+    // The window of a chat never shows anything else.
+    for (const pane of own ? [] : this.panes) {
       if (pane.channel) continue;
       const { server } = pane;
       const twin = this.panes.some((p) => p !== pane && p.server === server && !p.channel);
@@ -399,6 +430,7 @@ class App {
     for (const p of this.panes) {
       if (p.channel?.kind === "text" && !p.chat) this.#show(p, p.serverId, p.channelId);
     }
+    this.seen(); // a message can come before the news that it's unread
 
     const connected = call.status === "connected";
     const others = this.callPeople.filter((p) => p.key !== next.me?.key);
@@ -447,6 +479,7 @@ class App {
 
   /** Opens a channel, a chat or a server's page in the active pane, or goes to the pane that shows it. */
   open(server: string, channel = "") {
+    if (own) return void backend.openInMain({ server, channel });
     this.#showChannels(this.find(server)?.peer ? "people" : "");
     this.#show(this.pane, server, channel);
   }
@@ -481,13 +514,31 @@ class App {
 
   /** Like `place`, for the private chat with someone, which may not exist yet. */
   async placeChat(key: string, where: Where) {
-    const known = this.chats.find((c) => c.peer === key);
     await this.attempt("Couldn't open the chat", async () => {
-      const id = known?.id ?? (await backend.openChat(key));
-      if (!this.find(id)) this.#setState(await backend.getState());
-      const chat = this.find(id);
-      if (chat?.channels[0]) this.place(id, chat.channels[0].id, where);
+      const chat = await this.#chatWith(key);
+      if (chat?.channels[0]) this.place(chat.id, chat.channels[0].id, where);
     });
+  }
+
+  /** Opens a chat in a window of its own, where the pointer is, or beside this one. */
+  async openWindow(spot: Spot, at: { x: number; y: number } | null = null) {
+    await this.attempt("Couldn't open a window", async () => {
+      const inside = "person" in spot;
+      const server = inside ? await this.#chatWith(spot.person) : this.find(spot.server);
+      const channel = server?.channels.find((c) => inside || c.id === spot.channel);
+      if (!server || !channel) return;
+      const place = { server: server.id, channel: channel.id };
+      await windows.open(place, this.titleOf(server, channel), at);
+    });
+  }
+
+  /** The private chat with someone. Starts one if there is none yet. */
+  async #chatWith(key: string) {
+    const known = this.chats.find((c) => c.peer === key);
+    if (known) return known;
+    const id = await backend.openChat(key);
+    if (!this.find(id)) this.#setState(await backend.getState());
+    return this.find(id);
   }
 
   /** Where "open beside" goes: next to the one pane, or in place of the other of two. */
@@ -510,12 +561,9 @@ class App {
 
   /** Opens the private chat with someone, and starts one if there is none yet. */
   async openChat(key: string) {
-    const known = this.chats.find((c) => c.peer === key);
-    if (known) return this.openChatById(known.id);
     await this.attempt("Couldn't open the chat", async () => {
-      const id = await backend.openChat(key);
-      if (!this.find(id)) this.#setState(await backend.getState());
-      this.openChatById(id);
+      const chat = await this.#chatWith(key);
+      if (chat) this.openChatById(chat.id);
     });
   }
 
@@ -634,8 +682,13 @@ class App {
     return inWords(names);
   }
 
-  /** The system tells people who look elsewhere. Those who are here hear it, and see it in the sidebar. */
+  /**
+   * The system tells people who look elsewhere. Those who are here hear it, and see it in the
+   * sidebar. Only the main window does this, or it would happen twice. It leaves out what
+   * someone looks at in a window of its own.
+   */
   #notify(n: Events["notify"]) {
+    if (own || windows.front(n.server, n.channel)) return;
     const looking = inFront();
     const here = this.shown.some((p) => p.shows(n.server, n.channel));
     if (here && this.tab !== "settings" && looking) return;

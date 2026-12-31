@@ -25,6 +25,7 @@ import {
   state,
 } from "./data";
 import { drawScreen, kindOf } from "./screen";
+import { ChatWindows, pass, share } from "./windows";
 
 type Handlers = { [K in keyof Events]: Set<(data: Events[K]) => void> };
 const handlers: Handlers = {
@@ -39,14 +40,23 @@ const handlers: Handlers = {
   idle: new Set(),
   open: new Set(),
   closed: new Set(),
+  windows: new Set(),
+  leaving: new Set(),
+  keys: new Set(),
 };
 
 const uploads = new Map<string, { file: File; width: number; height: number }>();
 const invites = new Map<string, number>();
 
-function emit<K extends keyof Events>(event: K, data: Events[K]) {
+function hear<K extends keyof Events>(event: K, data: Events[K]) {
   for (const handler of handlers[event]) handler(data);
 }
+
+function emit<K extends keyof Events>(event: K, data: Events[K]) {
+  hear(event, data);
+  pass(event, data);
+}
+const windows = new ChatWindows(emit);
 
 /** The app sends JSON, too. And what a dialog hands over can be a proxy, which has no clone. */
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -155,7 +165,7 @@ function show(change: Partial<Profile>) {
   changed();
 }
 
-export const backend: Backend = {
+const demo: Backend = {
   async getState() {
     await wait();
     if (broken) throw new Error("the database is locked by another copy of Sept");
@@ -561,6 +571,32 @@ export const backend: Backend = {
     desktop.atLogin = on;
   },
   async showButtons() {},
+  async openChatWindow(place, _title, at) {
+    windows.open(place, at);
+  },
+  async chatWindows() {
+    return windows.places;
+  },
+  async closeChatWindow(place) {
+    windows.close(place);
+  },
+  async chatInFront(place, on) {
+    windows.look(place, on);
+  },
+  async holdChat(place, on) {
+    windows.hold(place, on);
+  },
+  async nameWindow(title) {
+    document.title = title;
+  },
+  async openInMain(place) {
+    globalThis.focus();
+    emit("open", place);
+  },
+  async pressInMain(keys, show) {
+    if (show) globalThis.focus();
+    emit("keys", keys);
+  },
   async pageShown() {
     return { ...update };
   },
@@ -577,6 +613,8 @@ export const backend: Backend = {
     return () => handlers[event].delete(handler);
   },
 };
+
+export const backend = share(demo, (event, data) => hear(event, data as never));
 
 // Lets tests and the console play other people.
 Object.assign(window, {

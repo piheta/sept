@@ -65,12 +65,16 @@ type Desktop struct {
 	settings Settings
 	emit     func(event string, data any)
 	window   *application.WebviewWindow
+	look     application.WebviewWindowOptions   // what all windows have in common
 	hidden   bool                               // starts without showing the window
 	notes    *notifications.NotificationService // nil where the system has none for us
 
+	opening sync.Mutex // held while a chat gets its window
+
 	mu     sync.Mutex
+	chats  []*chatWindow
 	tray   *application.SystemTray // while Sept keeps running when the window closes
-	closed time.Time               // since when the window is, or zero
+	closed time.Time               // since when the main window is, or zero
 	bare   bool                    // a Mac's window goes without its buttons
 	unread int
 }
@@ -114,11 +118,13 @@ func (d *Desktop) Hidden() bool {
 	return d.hidden
 }
 
-// Attach takes over what closing the window does. It must run before the app does.
+// Attach takes over what closing the window does. It must run before the app does. `look` is what
+// other windows of Sept have in common with it.
 //
 //wails:ignore
-func (d *Desktop) Attach(window *application.WebviewWindow) {
-	d.window = window
+func (d *Desktop) Attach(window *application.WebviewWindow, look application.WebviewWindowOptions) {
+	d.window, d.look = window, look
+	d.reopen()
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		if !d.keeps() {
@@ -168,13 +174,19 @@ func (d *Desktop) setClosed(since time.Time) {
 	d.closed = since
 }
 
-// Closed returns for how long the window has been, or 0 if it's open.
+func (d *Desktop) isClosed() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.closed.IsZero()
+}
+
+// Closed returns for how long the window has been, or 0 while it's open, or that of a chat is.
 //
 //wails:ignore
 func (d *Desktop) Closed() time.Duration {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed.IsZero() {
+	if d.closed.IsZero() || len(d.chats) > 0 {
 		return 0
 	}
 	return time.Since(d.closed)
@@ -279,6 +291,8 @@ func (d *Desktop) Allow() (bool, error) {
 	return ok, err
 }
 
+func noteID(place Place) string { return place.Server + "/" + place.Channel }
+
 // Notify shows a notification, in place of an earlier one about the same Place where the
 // system can do that. It makes no sound: the page plays Sept's own.
 func (d *Desktop) Notify(place Place, title, text string) error {
@@ -289,7 +303,7 @@ func (d *Desktop) Notify(place Place, title, text string) error {
 		text = html.EscapeString(text) // or others could write links and pictures into it
 	}
 	options := notifications.NotificationOptions{
-		ID: place.Server + "/" + place.Channel, Title: title, Body: text,
+		ID: noteID(place), Title: title, Body: text,
 		Data:  map[string]any{"server": place.Server, "channel": place.Channel},
 		Sound: &notifications.NotificationSound{Silent: true},
 	}
@@ -307,11 +321,16 @@ func (d *Desktop) clicked(r notifications.NotificationResult) {
 	if r.Error != nil || r.Response.ActionIdentifier != notifications.DefaultActionIdentifier {
 		return
 	}
-	d.Show()
 	server, _ := r.Response.UserInfo["server"].(string)
 	channel, _ := r.Response.UserInfo["channel"].(string)
-	if server != "" {
-		d.emit(EventOpen, Place{server, channel})
+	place := Place{server, channel}
+	switch {
+	case server == "":
+		d.Show()
+	case d.chat(place) != nil: // where they chose to have it
+		front(d.chat(place))
+	default:
+		d.OpenInMain(place)
 	}
 }
 

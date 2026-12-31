@@ -2,7 +2,7 @@
   import { fade } from "svelte/transition";
   import { app } from "./lib/app.svelte";
   import { hasFiles } from "./lib/files";
-  import { onshortcut } from "./lib/shortcuts";
+  import { onshortcut, press } from "./lib/shortcuts";
   import { backend, call } from "./lib/services";
   import { isMac } from "./lib/platform";
   import { MS, sidebar } from "./lib/sidebar.svelte";
@@ -32,6 +32,7 @@
   $effect(() => {
     if (loaded) void updates.start();
   });
+  backend.on("keys", press);
 
   // Once there is room for it again, it doesn't lie over the chat. And what is dragged out of it
   // goes where it lies.

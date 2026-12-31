@@ -342,6 +342,199 @@ test("the sidebar can go, and a nub at the edge of the window brings it back", a
   await expect.poll(left).toBe(308);
 });
 
+/** Opens a channel or a chat in a window of its own, as someone does without dragging it. */
+const popOut = async (person: Person, what: string) => {
+  await person.channel(what).click({ button: "right" });
+  await person.page.getByRole("menuitem", { name: "Open in its own window" }).click();
+};
+
+test("a channel in a window of its own is in the main one as well", async ({ world }) => {
+  const [ann, bob] = [
+    await world.person("Ann", { system: "Macintosh" }),
+    await world.person("Bob"),
+  ];
+  await world.server(ann, bob);
+  await ann.channel("general").click();
+  const here = ann.page.getByRole("textbox", { name: "Message general" });
+  await here.fill("half a thought");
+  await popOut(ann, "general");
+
+  // What was being written came along, and there is nothing but the chat.
+  const own = await world.chatWindow(ann);
+  const there = own.page.getByRole("textbox", { name: "Message general" });
+  await expect(there).toHaveValue("half a thought");
+  await expect(here).toHaveValue("");
+  await expect(own.page.getByRole("complementary")).toBeHidden();
+
+  // Whoever looks at it there has read it. So the main window has no mark, and is quiet.
+  await ann.openPage();
+  await ann.heard();
+  await write(bob, "@Ann soup is ready");
+  await expect(own.page.getByText("soup is ready")).toBeVisible();
+  expect(await ann.heard()).toEqual([]);
+  await expect(ann.channel("general").locator("[data-mark]")).toBeHidden();
+
+  // Once nobody looks at it, the main window tells about it, and nobody else.
+  await own.page.evaluate(() => {
+    document.hasFocus = () => false;
+    dispatchEvent(new Event("blur"));
+  });
+  await write(bob, "@Ann it's getting cold");
+  await expect(ann.channel("general").locator("[data-mark]")).toBeVisible();
+  expect(await ann.heard()).toHaveLength(1);
+  expect(await own.heard()).toEqual([]);
+
+  // The main window shows it as well, and each has its own text in the making.
+  await ann.channel("general").click();
+  await expect(ann.page.getByText("soup is ready")).toBeVisible();
+  await here.fill("first");
+  await there.fill("coming");
+  await own.page.keyboard.press("Enter");
+  await expect(bob.page.getByText("coming")).toBeVisible();
+  await expect(ann.page.getByText("coming")).toBeVisible();
+  await expect(here).toHaveValue("first");
+
+  // What isn't about the chat opens in the main window, and keys for the sidebar do nothing.
+  await own.page.keyboard.press("Meta+s");
+  await own.page.keyboard.press("Meta+k");
+  await expect(ann.page.getByRole("textbox", { name: "Search" })).toBeFocused();
+  await expect(ann.page.getByRole("complementary", { name: "Sidebar" })).toBeVisible();
+  await ann.page.keyboard.press("Escape");
+
+  // Its header closes it. It asks before a file is lost, and its text goes after ours.
+  await there.fill("second");
+  await own.page.locator("input[type=file]").setInputFiles(picture);
+  await own.button("Close window").click();
+  const dialog = own.page.getByRole("dialog", { name: "Close this window?" });
+  await dialog.getByRole("button", { name: "Close window" }).click();
+  await expect(here).toHaveValue("first\nsecond");
+});
+
+test("a private chat in a window of its own", async ({ world }) => {
+  const ann = await world.person("Ann", { system: "X11; Linux x86_64" });
+  const bob = await world.person("Bob");
+  await world.server(ann, bob);
+  await ann.button("People").first().click();
+  await popOut(ann, "Bob");
+  const own = await world.chatWindow(ann);
+  await own.page.getByRole("textbox", { name: "Message Bob" }).fill("lunch?");
+  await own.page.keyboard.press("Enter");
+  await write(bob, "in ten minutes", "Ann"); // which accepts the chat
+  await expect(own.page.getByText("in ten minutes")).toBeVisible();
+  await expect(own.button("Close window")).toBeHidden(); // Linux has a title bar for that
+
+  // The window itself doesn't offer another one. The main one brings it to the front.
+  await own.page.getByRole("button", { name: /Bob/ }).first().click();
+  await expect(own.page.getByRole("menuitem", { name: "Copy ID" })).toBeVisible();
+  await expect(own.page.getByRole("menuitem", { name: /Open/ })).toBeHidden();
+  await own.page.keyboard.press("Escape");
+  await own.page.getByRole("textbox", { name: "Message Bob" }).fill("see you there");
+  await popOut(ann, "Bob");
+  await ann.channel("Bob").click();
+  await expect(ann.page.getByText("in ten minutes")).toBeVisible();
+  await expect(ann.page.getByRole("textbox", { name: "Message Bob" })).toHaveValue("");
+});
+
+test("a channel that is carried out of the window gets one of its own", async ({ world }) => {
+  const ann = await world.person("Ann", { system: "Macintosh" });
+  await world.server(ann);
+  const windows = () =>
+    ann.page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("passed/")));
+  /** Carries a row of the sidebar to the left, out of the window unless it stops before. */
+  const carry = async (what: string, to = -40) => {
+    const box = (await ann.channel(what).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await ann.page.mouse.move(x, y);
+    await ann.page.mouse.down();
+    for (let i = 1; i <= 8; i++) await ann.page.mouse.move(x + ((to - x) * i) / 8, y + 3 * i);
+  };
+  const badge = ann.page.getByText("in its own window");
+
+  await ann.channel("general").click();
+  const here = ann.page.getByRole("textbox", { name: "Message general" });
+  await here.fill("half a thought");
+
+  // A voice channel has no window, and a slip over the edge opens none.
+  await carry("Lounge");
+  await expect(badge).toBeHidden();
+  await ann.page.mouse.up();
+  await carry("general", -6);
+  await expect(badge).toBeHidden();
+  await ann.page.mouse.up();
+  await expect(ann.button("Leave call")).toBeHidden();
+
+  // Escape takes it back.
+  await carry("general");
+  await expect(badge).toBeVisible();
+  await ann.page.keyboard.press("Escape");
+  await ann.page.mouse.up();
+  expect(await windows()).toEqual([]);
+  await expect(here).toHaveValue("half a thought");
+
+  // Let go of outside, it has a window, and the main one shows what it did.
+  await carry("general");
+  await expect(badge).toBeVisible();
+  await ann.page.mouse.up();
+  const own = await world.chatWindow(ann);
+  await expect(own.page.getByRole("textbox", { name: "Message general" })).toHaveValue(
+    "half a thought",
+  );
+  await expect(here).toHaveValue("");
+});
+
+test("the header of a chat's window moves and closes it on Windows", async ({ world }) => {
+  const bob = await world.person("Bob", { system: "Windows NT 10.0" });
+  await world.server(bob);
+  await write(bob, "soup is ready");
+  const here = bob.page.getByRole("textbox", { name: "Message general" });
+  await popOut(bob, "general");
+
+  // There is no window here, so this answers for it.
+  const told: string[] = [];
+  let maximised = false;
+  await bob.page.context().route("**/wails/runtime", async (route) => {
+    const { object, method } = route.request().postDataJSON() as { object: number; method: number };
+    if (object !== 6 || (method !== 14 && method !== 39)) return route.fallback();
+    if (method === 39) told.push((maximised = !maximised) ? "maximised" : "restored");
+    await route.fulfill({ json: method === 14 ? maximised : null });
+  });
+  const { page } = await world.chatWindow(bob);
+  const there = page.getByRole("textbox", { name: "Message general" });
+  const header = page.locator("header");
+  const close = header.getByRole("button", { name: "Close window" });
+
+  // The page draws no title bar there. The header stands in for it, and is at the top.
+  await expect(close).toBeVisible();
+  await expect(page.getByRole("button", { name: "Minimize" })).toBeHidden();
+  await expect(bob.button("Minimize")).toBeVisible();
+  expect((await header.boundingBox())!.y).toBeLessThan(12);
+  const moves = (part: ReturnType<Page["locator"]>) =>
+    part.evaluate((e) => getComputedStyle(e).getPropertyValue("--wails-draggable").trim());
+  for (const part of [header, header.getByRole("heading"), header.locator("span").first()])
+    expect(await moves(part)).toBe("drag");
+  expect(await moves(close)).toBe("no-drag");
+  await header.getByRole("heading").dblclick();
+  await header.dblclick({ position: { x: 150, y: 8 } });
+  await close.dblclick({ trial: true });
+  await expect.poll(() => told).toEqual(["maximised", "restored"]);
+
+  // A dialog covers the header, so it brings along what moves and closes the window.
+  await there.fill("not sent");
+  await page.getByText("soup is ready").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog");
+  const { x, y } = (await close.boundingBox())!;
+  expect(await dialog.getByRole("button", { name: "Close window" }).boundingBox()).toMatchObject({
+    x,
+    y,
+  });
+  expect(
+    await page.evaluate(() => document.elementFromPoint(100, 30)?.closest("dialog") !== null),
+  ).toBe(true);
+  await dialog.getByRole("button", { name: "Close window" }).click();
+  await expect(here).toHaveValue("not sent");
+});
+
 test("a server's page shows everyone what the others put there", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

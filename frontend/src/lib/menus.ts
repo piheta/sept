@@ -1,12 +1,13 @@
 import { app, type Pane } from "./app.svelte";
 import { isMuted, setMuted } from "./muted.svelte";
 import { action, openMenu, type MenuItem } from "./overlay.svelte";
+import { own } from "./own";
 import { canPopOut, copyImage, copyText } from "./platform";
 import { popouts } from "./popouts.svelte";
 import { rolesOf } from "./roles";
 import { backend, call } from "./services";
 import { sidebar } from "./sidebar.svelte";
-import { canSplit, isShown } from "./split.svelte";
+import { canLeave, canSplit, isShown, type Place as Spot } from "./split.svelte";
 import type { Channel, Message, Role, Server } from "./types";
 
 async function copied(what: string, run: () => Promise<void>) {
@@ -76,20 +77,26 @@ export function pin(server: Server, { id }: Message): MenuItem {
   });
 }
 
-/** Shows a channel or chat next to the one open, or in place of the other of two. */
-function beside(place: { server: string; channel: string } | { person: string }): MenuItem[] {
-  if (!canSplit() || isShown(place)) return [];
-  return [
-    action("Open beside", "columns", () => {
-      if ("person" in place) void app.placeChat(place.person, app.beside);
-      else app.place(place.server, place.channel, app.beside);
-    }),
-  ];
+/** Shows a channel or chat next to the one open or in place of the other of two, or in a window. */
+function elsewhere(place: Spot): MenuItem[] {
+  const items: MenuItem[] = [];
+  if (canSplit() && !isShown(place)) {
+    items.push(
+      action("Open beside", "columns", () => {
+        if ("person" in place) void app.placeChat(place.person, app.beside);
+        else app.place(place.server, place.channel, app.beside);
+      }),
+    );
+  }
+  if (canLeave(place)) {
+    items.push(action("Open in its own window", "window", () => void app.openWindow(place)));
+  }
+  return items;
 }
 
 export function channelMenu(event: MouseEvent, server: Server, channel: Channel) {
   const about = { server: server.id, channel };
-  const items = beside({ server: server.id, channel: channel.id });
+  const items = elsewhere({ server: server.id, channel: channel.id });
   // Voice channels have no messages. In a muted server there's no use in muting one more.
   if (channel.kind === "text") {
     items.push(
@@ -148,8 +155,8 @@ export function personMenu(
   const roles = server && !server.owner ? rolesOf(server, member) : [];
   const items: MenuItem[] = [{ type: "profile", key, name, roles }];
   const mine = key === app.me?.key;
-  const inCall = app.callPeople.filter((p) => p.key === key);
-  if (mine) {
+  const inCall = own ? [] : app.callPeople.filter((p) => p.key === key); // heard in the main window
+  if (mine && !own) {
     items.push(action("Edit profile", "pencil", () => app.openSettings("profile")));
   }
   if (mine && call.status !== "idle") {
@@ -183,7 +190,7 @@ export function personMenu(
     if (!mine && !isShown({ person: key })) {
       items.push(action("Message", "message", () => void app.openChat(key)));
     }
-    items.push(...beside({ person: key }));
+    items.push(...elsewhere({ person: key }));
     if (!mine && person.chat) items.push(mute("chat", person.chat.id));
   }
   if (!mine && member && pane.mention && server === pane.server && !server?.peer) {

@@ -46,6 +46,9 @@ func init() {
 	application.RegisterEvent[application.Void](update.EventIdle)
 	application.RegisterEvent[desktop.Place](desktop.EventOpen)
 	application.RegisterEvent[application.Void](desktop.EventClosed)
+	application.RegisterEvent[[]desktop.Chat](desktop.EventWindows)
+	application.RegisterEvent[desktop.Place](desktop.EventLeaving)
+	application.RegisterEvent[string](desktop.EventKeys)
 }
 
 func main() {
@@ -137,6 +140,9 @@ func main() {
 	core.StartOver = updates.Again
 	core.AskWhere = func(name string) (string, error) {
 		ask := application.Get().Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(window)
+		if from := ui.Window.Current(); from != nil { // a chat can have one of its own
+			ask.AttachToWindow(from)
+		}
 		if ext := filepath.Ext(name); runtime.GOOS == "windows" && extension.MatchString(ext) {
 			// Windows may hide the extension, and only puts it back if it knows the type.
 			ask.AddFilter(strings.ToUpper(ext[1:])+" file", "*"+ext).AddFilter("All files", "*.*")
@@ -159,14 +165,7 @@ func main() {
 	fixWindowDrag()
 	adjustWebView()
 	desktop.AllowPopouts()
-	window = ui.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "Sept",
-		Width:     1000,
-		Height:    640,
-		MinWidth:  400,
-		MinHeight: 250,
-		URL:       "/",
-		Hidden:    desk.Hidden(),
+	look := application.WebviewWindowOptions{
 		// The page draws the title bar there, see TitleBar.svelte.
 		Frameless:        runtime.GOOS == "windows",
 		BackgroundType:   background,
@@ -188,15 +187,20 @@ func main() {
 			Theme:       application.Dark,
 			CustomTheme: application.ThemeSettings{DarkModeActive: frame, DarkModeInactive: frame},
 		},
-		// The operating system still asks once. This only skips the webview's
-		// own prompt, which would otherwise come up for every call.
-		Permissions: map[application.PermissionType]application.Permission{
-			application.PermissionMicrophone: application.PermissionAllow,
-			application.PermissionCamera:     application.PermissionAllow,
-		},
-	})
+	}
+	first := look
+	first.Title, first.URL, first.Hidden = "Sept", "/", desk.Hidden()
+	first.Width, first.Height = 1000, 640
+	first.MinWidth, first.MinHeight = 400, 250
+	// The operating system still asks once. This only skips the webview's
+	// own prompt, which would otherwise come up for every call.
+	first.Permissions = map[application.PermissionType]application.Permission{
+		application.PermissionMicrophone: application.PermissionAllow,
+		application.PermissionCamera:     application.PermissionAllow,
+	}
+	window = ui.Window.NewWithOptions(first)
 
-	desk.Attach(window)
+	desk.Attach(window, look)
 	there := sync.OnceFunc(func() { close(ready) })
 	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { there() })
 

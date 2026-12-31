@@ -552,6 +552,26 @@ export class World {
     return new Person(name, page, own);
   }
 
+  /**
+   * The window that a chat of someone just got. The app has no windows here, so a second page
+   * stands in for it.
+   */
+  async chatWindow(person: Person): Promise<Person> {
+    const place = () =>
+      person.page.evaluate(() => {
+        const key = Object.keys(localStorage).find((k) => k.startsWith("sept:passed/"));
+        return key?.split("/").slice(1);
+      });
+    await expect.poll(place).toHaveLength(2);
+    const [server, channel] = (await place())!;
+    const page = await person.page.context().newPage();
+    page.on("pageerror", (e) => this.errors.push(`${person.name}'s window: ${e.message}`));
+    await page.addInitScript(prepare, { udp: true, port: 0 });
+    const url = new URL(person.page.url());
+    await page.goto(`${url.origin}/?${new URLSearchParams({ server, channel })}`);
+    return new Person(person.name, page);
+  }
+
   /** Adds another device to those of someone who made a server. */
   async device(owner: Person, name: string, options?: Parameters<World["newcomer"]>[1]) {
     const device = await this.newcomer(name, options);

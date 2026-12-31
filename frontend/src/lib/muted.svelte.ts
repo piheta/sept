@@ -1,8 +1,9 @@
-import { load, save } from "./storage";
+import { load, onsaved, save } from "./storage";
 import type { Channel, Server } from "./types";
 
 /** Servers, private chats and channels that stay quiet. Nobody else knows, and it stays on this device. */
 let ids = $state.raw<string[]>(load("muted", []));
+onsaved<string[]>("muted", (now) => (ids = now));
 
 const idOf = (server: string, channel: string) => (channel ? `${server}/${channel}` : server);
 
