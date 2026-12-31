@@ -150,6 +150,7 @@ export const backend: Backend = {
   setUnread: Desktop.SetUnread,
   keepRunning: Desktop.KeepRunning,
   startAtLogin: Desktop.StartAtLogin,
+  showButtons: Desktop.ShowButtons,
 
   pageShown: () => Updates.Shown() as Promise<UpdateStatus>,
   checkUpdate: Updates.Check,

@@ -5,6 +5,7 @@ import { canPopOut, copyImage, copyText } from "./platform";
 import { popouts } from "./popouts.svelte";
 import { rolesOf } from "./roles";
 import { backend, call } from "./services";
+import { sidebar } from "./sidebar.svelte";
 import { canSplit, isShown } from "./split.svelte";
 import type { Channel, Message, Role, Server } from "./types";
 
@@ -188,7 +189,7 @@ export function personMenu(
   if (!mine && member && pane.mention && server === pane.server && !server?.peer) {
     items.push(
       action("Mention", "at", () => {
-        app.drawer = false;
+        sidebar.close();
         pane.mention?.(member);
       }),
     );

@@ -10,9 +10,8 @@
       node.showPopover();
       const box = current.anchor.getBoundingClientRect();
       const { offsetWidth: w, offsetHeight: h } = node;
-      const toTheRight = current.anchor.closest("[data-tip-side=right]");
-      const x = toTheRight ? box.right + 8 : box.left + box.width / 2 - w / 2;
-      let y = toTheRight ? box.top + box.height / 2 - h / 2 : box.top - h - 6;
+      const x = box.left + box.width / 2 - w / 2;
+      let y = box.top - h - 6;
       if (y < 6) y = box.bottom + 6;
       node.style.left = `${Math.max(6, Math.min(x, innerWidth - w - 6))}px`;
       node.style.top = `${Math.min(y, innerHeight - h - 6)}px`;

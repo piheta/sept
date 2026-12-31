@@ -3,6 +3,7 @@
   import { keyLabel } from "../../lib/platform";
   import { settingsPages } from "../../lib/settings";
   import { localShortcuts, shortcuts } from "../../lib/shortcuts";
+  import { sidebar } from "../../lib/sidebar.svelte";
   import Header from "../Header.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import AudioSettings from "./AudioSettings.svelte";
@@ -14,7 +15,7 @@
   const close = () => app.showTab("servers");
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && !e.defaultPrevented && !app.dialog && !app.drawer) close();
+    if (e.key === "Escape" && !e.defaultPrevented && !app.dialog && !sidebar.over) close();
   }
 </script>
 

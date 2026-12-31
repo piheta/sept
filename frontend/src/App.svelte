@@ -3,16 +3,17 @@
   import { app } from "./lib/app.svelte";
   import { hasFiles } from "./lib/files";
   import { onshortcut } from "./lib/shortcuts";
-  import { call } from "./lib/services";
-  import { isWindows } from "./lib/platform";
-  import { load, save } from "./lib/storage";
+  import { backend, call } from "./lib/services";
+  import { isMac } from "./lib/platform";
+  import { MS, sidebar } from "./lib/sidebar.svelte";
+  import { EASE, split } from "./lib/split.svelte";
   import { updates } from "./lib/updates.svelte";
   import CallPill from "./components/call/CallPill.svelte";
   import Carried from "./components/Carried.svelte";
   import Dialogs from "./components/dialogs/Dialogs.svelte";
   import Panes from "./components/Panes.svelte";
   import SettingsPage from "./components/settings/SettingsPage.svelte";
-  import Resizer from "./components/sidebar/Resizer.svelte";
+  import Edge from "./components/sidebar/Edge.svelte";
   import Sidebar from "./components/sidebar/Sidebar.svelte";
   import Button from "./components/ui/Button.svelte";
   import ContextMenu from "./components/ui/ContextMenu.svelte";
@@ -22,18 +23,7 @@
   import Tooltip from "./components/ui/Tooltip.svelte";
   import Setup from "./components/setup/Setup.svelte";
 
-  const MIN = 180;
-  const SLIM = 70;
-  const SNAP = 110;
-
-  let windowWidth = $state(innerWidth);
-  let width = $state(load("sidebar-width", MIN));
-  let collapsed = $state(load("sidebar-slim", false));
   let pillWidth = $state(0);
-
-  const tiny = $derived(windowWidth <= 450);
-  const slim = $derived(collapsed || tiny);
-  const shownWidth = $derived(slim ? SLIM : Math.min(width, windowWidth / 2));
 
   const loaded = $derived(!!app.snapshot);
   $effect(() => {
@@ -43,10 +33,16 @@
     if (loaded) void updates.start();
   });
 
-  // Search needs the full sidebar, so a narrow one opens over the chat.
+  // Once there is room for it again, it doesn't lie over the chat. And what is dragged out of it
+  // goes where it lies.
   $effect(() => {
-    if (!slim) app.drawer = false;
-    else if (app.wantsSearch) app.drawer = true;
+    if (!sidebar.hidden || split.drag) sidebar.close();
+  });
+
+  // A Mac's window has its buttons on the sidebar. Without that, they would be on the chat.
+  const covered = $derived(!!app.me && !app.me.removed && !sidebar.shown);
+  $effect(() => {
+    if (isMac) void backend.showButtons(!covered);
   });
 
   /** Whether someone new is here. The app then appears around the picture they set up. */
@@ -57,24 +53,17 @@
   const arrive = (node: Element) =>
     fade(node, fresh ? { delay: 450, duration: 500 } : { duration: 0 });
 
-  function resize(next: number, done: boolean) {
-    collapsed = next < SNAP;
-    if (!collapsed) width = Math.round(Math.min(Math.max(next, MIN), windowWidth / 2));
-    if (done) {
-      save("sidebar-slim", collapsed);
-      save("sidebar-width", width);
-    }
-  }
-
   function onkeydown(e: KeyboardEvent) {
     onshortcut(e);
-    if (e.key === "Escape" && !e.defaultPrevented && !app.dialog) app.drawer = false;
+    if (e.key !== "Escape" || e.defaultPrevented || app.dialog || !sidebar.over) return;
+    e.preventDefault();
+    sidebar.close();
   }
 </script>
 
 <!-- A web view would open files that are dropped on it, in place of the app. -->
 <svelte:window
-  bind:innerWidth={windowWidth}
+  bind:innerWidth={sidebar.room}
   {onkeydown}
   onfocus={() => app.seen()}
   ondragover={(e) => hasFiles(e.dataTransfer) && e.preventDefault()}
@@ -110,34 +99,41 @@
   <!-- Above everything, but ends where the buttons begin. See main.go for the Mac. -->
   <div class="drag absolute inset-x-0 top-0 z-10 h-4.5 short:h-3"></div>
   <div class="flex h-full" in:arrive>
-    {#if slim && app.drawer}
+    {#if sidebar.over}
       <button
         type="button"
-        class="fixed inset-0 z-20 cursor-default bg-black/30"
+        class="fixed inset-0 z-20 animate-appear cursor-default bg-black/30"
         aria-label="Close sidebar"
         tabindex="-1"
-        onclick={() => (app.drawer = false)}
+        onclick={() => sidebar.close()}
       ></button>
-      <aside
-        aria-label="Sidebar"
-        class="floating fixed top-(--bar) bottom-0 left-0 z-20 w-60 animate-appear pr-2"
-      >
-        <Sidebar />
-      </aside>
     {/if}
+    <!-- The room that the sidebar takes from the chat. -->
+    <div
+      class="shrink-0"
+      style:width="{sidebar.hidden ? 0 : sidebar.width}px"
+      style:transition={sidebar.sliding ? `width ${MS}ms ${EASE}` : "none"}
+    ></div>
     <aside
       aria-label="Sidebar"
-      class="relative h-full shrink-0"
-      style:width="{shownWidth}px"
-      inert={slim && app.drawer}
+      class="fixed top-(--bar) bottom-0 left-0 pr-2 {sidebar.floats
+        ? 'drawer z-20'
+        : ''} {sidebar.shown ? '' : 'invisible -translate-x-full'}"
+      style:width="calc({sidebar.width}px + 0.5rem)"
+      style:transition="translate {MS}ms {EASE}, visibility 0s {sidebar.shown
+        ? 0
+        : MS}ms{sidebar.floats ? '' : ', background-color 150ms, box-shadow 150ms'}"
+      inert={!sidebar.shown}
     >
-      <Sidebar {slim} />
+      <Sidebar />
     </aside>
-    <Resizer {slim} width={shownWidth} disabled={tiny} onresize={resize} />
+    <Edge />
 
     <!-- The header in the top right leaves room for the call's pill. -->
     <main
-      class="@container relative mr-2 mb-2 flex min-w-0 flex-1 flex-col {isWindows ? '' : 'mt-2.5'}"
+      class="@container relative mt-(--lead) mr-2 mb-2 flex min-w-0 flex-1 flex-col {sidebar.shown
+        ? ''
+        : 'nub'}"
       style:--pill={call.status !== "idle" ? `${pillWidth + 8}px` : undefined}
     >
       {#if app.tab === "settings"}

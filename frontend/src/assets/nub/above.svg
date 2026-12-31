@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <linearGradient id="g" gradientUnits="userSpaceOnUse" x2="0" y2="100%">
+    <stop stop-color="#fff" stop-opacity=".07"/>
+    <stop offset="1" stop-color="#fff" stop-opacity=".054"/>
+  </linearGradient>
+  <rect width="100%" height="200%" rx="18" fill="url(#g)"/>
+  <rect x=".5" y=".5" height="200%" rx="17.5" style="width:calc(100% - 1px)" fill="none" stroke="#fff" stroke-opacity=".08"/>
+</svg>

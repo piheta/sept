@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { app, mentionsOf, type Tab } from "../../lib/app.svelte";
+  import { app, type Tab } from "../../lib/app.svelte";
   import type { IconName } from "../../lib/icons";
-  import { tip } from "../../lib/overlay.svelte";
-  import { unreadOf } from "../../lib/lists";
   import { isMac, isWindows } from "../../lib/platform";
   import { reason } from "../../lib/reason";
   import { backend } from "../../lib/services";
@@ -13,10 +11,7 @@
   import SearchResults from "./SearchResults.svelte";
   import ServerList from "./ServerList.svelte";
   import SettingsList from "./SettingsList.svelte";
-  import SlimList from "./SlimList.svelte";
   import UpdateButton from "./UpdateButton.svelte";
-
-  let { slim = false }: { slim?: boolean } = $props();
 
   const tabs: { id: Tab; icon: IconName; label: string }[] = [
     { id: "people", icon: "users", label: "People" },
@@ -74,107 +69,76 @@
   }
 
   const listing = $derived(
-    !slim && app.query.trim()
-      ? "Search results"
-      : slim && app.tab === "settings"
-        ? "Servers"
-        : tabs.find((t) => t.id === app.tab)?.label,
+    app.query.trim() ? "Search results" : tabs.find((t) => t.id === app.tab)?.label,
   );
-  const mentioned = $derived(app.servers.some((s) => mentionsOf(s)));
-  const written = $derived(app.chats.some((c) => c.request || unreadOf(c)));
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="flex h-full flex-col" {onkeydown}>
-  <!-- The window buttons of a Mac reach down to 40px. On Windows they have a row of their own. -->
+  <!-- The window buttons of a Mac reach down to 40px. On Windows there is a title bar above. -->
   <div class="drag relative shrink-0 {isMac ? 'h-8.5' : isWindows ? '' : 'h-5'}">
-    {#if isMac && !slim}
+    {#if isMac}
       <!-- Beside the window buttons, which end 65px in and are centred 19px down. -->
       <Wordmark class="absolute top-0 left-19 h-9.5" />
     {/if}
   </div>
 
   <div
-    class="drag ml-2 flex shrink-0 items-center justify-center {slim
-      ? 'flex-col'
-      : 'mt-1 gap-1 rounded-lg bg-black/16 p-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]'}"
-    data-tip-side={slim ? "right" : undefined}
+    class="drag mt-1 ml-2 flex shrink-0 items-center justify-center gap-1 rounded-lg bg-black/16 p-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]"
   >
     {#each tabs as { id, icon, label } (id)}
-      {#if !slim || id !== "settings"}
-        {const on = $derived(app.tab === id)}
-        <button
-          type="button"
-          aria-label={label}
-          aria-pressed={on}
-          class="no-drag relative flex w-full items-center justify-center rounded-md transition-opacity short:h-9 {slim
-            ? 'h-12'
-            : 'h-10'} {on ? 'bg-white/12 shadow-[var(--edge)]' : 'opacity-65 hover:opacity-100'}"
-          onclick={() => app.showTab(id)}
-        >
-          <Icon name={icon} size="1.5em" />
-          {#if ((id === "servers" && mentioned) || (id === "people" && written)) && !on}
-            <span class="absolute top-2.5 left-[calc(50%+0.6rem)] size-1.5 rounded-full bg-bad"
-            ></span>
-          {/if}
-        </button>
-      {/if}
-    {/each}
-    {#if slim}
+      {const on = $derived(app.tab === id)}
       <button
         type="button"
-        aria-label="Search"
-        class="no-drag flex h-12 w-full items-center justify-center rounded-md opacity-65 transition-opacity hover:opacity-100 short:h-9"
-        {@attach tip("Search and settings", "mod+k")}
-        onclick={() => app.search()}
+        aria-label={label}
+        aria-pressed={on}
+        class="no-drag relative flex h-10 w-full items-center justify-center rounded-md transition-opacity short:h-9 {on
+          ? 'bg-white/12 shadow-[var(--edge)]'
+          : 'opacity-65 hover:opacity-100'}"
+        onclick={() => app.showTab(id)}
       >
-        <Icon name="search" size="1.5em" />
+        <Icon name={icon} size="1.5em" />
+        {#if ((id === "servers" && app.mentioned) || (id === "people" && app.written)) && !on}
+          <span class="absolute top-2.5 left-[calc(50%+0.6rem)] size-1.5 rounded-full bg-bad"
+          ></span>
+        {/if}
       </button>
-    {/if}
+    {/each}
   </div>
 
-  {#if !slim}
-    <form class="field relative mt-1.5 mb-2 ml-2 flex h-8 shrink-0 items-center" onsubmit={submit}>
-      <Icon name="search" class="absolute left-2 text-gray-400" />
-      <input
-        data-row
-        class="h-full w-full min-w-0 bg-transparent pr-7 pl-8 text-[0.9rem]"
-        placeholder="Search"
-        aria-label="Search"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        bind:value={app.query}
-        oninput={() => (joinError = "")}
-        onkeydown={onescape}
-        {@attach (input) => {
-          if (!app.wantsSearch) return;
-          app.wantsSearch = false;
-          input.focus();
-          input.select();
-        }}
+  <form class="field relative mt-1.5 mb-2 ml-2 flex h-8 shrink-0 items-center" onsubmit={submit}>
+    <Icon name="search" class="absolute left-2 text-gray-400" />
+    <input
+      data-row
+      class="h-full w-full min-w-0 bg-transparent pr-7 pl-8 text-[0.9rem]"
+      placeholder="Search"
+      aria-label="Search"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      bind:value={app.query}
+      oninput={() => (joinError = "")}
+      onkeydown={onescape}
+      {@attach (input) => {
+        if (!app.wantsSearch) return;
+        app.wantsSearch = false;
+        input.focus();
+        input.select();
+      }}
+    />
+    {#if app.query}
+      <IconButton
+        icon="x"
+        label="Clear search"
+        size="xs"
+        class="absolute right-1.5"
+        onclick={() => (app.query = "")}
       />
-      {#if app.query}
-        <IconButton
-          icon="x"
-          label="Clear search"
-          size="xs"
-          class="absolute right-1.5"
-          onclick={() => (app.query = "")}
-        />
-      {/if}
-    </form>
-  {/if}
+    {/if}
+  </form>
 
-  <nav
-    bind:this={body}
-    class="scroll-hidden min-h-0 flex-1 overflow-y-auto"
-    aria-label={listing}
-    data-tip-side={slim ? "right" : undefined}
-  >
-    {#if slim}
-      <SlimList people={app.tab === "people"} />
-    {:else if invite}
+  <nav bind:this={body} class="scroll-hidden min-h-0 flex-1 overflow-y-auto" aria-label={listing}>
+    {#if invite}
       <p class="ml-3">Join a server</p>
       {#if joinError}
         <p class="mt-1 ml-4 text-sm text-bad" role="alert">{joinError}</p>
@@ -194,5 +158,5 @@
     {/if}
   </nav>
 
-  <UpdateButton {slim} />
+  <UpdateButton />
 </div>

@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <rect x=".5" y=".5" height="200%" rx="18.5" style="width:calc(100% - 1px)" fill="none" stroke="#fff" stroke-opacity=".3"/>
+</svg>

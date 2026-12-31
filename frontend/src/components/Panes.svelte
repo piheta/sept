@@ -152,10 +152,12 @@
       {const box = $derived(boxes[at] ?? boxes[0])}
       {#if pane}
         <!-- Of two, the one the sidebar opens things in has a light line around it. That goes
-             around the panel alone, not a chat's composer below it. -->
+             around the panel alone, not a chat's composer below it. `main.nub` in app.css bends
+             the left one around the nub. -->
         <div
           aria-hidden="true"
-          class="pointer-events-none absolute top-0 rounded-panel ring-1 ring-white/30 {two &&
+          data-left={at === 0 ? "" : undefined}
+          class="side pointer-events-none absolute top-0 rounded-panel ring-1 ring-white/30 {two &&
           pane === app.pane
             ? 'opacity-100'
             : 'opacity-0'}"
@@ -172,6 +174,7 @@
         style:width="{box.width}px"
         style:transition={slide}
         data-pane={pane?.id ?? "preview"}
+        data-left={at === 0 ? "" : undefined}
         onpointerdowncapture={() => pane && app.focus(pane)}
         onfocusin={() => pane && app.focus(pane)}
         transition:grow={{ edge: at === 0 ? "left" : "right" }}

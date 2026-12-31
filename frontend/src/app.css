@@ -52,6 +52,10 @@
   :root {
     /* How high our own title bar is, where there is one. */
     --bar: 0px;
+    /* The room above the panels. Our title bar is that room, where there is one. */
+    --lead: 0.625rem;
+    /* Where the nub of a hidden sidebar begins, below the title bar: 64px high, in the middle. */
+    --nub: calc(50vh - var(--bar) / 2 - 32px);
     /* A hairline around a surface, lit a little more at the top. */
     --edge: inset 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.06);
     /* The same, brighter, for what floats: glass catches more light. */
@@ -77,6 +81,18 @@
 
   html.windows:not(:fullscreen) {
     --bar: 2rem;
+  }
+
+  html.windows {
+    --lead: 0px;
+  }
+
+  /* On whole pixels of the screen, also where it shows five for four. Otherwise the rows that
+     `main.nub` draws leave a line between them. */
+  @supports (top: round(down, 1px, 4px)) {
+    :root {
+      --nub: round(down, 50vh - var(--bar) / 2 - 32px, 4px);
+    }
   }
 
   body,
@@ -175,6 +191,36 @@
   box-shadow: var(--edge), var(--float);
 }
 
+/* While the sidebar is hidden, a nub at the window's edge brings it back (Edge.svelte). It is a
+   bulge in the outline of the panel there, at `--nub`. So that panel's fill and hairline are
+   drawn again, in three rows: above the nub, beside it and below. The pictures go by `surface`,
+   and a corner takes 20px. */
+main.nub > .surface,
+main.nub [data-left] .surface {
+  --row: calc(var(--nub) - var(--lead));
+  background:
+    url("./assets/nub/above.svg") 0 0 / 100% min(var(--row), 100% - 84px) no-repeat,
+    url("./assets/nub/beside.svg") 0 min(var(--row), 100% - 20px) / 100% 64px no-repeat,
+    url("./assets/nub/below.svg") 0 100% / 100% max(100% - var(--row) - 64px, 20px) no-repeat;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    var(--float);
+}
+
+/* So is the line around the side in use, which goes a pixel outside of the panel. */
+main.nub .side[data-left] {
+  --row: calc(var(--nub) - var(--lead) + 1px);
+  box-sizing: content-box;
+  margin: -1px 0 -1px -1px;
+  padding: 0 1px;
+  border-radius: calc(var(--radius-panel) + 1px);
+  background:
+    url("./assets/nub/line-above.svg") 0 0 / 100% min(var(--row), 100% - 85px) no-repeat,
+    url("./assets/nub/line-beside.svg") 0 min(var(--row), 100% - 21px) / 100% 64px no-repeat,
+    url("./assets/nub/line-below.svg") 0 100% / 100% max(100% - var(--row) - 64px, 21px) no-repeat;
+  box-shadow: none;
+}
+
 /* A card within a panel: a file, a request, a call's tile. */
 @utility card {
   border-radius: var(--radius-lg);
@@ -187,6 +233,15 @@
   background: var(--color-raised);
   box-shadow: var(--lit), var(--float);
   backdrop-filter: blur(28px) saturate(1.6);
+}
+
+/* The sidebar over a chat. It covers too much text to let any of that through. */
+@utility drawer {
+  border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
+  background-color: rgb(39 43 53);
+  box-shadow:
+    var(--lit),
+    0 0 40px rgb(0 0 0 / 0.45);
 }
 
 /* A composer, dialog or search input: the wrapper shows focus, not the input.

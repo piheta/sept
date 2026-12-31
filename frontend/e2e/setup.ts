@@ -285,6 +285,63 @@ test("twelve words show that it's still them, once someone lost their device", a
   await expect(bob.page.getByText("back again")).toBeVisible();
 });
 
+test("the sidebar can go, and a nub at the edge of the window brings it back", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  const { page } = ann;
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  const left = async () => (await page.getByRole("main").boundingBox())?.x;
+  const wide = await left();
+  await page.mouse.move(600, 300);
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(sidebar).toBeHidden();
+  await expect.poll(left).toBeLessThan(10);
+
+  // The pointer alone brings nothing out. A search does, over the chat, until something is chosen.
+  await page.mouse.move(4, 200);
+  await page.waitForTimeout(500);
+  await expect(sidebar).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(ann.page.getByRole("textbox", { name: "Search" })).toBeFocused();
+  await ann.channel("general").click();
+  await expect(sidebar).toBeHidden();
+  await expect(page.getByRole("heading", { name: "general" })).toBeVisible();
+  expect(await left()).toBeLessThan(10);
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(ann.button("Keep sidebar")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toBeHidden();
+
+  // It says so if something waits there, and stays away until someone wants it back.
+  await ann.button("Den's page").click();
+  await write(bob, "@Ann soup is ready");
+  await expect(ann.button("Show sidebar, 1 unread message")).toHaveText("1");
+  await page.reload();
+  await ann.button(/^Show sidebar/).click();
+  await expect(sidebar).toBeVisible();
+  await expect.poll(left).toBe(wide);
+
+  // The grip can also be dragged, and the nub pulls the sidebar out as far as it goes.
+  const pull = async (name: string | RegExp, by: number) => {
+    const box = (await ann.button(name).last().boundingBox())!;
+    await page.mouse.move(box.x + 4, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 4 + by, box.y + 20, { steps: 5 });
+    await page.mouse.up();
+  };
+  await pull("Hide sidebar", 60);
+  await expect.poll(left).toBe(wide! + 60);
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(sidebar).toBeHidden();
+  await pull(/^Show sidebar/, 60);
+  await expect(sidebar).toBeHidden();
+  await pull(/^Show sidebar/, 300);
+  await expect(sidebar).toBeVisible();
+  await expect.poll(left).toBe(308);
+});
+
 test("a server's page shows everyone what the others put there", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

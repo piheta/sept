@@ -1,6 +1,7 @@
 import { app } from "./app.svelte";
 import { unreadIn } from "./muted.svelte";
 import { matches } from "./platform";
+import { sidebar } from "./sidebar.svelte";
 
 interface Shortcut {
   keys: string;
@@ -36,8 +37,12 @@ export const shortcuts: Shortcut[] = [
   {
     keys: "mod+shift+u",
     label: "Show or hide people",
-    run: () => app.showTab(app.tab === "people" ? "servers" : "people"),
+    run: () => {
+      app.showTab(app.tab === "people" ? "servers" : "people");
+      sidebar.open();
+    },
   },
+  { keys: "mod+s", label: "Show or hide the sidebar", run: () => sidebar.toggle() },
   { keys: "mod+,", label: "Settings", run: () => app.openSettings() },
 ];
 

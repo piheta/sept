@@ -422,6 +422,8 @@ export interface Backend {
   setUnread(count: number): Promise<void>;
   keepRunning(on: boolean): Promise<void>;
   startAtLogin(on: boolean): Promise<void>;
+  /** Shows or hides the three buttons in the top left of a Mac's window. */
+  showButtons(on: boolean): Promise<void>;
 
   /** Says that the page is up. After an update, that shows that the new version works. */
   pageShown(): Promise<UpdateStatus>;

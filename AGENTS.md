@@ -42,6 +42,14 @@ released, and what to keep in mind while doing it.
   What a server has besides its channels is on its page. The house beside its name opens that,
   and so does its picture above a chat. A click on the name only folds the channels.
 
+  The sidebar is there or it isn't, and there is no small one (`lib/sidebar.svelte.ts`). A click on
+  the grip at its edge hides it, and so does pulling it narrow. While it's hidden, the outline of
+  the panel beside it has a nub, to click or to pull the sidebar out by (`Edge.svelte`, and
+  `main.nub` in `app.css`, which draws that panel again around it). It never comes out because the
+  pointer is near. A search brings it out over the chat, until something is chosen, and the grip
+  keeps it then. The buttons of a Mac's window are on the sidebar, so they go with it
+  (`ShowButtons`).
+
   Fields for a day, a time or one of a few things are our own (`DayField`, `TimeField` and
   `Choice`). Those of the system look different everywhere.
 

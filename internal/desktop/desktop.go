@@ -71,6 +71,7 @@ type Desktop struct {
 	mu     sync.Mutex
 	tray   *application.SystemTray // while Sept keeps running when the window closes
 	closed time.Time               // since when the window is, or zero
+	bare   bool                    // a Mac's window goes without its buttons
 	unread int
 }
 
@@ -141,6 +142,13 @@ func (d *Desktop) Attach(window *application.WebviewWindow) {
 			_ = d.notes.RemoveAllDeliveredNotifications()
 		}
 	})
+	if runtime.GOOS == "darwin" {
+		for _, change := range []events.WindowEventType{events.Mac.WindowWillEnterFullScreen, events.Mac.WindowDidExitFullScreen} {
+			window.OnWindowEvent(change, func(*application.WindowEvent) {
+				d.placeButtons(change == events.Mac.WindowWillEnterFullScreen)
+			})
+		}
+	}
 	if d.keeps() {
 		d.addTray()
 	}
@@ -170,6 +178,31 @@ func (d *Desktop) Closed() time.Duration {
 		return 0
 	}
 	return time.Since(d.closed)
+}
+
+// ShowButtons shows or hides the three in the top left of a Mac's window. They are on the sidebar,
+// and would be on top of a chat without it. The keys for them work anyway.
+func (d *Desktop) ShowButtons(on bool) {
+	if runtime.GOOS != "darwin" || d.window == nil {
+		return
+	}
+	d.mu.Lock()
+	d.bare = !on
+	d.mu.Unlock()
+	d.placeButtons(d.window.IsFullscreen())
+}
+
+// placeButtons leaves them alone in full screen, where macOS only shows them with its menu bar.
+func (d *Desktop) placeButtons(fullscreen bool) {
+	d.mu.Lock()
+	state := application.ButtonEnabled
+	if d.bare && !fullscreen {
+		state = application.ButtonHidden
+	}
+	d.mu.Unlock()
+	d.window.SetCloseButtonState(state)
+	d.window.SetMinimiseButtonState(state)
+	d.window.SetMaximiseButtonState(state)
 }
 
 // Show brings the window to the front, also when it is closed.

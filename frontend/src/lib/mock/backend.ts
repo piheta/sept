@@ -560,6 +560,7 @@ export const backend: Backend = {
   async startAtLogin(on) {
     desktop.atLogin = on;
   },
+  async showButtons() {},
   async pageShown() {
     return { ...update };
   },

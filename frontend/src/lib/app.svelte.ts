@@ -1,6 +1,6 @@
 import { reason } from "./reason";
 import { Chat } from "./chat.svelte";
-import { inWords } from "./lists";
+import { inWords, unreadOf } from "./lists";
 import { LiveScreens, screensOf } from "./live";
 import { desktop } from "./desktop.svelte";
 import { plain } from "./markdown";
@@ -10,6 +10,7 @@ import { can, canWrite, type Right } from "./roles";
 import { backend, call } from "./services";
 import { play, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
+import { sidebar } from "./sidebar.svelte";
 import { load, save } from "./storage";
 import type {
   CallStatus,
@@ -155,8 +156,6 @@ class App {
   query = $state("");
   /** Set to move the focus to the search field, which then clears it. */
   wantsSearch = $state(false);
-  /** In a narrow window: whether the full sidebar covers the chat. */
-  drawer = $state(false);
   soundsOn = $state(load("sounds", true));
 
   #typing = $state<Record<string, number>>({});
@@ -174,6 +173,14 @@ class App {
   servers = $derived(serversInOrder(this.#all.filter((s) => !s.peer)));
   /** Private chats, the latest first. */
   chats = $derived(this.#all.filter((s) => s.peer).sort((a, b) => b.latest - a.latest));
+  /** Whether someone mentioned us, or wrote to us in private, and we haven't read it. */
+  mentioned = $derived(this.servers.some((s) => mentionsOf(s)));
+  written = $derived(this.chats.some((c) => c.request || unreadOf(c)));
+  /** How many of those there are. A request to chat counts as one. */
+  waiting = $derived(
+    this.servers.reduce((n, s) => n + mentionsOf(s), 0) +
+      this.chats.reduce((n, c) => n + (unreadOf(c) || (c.request ? 1 : 0)), 0),
+  );
   me = $derived(this.snapshot?.me ?? null);
   /** What is open in the active pane: a server, or a private chat. */
   server = $derived(this.pane.server);
@@ -537,17 +544,18 @@ class App {
 
   openSettings(section = this.section) {
     this.section = section;
-    this.drawer = false;
+    sidebar.close();
     this.showTab("settings");
   }
 
   search() {
+    sidebar.open();
     this.wantsSearch = true;
   }
 
   /** Leaves the settings for the list where `tab` is, if given. */
   #showChannels(tab: Tab | "" = "") {
-    this.drawer = false;
+    sidebar.close();
     if (tab && this.tab !== tab) this.showTab(tab);
     else if (this.tab === "settings") this.showTab("servers");
   }
