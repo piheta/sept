@@ -854,6 +854,10 @@ func (n *Node) rtc(s *session, d proto.RTC) error {
 		return peer.Answer(d.SDP)
 	}
 	answer, err := peer.Offer(d.SDP)
+	if errors.Is(err, sfu.ErrOfferTooLarge) {
+		s.kick(err)
+		return err
+	}
 	if err != nil {
 		s.send(proto.TFailed, proto.CallFailed{Reason: "the node could not read our media offer"})
 		return err

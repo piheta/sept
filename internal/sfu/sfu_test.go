@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -504,6 +505,59 @@ func TestJoinOnBadLine(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("the node took %v to try three times", took)
 	}
+}
+
+// An app can use all of its shares, and no offer may have much more than that.
+func TestOfferTooLarge(t *testing.T) {
+	call := newSFU(t).NewCall()
+	offer := func(sections int) string {
+		pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pc.Close()
+		for range sections {
+			if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio); err != nil {
+				t.Fatal(err)
+			}
+		}
+		offer, err := pc.CreateOffer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return offer.SDP
+	}
+	all := offer(2*MaxShares - 1)
+	for what, c := range map[string]struct {
+		offers []string
+		want   error
+	}{
+		"all shares":        {[]string{all}, nil},
+		"all shares, again": {[]string{all, all, all}, nil},
+		"many sections":     {[]string{offer(maxSections + 1)}, ErrOfferTooLarge},
+		"long":              {[]string{all + strings.Repeat("a=x\r\n", maxOffer/5)}, ErrOfferTooLarge},
+		"too many together": {[]string{all, renamed(all)}, ErrOfferTooLarge},
+	} {
+		peer, err := call.Join(func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sdp := range c.offers {
+			_, err = peer.Offer(sdp)
+		}
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", what, err, c.want)
+		}
+		peer.Close()
+	}
+}
+
+// renamed gives the sections of an offer other names, so that they count as new ones.
+func renamed(sdp string) string {
+	sdp = strings.ReplaceAll(sdp, "a=mid:", "a=mid:n")
+	return regexp.MustCompile(`a=group:BUNDLE.*`).ReplaceAllStringFunc(sdp, func(group string) string {
+		return strings.ReplaceAll(group, " ", " n")
+	})
 }
 
 // Microphones reach everyone, so nothing else may pass for one.

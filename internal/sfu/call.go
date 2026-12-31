@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,16 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9{}_-]{1,64}$`)
 
 // MaxShares limits how many microphones, screens and cameras one participant can send.
 const MaxShares = 8
+
+// What someone's offer may have. Each share takes a section for its picture and one for its sound.
+// An app that uses all of its shares needs 15, in 25 KB, and uses them again for the next ones.
+const (
+	maxSections = 3 * MaxShares
+	maxOffer    = 128 << 10
+)
+
+// ErrOfferTooLarge means that an offer has more in it than any app needs.
+var ErrOfferTooLarge = errors.New("offer too large")
 
 // Call is a set of peers who can receive each other's streams.
 type Call struct {
@@ -221,8 +232,15 @@ func (p *Peer) Watch(ids []string) {
 
 // Offer handles SDP for what the peer sends, and returns the answer.
 func (p *Peer) Offer(sdp string) (string, error) {
+	if len(sdp) > maxOffer || strings.Count(sdp, "\nm=") > maxSections {
+		return "", ErrOfferTooLarge
+	}
 	if err := p.pub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
 		return "", err
+	}
+	// Those of earlier offers count as well.
+	if len(p.pub.GetTransceivers()) > maxSections {
+		return "", ErrOfferTooLarge
 	}
 	answer, err := p.pub.CreateAnswer(nil)
 	if err != nil {

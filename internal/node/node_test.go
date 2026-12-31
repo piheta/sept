@@ -738,8 +738,8 @@ func TestFlood(t *testing.T) {
 	t.Logf("Bob got %d of Mallory's messages", got)
 }
 
-// Everyone can have one camera on at a time.
-func TestCamera(t *testing.T) {
+func startWithCalls(t *testing.T) string {
+	t.Helper()
 	free, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -751,6 +751,29 @@ func TestCamera(t *testing.T) {
 	}
 	t.Cleanup(func() { media.Close() })
 	_, addr := start(t, Config{SFU: media})
+	return addr
+}
+
+func TestOfferTooLarge(t *testing.T) {
+	alice := connect(t, startWithCalls(t), newIdentity(t), "")
+	alice.join("room")
+	alice.send(proto.TCallJoin, proto.CallJoin{Room: "room", Call: "lounge"})
+	next[proto.Calls](alice, proto.TCalls)
+	alice.send(proto.TRTC, proto.RTC{Target: proto.TargetPub, SDP: "nonsense"})
+	next[proto.CallFailed](alice, proto.TFailed) // which leaves her connected
+	alice.send(proto.TRTC, proto.RTC{Target: proto.TargetPub, SDP: strings.Repeat("x", proto.MaxFrame/2)})
+	for {
+		if f, err := alice.read(); err != nil {
+			break
+		} else if f.Type == proto.TFailed {
+			t.Fatal("the node kept someone with an offer that is too large")
+		}
+	}
+}
+
+// Everyone can have one camera on at a time.
+func TestCamera(t *testing.T) {
+	addr := startWithCalls(t)
 	alice := connect(t, addr, newIdentity(t), "")
 	alice.join("room")
 	alice.send(proto.TCallJoin, proto.CallJoin{Room: "room", Call: "lounge"})
@@ -780,17 +803,7 @@ func TestCamera(t *testing.T) {
 
 // A member who asks gets the newest picture of a screen, and nobody else hears anything of that.
 func TestStills(t *testing.T) {
-	free, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	free.Close()
-	media, err := sfu.New(sfu.Config{Port: free.LocalAddr().(*net.UDPAddr).Port})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { media.Close() })
-	_, addr := start(t, Config{SFU: media})
+	addr := startWithCalls(t)
 	alice := connect(t, addr, newIdentity(t), "")
 	bob := connect(t, addr, newIdentity(t), "")
 	eve := connect(t, addr, newIdentity(t), "")
