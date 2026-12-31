@@ -417,6 +417,19 @@ export class Person {
     return this.page.evaluate(() => window.contexts.filter((c) => c.state === "running").length);
   }
 
+  /** The speakers that voices above 100% come from. */
+  playsOn(): Promise<string> {
+    return this.page.evaluate(async () => {
+      const speakers = await navigator.mediaDevices.enumerateDevices();
+      const on = window.contexts.filter((c) => c.state === "running");
+      const names = on.map((c) => {
+        const { sinkId } = c as AudioContext & { sinkId: string };
+        return sinkId ? speakers.find((d) => d.deviceId === sinkId)?.label : "System default";
+      });
+      return names.join();
+    });
+  }
+
   /** Whether each microphone that was opened since the start is still on. */
   microphones(): Promise<boolean[]> {
     return this.page.evaluate(() => window.microphones.map((m) => m.readyState === "live"));

@@ -670,6 +670,24 @@ test("a headset is used as soon as it's there, unless another microphone is chos
   expect(await ann.microphones()).toHaveLength(4);
 });
 
+test("a voice plays on the chosen speakers, however loud it is", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await bob.tile("Ann").click({ button: "right" });
+  await bob.page.getByRole("slider").fill("150");
+  await bob.page.keyboard.press("Escape");
+  await expect.poll(() => bob.playsOn()).toBe("System default");
+
+  await bob.button("Settings").first().click();
+  await bob.button("Voice and video").first().click();
+  for (const speakers of ["Fake Audio Output 1", "Fake Audio Output 2", "System default"]) {
+    await bob.choose("Speakers", speakers);
+    await expect.poll(() => bob.playsOn()).toBe(speakers);
+  }
+});
+
 test("someone who is removed is out of the call, and the others go on", async ({ world }) => {
   const people = [
     await world.person("Ann"),

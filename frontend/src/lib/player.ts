@@ -25,6 +25,9 @@ const QUIET = 60_000;
 /** How softly volumes change, in seconds. */
 const FADE = 0.03;
 
+// Not in TypeScript's DOM library yet.
+type Context = AudioContext & { setSinkId?(output: string): Promise<void> };
+
 /** Plays one remote audio track, with volume up to 200%. */
 export class Player {
   #receiver: RTCRtpReceiver;
@@ -35,14 +38,14 @@ export class Player {
   #seen = { at: 0, samples: 0, packets: 0 };
   #element = new Audio();
   #stream: MediaStream;
-  #context: AudioContext;
+  #context: Context;
   #tap: { source: MediaStreamAudioSourceNode; gain: GainNode; meter: AnalyserNode } | null = null;
   #output: string;
   #volume = 1;
   #silent = false;
   #settled = false;
 
-  constructor(receiver: RTCRtpReceiver, context: AudioContext, output: string) {
+  constructor(receiver: RTCRtpReceiver, context: Context, output: string) {
     const { track } = receiver;
     this.#receiver = receiver;
     this.#stream = new MediaStream([track]);
@@ -141,11 +144,15 @@ export class Player {
     }
   }
 
+  /**
+   * Web Audio has to move along. On the default device, others would hear it come back as an echo:
+   * Chromium only cancels what the chosen one plays. WebKit can't move it.
+   */
   async setOutput(output: string) {
     this.#output = output;
     this.#apply();
     try {
-      await this.#element.setSinkId?.(output);
+      await Promise.all([this.#element.setSinkId?.(output), this.#context.setSinkId?.(output)]);
     } catch {
       // The device is gone: keep playing on the current one.
     }
