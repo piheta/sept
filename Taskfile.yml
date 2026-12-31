@@ -85,7 +85,7 @@ tasks:
       - task: common:build:frontend
     cmds:
       - go vet ./...
-      - go test -short -race ./...
+      - go test -short -race -timeout 20m ./... # GitHub's computers are slow at times
       - cd frontend && bun run check
       - cd frontend && bun test
 

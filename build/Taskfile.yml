@@ -13,6 +13,8 @@ tasks:
   install:frontend:deps:
     summary: Install frontend dependencies
     run: once
+    deps:
+      - task: go:mod:tidy # it looks into node_modules, and fails on Windows while that fills
     cmds:
       - task: install:frontend:deps:{{.PACKAGE_MANAGER}}
 
