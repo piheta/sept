@@ -73,8 +73,8 @@ async function blobUrl(url: string, type: string) {
   return URL.createObjectURL(new Blob([await response.arrayBuffer()], { type }));
 }
 
-const fetchFile: Backend["fetchFile"] = async (server, message, index, file) => {
-  await App.FetchFile(server, message, index);
+const fetchFile: Backend["fetchFile"] = async (server, message, index, file, wanted) => {
+  await App.FetchFile(server, message, index, wanted);
   const url = `/files/${server}/${file.id}?type=${encodeURIComponent(file.type)}`;
   if (kindOf(file) === "image") return url;
   // Not every web view can play media straight from the app's own address.

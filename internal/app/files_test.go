@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/piheta/sept/internal/client"
 	"github.com/piheta/sept/internal/store"
 )
 
@@ -46,7 +49,7 @@ func (a *testApp) fetched(server string) []byte {
 		a.t.Fatal("no message with a file", err)
 	}
 	last := messages[len(messages)-1]
-	if err := a.FetchFile(server, last.ID, 0); err != nil {
+	if err := a.FetchFile(server, last.ID, 0, true); err != nil {
 		a.t.Fatal(err)
 	}
 	data, err := os.ReadFile(a.files.path(server, last.Files[0].ID))
@@ -128,7 +131,7 @@ func TestFiles(t *testing.T) {
 		t.Errorf("status %d before fetching", got)
 	}
 	for i := range m.Files {
-		if err := bob.FetchFile(server, m.ID, i); err != nil {
+		if err := bob.FetchFile(server, m.ID, i, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,7 +239,7 @@ func TestUnfinishedFiles(t *testing.T) {
 	if _, err := alice.NewFile(server, "a", "", 5, 0, 0); err == nil || !strings.Contains(err.Error(), "connected") {
 		t.Errorf("sending while offline: %v", err)
 	}
-	if err := alice.FetchFile(server, alice.last(server).ID, 0); err != nil {
+	if err := alice.FetchFile(server, alice.last(server).ID, 0, true); err != nil {
 		t.Errorf("our own file needs the node: %v", err)
 	}
 	if err := alice.LeaveServer(server); err != nil || len(alice.kept()) != 0 {
@@ -254,7 +257,12 @@ func TestFilesFromBadNode(t *testing.T) {
 	if err := alice.Send(server, alice.general(server), "", "", []string{alice.upload(server, "a", "", []byte("hello"))}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "Bob gets the message", func() bool { return len(bob.last(server).Files) == 1 })
+	eventually(t, "Bob gets the message", func() bool { return len(bob.last(server).Files) == 1 && alice.sent(server) })
+	alice.shutdown() // or she would give it again
+	eventually(t, "Bob is alone", func() (ok bool) {
+		bob.locked(func() { ok = len(bob.people(bob.servers[server])) == 0 })
+		return ok
+	})
 
 	for _, v := range []struct{ change, want string }{
 		{`UPDATE pieces SET data = zeroblob(length(data))`, "something else"},
@@ -265,7 +273,7 @@ func TestFilesFromBadNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		db.Close()
-		if err := bob.FetchFile(server, bob.last(server).ID, 0); err == nil || !strings.Contains(err.Error(), v.want) {
+		if err := bob.FetchFile(server, bob.last(server).ID, 0, true); err == nil || !strings.Contains(err.Error(), v.want) {
 			t.Errorf("after %s: %v", v.change, err)
 		}
 	}
@@ -302,7 +310,7 @@ func TestDeletingACopiedFile(t *testing.T) {
 		photo = bob.last(server)
 		return len(photo.Files) == 1 && len(mallory.last(server).Files) == 1
 	})
-	if err := bob.FetchFile(server, photo.ID, 0); err != nil {
+	if err := bob.FetchFile(server, photo.ID, 0, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -332,6 +340,48 @@ func TestDeletingACopiedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "deleting the original still removes it", func() bool { return len(alice.kept())+len(bob.kept()) == 0 })
+}
+
+// Mallory's app makes the node drop all files of a server. Whoever has them puts them back once Carol wants
+// to see them.
+func TestLostFiles(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, carol, mallory := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol"), startApp(t, "Mallory")
+	server := den(t, n, alice, bob, carol, mallory)
+	data := randomBytes(store.PieceSize + 10)
+	alice.sendFile(server, data)
+	eventually(t, "everyone hears of it", func() bool { return len(bob.texts(server)) == 1 && len(carol.texts(server)) == 1 })
+	wiped := func() {
+		t.Helper()
+		if err := client.Leave(t.Context(), n.addr, mallory.id, server, []byte("nothing"), true); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the files are gone", func() bool { return nodePieces(t, n, `SELECT count(*) FROM pieces`) == 0 })
+	}
+	wiped()
+	if err := bob.FetchFile(server, bob.last(server).ID, 0, false); !errors.Is(err, client.ErrGone) || len(bob.kept()) > 0 {
+		t.Errorf("Bob didn't click on it, and got %v", err)
+	}
+	if got := bob.fetched(server); !bytes.Equal(got, data) { // from Alice
+		t.Errorf("Bob got %d bytes", len(got))
+	}
+	alice.shutdown()
+	wiped()
+	if got := carol.fetched(server); !bytes.Equal(got, data) { // from Bob, who looked at it
+		t.Errorf("Carol got %d bytes", len(got))
+	}
+
+	// They don't do it again and again.
+	wiped()
+	message := bob.last(server).ID
+	bob.locked(func() { bob.giveAgain(bob.servers[server], message) })
+	time.Sleep(6 * time.Second)
+	if got := nodePieces(t, n, `SELECT count(*) FROM pieces`); got > 0 {
+		t.Errorf("Bob gave %d pieces again", got)
+	}
+	if f := bob.files; f.mayGive("other", maxAgain-int64(len(data))+1) || !f.mayGive("other", maxAgain-int64(len(data))) {
+		t.Error("Bob gives too much or too little in a day")
+	}
 }
 
 func TestExtensions(t *testing.T) {

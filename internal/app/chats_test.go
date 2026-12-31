@@ -290,7 +290,7 @@ func TestNotes(t *testing.T) {
 		}
 	}
 	f := messages[1].Files[0]
-	if err := alice.FetchFile(notes, messages[1].ID, 0); err != nil {
+	if err := alice.FetchFile(notes, messages[1].ID, 0, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := alice.get(notes, f.ID, f.Type); !bytes.Equal(got.Body.Bytes(), data) {
@@ -754,7 +754,7 @@ func TestChatsFromBefore(t *testing.T) {
 		return slices.Equal(alice.chatTexts(withDave), []string{"hi Dave", "hi Alice"}) && slices.Equal(dave.chatTexts(withDave), []string{"hi Dave", "hi Alice"})
 	})
 	message := must(alice.Messages(withDave, store.ChatChannel, "", 1))(t)[0]
-	eventually(t, "Alice gets Dave's file", func() bool { return alice.FetchFile(withDave, message.ID, 0) == nil })
+	eventually(t, "Alice gets Dave's file", func() bool { return alice.FetchFile(withDave, message.ID, 0, true) == nil })
 	if got := must(os.ReadFile(alice.files.path(withDave, message.Files[0].ID)))(t); !bytes.Equal(got, picture) {
 		t.Error("the file changed")
 	}

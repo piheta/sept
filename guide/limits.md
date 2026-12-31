@@ -27,10 +27,11 @@
 - What you delete or change is out of sight at once, and gone from everyone's device a
   month later. That doesn't go for what was written with Sept 0.8 or older, nor for
   someone who changes their Sept to keep it.
-- A file nobody else opened within 30 days is only on the device it came from.
+- After 30 days, or earlier if the node is full, a file is only on the devices of whoever
+  sent or opened it. You get it from them if one of them is online when you click on it.
 - Anyone in a server can delete what its node keeps for people who are offline, if they
-  change their Sept for that. Messages come back from the other members, but files only
-  from whoever sent them.
+  change their Sept for that. Messages then come back from the other members, and files once
+  someone clicks on them. With a changed Sept, others in the server can see who does.
 - Everyone in a server sees its roles, and who has them. What someone deletes with a role
   can't be brought back.
 - The date of a message is the one that its author's device gave it. With a changed Sept,

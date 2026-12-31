@@ -106,7 +106,7 @@ func TestLink(t *testing.T) {
 			phone.state(server).Owner
 	})
 	message := must(phone.Messages(notes, store.ChatChannel, "", 1))(t)[0]
-	eventually(t, "it gets the file", func() bool { return phone.FetchFile(notes, message.ID, 0) == nil })
+	eventually(t, "it gets the file", func() bool { return phone.FetchFile(notes, message.ID, 0, true) == nil })
 	if got := phone.get(notes, message.Files[0].ID, message.Files[0].Type); !bytes.Equal(got.Body.Bytes(), list) {
 		t.Error("the file changed")
 	}

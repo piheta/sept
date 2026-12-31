@@ -94,7 +94,7 @@ forward calls. It keeps them for up to 30 days, or less if it's full. It can't r
 them, but it does see IP addresses, public keys and when people are online. It can also
 work out which devices are the same person's, and it hears who looks at the picture of
 whose screen before joining a call. If it loses its data, members restore the history from
-each other, though not the files.
+each other, and files when someone clicks on them.
 
 ## Calls
 

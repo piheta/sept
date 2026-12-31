@@ -75,6 +75,7 @@ type packet struct {
 	Whole  bool     `json:"whole,omitempty"`
 	Want   []string `json:"want,omitempty"`
 	Typing string   `json:"typing,omitempty"`
+	Lost   string   `json:"lost,omitempty"` // a message whose files the node doesn't have any more, see giveAgain
 	// Knock tells someone about a private chat, see chats.go.
 	Knock *chatKnock `json:"knock,omitempty"`
 }
@@ -790,6 +791,9 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 	}
 	if p.Typing != "" && key != a.store.Me() {
 		a.emit(EventTyping, TypingEvent{Server: s.ID, Channel: p.Typing, Key: key})
+	}
+	if p.Lost != "" {
+		a.giveAgain(s, p.Lost)
 	}
 	if p.Digest != nil {
 		err = a.compared(s, from, p)

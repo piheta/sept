@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 
@@ -36,6 +38,11 @@ const (
 	// piecesAtOnce how many pieces of each.
 	fetchesAtOnce = 3
 	piecesAtOnce  = 3
+	// lostFor is how long we wait for each piece until someone put a file back on the node, see giveAgain.
+	// maxAgain is how much we give again in a day, or anyone could keep our line busy, and use up what the
+	// node takes from us.
+	lostFor  = 10 * time.Second
+	maxAgain = 2 * store.MaxFileSize
 	// moving has the GIFs of profiles in place of those of a server. No server has
 	// an id this short.
 	moving = "moving"
@@ -49,6 +56,11 @@ type files struct {
 	mu      sync.Mutex
 	uploads map[string]*upload
 	fetches map[string]*download // by path
+	// What we gave again since when, in bytes and by path. giving is held while we do.
+	since  time.Time
+	again  int64
+	given  map[string]bool
+	giving sync.Mutex
 }
 
 type upload struct {
@@ -314,14 +326,95 @@ func (a *App) find(server, message string, n int) (f store.File, path string, er
 	return list[n], a.files.path(server, list[n].ID()), nil
 }
 
-// FetchFile returns once the nth file of a message is on this device, where
-// ServeHTTP finds it.
-func (a *App) FetchFile(server, message string, n int) error {
+// FetchFile returns once the nth file of a message is on this device, where ServeHTTP finds it. If the
+// node doesn't have it any more, it asks the other members. So everyone can know who wants to see it, and
+// that takes a click.
+func (a *App) FetchFile(server, message string, n int, ask bool) error {
 	f, path, err := a.find(server, message, n)
-	if err != nil {
-		return err
+	if err == nil {
+		err = a.fetch(server, f, path)
 	}
-	return a.fetch(server, f, path)
+	if ask && errors.Is(err, client.ErrGone) {
+		err = a.askFor(server, message, f, path)
+	}
+	return err
+}
+
+// askFor gets a file of a message once another member put it back on the node.
+func (a *App) askFor(server, message string, f store.File, path string) error {
+	a.mu.Lock()
+	s, err := a.joined(server)
+	if err != nil || !s.caughtUp || len(a.people(s)) == 0 {
+		a.mu.Unlock()
+		return client.ErrGone
+	}
+	at := s.room()
+	a.relay(s, "", packet{Lost: message})
+	a.mu.Unlock()
+	for n, since := 0, time.Now(); time.Since(since) < lostFor; { // since the last piece came
+		if here := at.conn.Has(a.ctx, at.id, f.PieceID(n)); !errors.Is(here, client.ErrGone) {
+			if n++; here != nil || n == store.Pieces(f.Size) {
+				return a.fetch(server, f, path)
+			}
+			since = time.Now()
+			continue
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-a.ctx.Done():
+			return a.ctx.Err()
+		}
+	}
+	return client.ErrGone
+}
+
+// giveAgain puts the files of a message back on the node for someone who misses them there, as far as we
+// have them. Whoever sent them does that at once, and others a little later, if it still takes them.
+// Expects a.mu.
+func (a *App) giveAgain(s *server, message string) {
+	list, author, err := a.store.Files(s.ID, message)
+	if err != nil {
+		return // a message we don't have
+	}
+	at, wait := s.room(), time.Duration(0)
+	if author != a.store.Me() {
+		wait = 2*time.Second + mathrand.N(3*time.Second)
+	}
+	for _, f := range list {
+		path := a.files.path(s.ID, f.ID())
+		if _, err := os.Stat(path); err != nil || !a.files.mayGive(path, f.Size) {
+			continue
+		}
+		a.running.Go(func() {
+			select {
+			case <-time.After(wait):
+			case <-a.ctx.Done():
+				return
+			}
+			a.files.giving.Lock()
+			defer a.files.giving.Unlock()
+			if err := a.giveFile(at, path, f); err != nil {
+				slog.Info("give file again", "server", s.Name, "error", err)
+				a.files.mu.Lock()
+				delete(a.files.given, path) // so that they can ask once more
+				a.files.mu.Unlock()
+			}
+		})
+	}
+}
+
+// mayGive tells whether we give a file again, and counts it.
+func (f *files) mayGive(path string, size int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if time.Since(f.since).Abs() > 24*time.Hour {
+		f.since, f.again, f.given = time.Now(), 0, map[string]bool{}
+	}
+	if f.given[path] || f.again+size > maxAgain {
+		return false
+	}
+	f.given[path], f.again = true, f.again+size
+	return true
 }
 
 // fetch gets a file from a server's node, unless it is at path already.
@@ -493,7 +586,7 @@ func (a *App) SaveFile(server, message string, n int) error {
 	if err != nil {
 		return err
 	}
-	if err := a.FetchFile(server, message, n); err != nil {
+	if err := a.FetchFile(server, message, n, true); err != nil {
 		return err
 	}
 	target, err := a.AskWhere(f.Name)

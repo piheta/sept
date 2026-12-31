@@ -24,6 +24,8 @@
   let unplayable = $state(false);
   let viewing = $state(false);
   let wantsPlay = $state(false);
+  /** Someone clicked on it. */
+  let wanted = false;
 
   const kind = $derived(unplayable ? "file" : kindOf(file));
   const visual = $derived(kind === "image" || kind === "video");
@@ -37,7 +39,7 @@
     done = 0;
     const stop = backend.on("file", (e) => e.id === file.id && (done = e.done));
     try {
-      const loaded = await backend.fetchFile(server, message, index, file);
+      const loaded = await backend.fetchFile(server, message, index, file, wanted);
       if (gone) URL.revokeObjectURL(loaded);
       else url = loaded;
     } catch (err) {
@@ -72,6 +74,7 @@
 
   function play() {
     wantsPlay = true;
+    wanted = true;
     void load();
   }
 </script>

@@ -384,8 +384,17 @@ export interface Backend {
   ): Promise<string>;
   /** Forgets an upload that won't be sent. */
   dropUpload(id: string): void;
-  /** Gets a message's nth file and returns an address to show it from. Revoke it after use. */
-  fetchFile(server: string, message: string, index: number, file: SharedFile): Promise<string>;
+  /**
+   * Gets a message's nth file and returns an address to show it from. Revoke it after use. If someone
+   * clicked on it, others are asked for what the node lost.
+   */
+  fetchFile(
+    server: string,
+    message: string,
+    index: number,
+    file: SharedFile,
+    wanted: boolean,
+  ): Promise<string>;
   /** Asks where to save a copy. Resolves quietly if the user cancels. */
   saveFile(server: string, message: string, index: number): Promise<void>;
   edit(server: string, id: string, text: string): Promise<void>;
