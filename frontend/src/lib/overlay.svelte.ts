@@ -11,7 +11,6 @@ export type MenuItem =
   | { type: "profile"; key: string; name: string; roles: Role[] }
   /** Someone has it or not. A click changes that, and leaves the menu open. */
   | { type: "role"; role: Role; has: () => boolean; run: () => void }
-  | { type: "note"; text: string }
   | { type: "line" };
 
 export const overlay = $state<{

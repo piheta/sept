@@ -19,7 +19,6 @@
       action("Text and code (sharpest)", "code", () => void share("text")),
       action("Balanced", "monitor", () => void share("balanced")),
       action("Games and video (smoothest)", "play", () => void share("motion")),
-      { type: "note", text: "Others see a preview before they join" },
     ];
     if (call.sharing.length) {
       items.push(
