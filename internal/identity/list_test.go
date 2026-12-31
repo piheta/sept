@@ -430,9 +430,10 @@ func TestSettle(t *testing.T) {
 		var ids []string
 		hear := func() List {
 			heard := slices.Clone(links)
-			for _, link := range links { // someone may spoil what others say
-				link.Sig = []byte("not theirs")
-				heard = append(heard, link)
+			for _, link := range links { // someone may spoil what others say, in more than one way
+				signed, words := link, link
+				signed.Sig, words.Words = []byte("not theirs"), []byte{}
+				heard = append(heard, signed, words, link)
 			}
 			r.Shuffle(len(heard), func(i, j int) { heard[i], heard[j] = heard[j], heard[i] })
 			return Settle(person, ids, heard)
@@ -487,6 +488,19 @@ func TestSettle(t *testing.T) {
 	}
 	if t.Logf("friends had different devices at first %d times", disputes); disputes == 0 {
 		t.Error("that isn't much of a test")
+	}
+}
+
+// However often something is said and named, it's quick to work out.
+func TestNamedOften(t *testing.T) {
+	desk := newDevice(0, "")
+	phone := newDevice(1, desk.Key())
+	link := desk.add(phone, 1)
+	start := time.Now()
+	list := Settle(desk.Key(), slices.Repeat([]string{link.ID(desk.Key())}, 10_000), slices.Repeat([]Link{link}, 1000))
+	expect(t, "both", list, desk, phone)
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("that took %v", took)
 	}
 }
 

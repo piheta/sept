@@ -151,8 +151,8 @@ func (s *Store) relist(tx *sql.Tx, server string, heard ...identity.List) error 
 		return err
 	}
 	var said []identity.List
-	for person, all := range links {
-		if list := identity.Settle(person, key.Links, all); len(list.Links) > 0 { // or nothing in it was true
+	for _, person := range slices.Sorted(maps.Keys(links)) { // the same for everyone, as a key can name a device for two people
+		if list := identity.Settle(person, key.Links, links[person]); len(list.Links) > 0 { // or nothing in it was true
 			said = append(said, list)
 		}
 	}

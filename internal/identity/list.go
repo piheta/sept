@@ -160,6 +160,7 @@ func Settle(person string, ids []string, links []Link) List {
 	var first []Link
 	for _, id := range ids {
 		first = append(first, known[id]...)
+		delete(known, id) // once is enough, and a key can name it thousands of times
 	}
 	// Whoever chose the ids can't name what a stranger said: it takes someone who was there once.
 	list, ever := List{Person: person}, List{Person: person}
