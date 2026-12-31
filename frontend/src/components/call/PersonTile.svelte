@@ -12,7 +12,7 @@
     small?: boolean;
     /** Whether the window can be seen. */
     awake: boolean;
-    /** Makes their camera large. */
+    /** Makes their camera large, or shows the others again. */
     onpick?: (e: MouseEvent) => void;
   };
   let { person, small = false, awake, onpick }: Props = $props();

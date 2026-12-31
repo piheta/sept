@@ -16,11 +16,12 @@
     owner: string;
     small?: boolean;
     filled?: boolean;
-    /** Makes it large. */
+    alone?: boolean;
+    /** Makes it large, or shows the others again if it's alone. */
     onpick?: (e: MouseEvent) => void;
     onfill?: () => void;
   };
-  let { id, owner, small = false, filled = false, onpick, onfill }: Props = $props();
+  let { id, owner, small = false, filled = false, alone = false, onpick, onfill }: Props = $props();
 
   const own = $derived(call.sharing.includes(id));
   const watching = $derived(call.watching.includes(id));
@@ -59,7 +60,7 @@
         muted
         aria-label={name}
         onloadeddata={() => (shown = stream)}
-        ondblclick={onfill}
+        data-screen={onfill && id}
         {@attach (node) => {
           node.srcObject = stream;
           return () => (node.srcObject = null);
@@ -76,7 +77,8 @@
       <button
         type="button"
         class="absolute inset-0 rounded-[inherit]"
-        aria-label="Make larger: {name}"
+        aria-label="{alone ? 'Show all' : 'Make larger'}: {name}"
+        data-screen={onfill && id}
         onclick={onpick}
       ></button>
     {/if}

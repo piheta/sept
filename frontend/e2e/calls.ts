@@ -270,6 +270,47 @@ test("the others close up when someone with a camera leaves", async ({ world }) 
   }
 });
 
+test("a click on what is large shows all again, and one on something small makes that large", async ({
+  world,
+}) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await ann.button("Turn on camera").click();
+  await ann.share();
+  await bob.button("Watch").click();
+  const screen = bob.page.getByLabel("Ann's screen", { exact: true });
+  const camera = bob.tile("Ann");
+  await bob.sees(screen);
+  await bob.sees(camera.locator("video"));
+
+  /** How much wider the screen is than the camera. */
+  const wider = async () =>
+    (await screen.boundingBox())!.width / (await camera.boundingBox())!.width;
+  const click = async () => {
+    const { x, y } = (await screen.boundingBox())!;
+    await bob.page.mouse.click(x + 20, y + 20);
+  };
+  await expect.poll(wider).toBeGreaterThan(2);
+  await click();
+  await expect.poll(wider).toBeCloseTo(1, 1);
+  await click();
+  await expect.poll(wider).toBeGreaterThan(2);
+  await camera.click();
+  await expect.poll(wider).toBeLessThan(0.5);
+  await camera.click();
+  await expect.poll(wider).toBeCloseTo(1, 1);
+  await expect(bob.page.getByRole("menuitem")).toHaveCount(0);
+
+  // The first click of two already moves the screen away.
+  await click();
+  await expect.poll(wider).toBeGreaterThan(2);
+  const { x, y, width, height } = (await screen.boundingBox())!;
+  await bob.page.mouse.dblclick(x + width - 5, y + height - 5);
+  await expect.poll(() => bob.page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+});
+
 test("a call comes back after the node was away", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

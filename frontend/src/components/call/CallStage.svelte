@@ -64,11 +64,10 @@
     if (app.even) return tiles.filter((t) => t.screen || showPeople);
     return tiles.filter((t) => t.screen && (t.share || !shown.length));
   });
-  const small = $derived(
-    roomy
-      ? tiles.filter((t) => !big.includes(t) && (t.screen || showPeople || !screens.length))
-      : [],
+  const others = $derived(
+    tiles.filter((t) => !big.includes(t) && (t.screen || showPeople || !screens.length)),
   );
+  const small = $derived(roomy ? others : []);
   const layout = $derived(
     arrange(
       big.length,
@@ -112,9 +111,20 @@
     if (joined) return () => call.setView("");
   });
 
+  /** The screen that a double click began on. */
+  let filling = "";
+
   /** The second click of a double click can land on something that just moved there. */
-  function pick(e: MouseEvent, share: string) {
-    if (e.detail < 2) app.picked = share;
+  function onclickcapture(e: MouseEvent) {
+    if (e.detail < 2) filling = (e.target as HTMLElement).dataset.screen ?? "";
+    else if (filling) e.stopPropagation();
+  }
+
+  /** Makes a tile large, or shows all of them again. */
+  function pick(e: MouseEvent, share: string, alone: boolean) {
+    if (e.detail > 1) return;
+    if (alone) showAll();
+    else app.picked = share;
   }
 
   function showAll() {
@@ -178,7 +188,9 @@
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
       bind:this={stage}
+      {onclickcapture}
       onclick={onbackground}
+      ondblclick={() => filling && toggleFill(filling)}
       class="flex min-h-0 flex-1 flex-col gap-2 p-2 {fullscreen
         ? 'fixed inset-0 z-30 bg-black !p-0'
         : ''}"
@@ -201,6 +213,12 @@
         <ul class="grid h-full" style:width="{layout.width}px">
           {#each placed as { tile, box, isBig } (tile.id)}
             {const alone = $derived(isBig && big.length === 1)}
+            {const share = $derived(tile.screen?.id ?? tile.share)}
+            {const onpick = $derived(
+              alone && (fullscreen || !others.length)
+                ? undefined
+                : (e: MouseEvent) => pick(e, share, alone),
+            )}
             <li
               data-tile
               class="[grid-area:1/1] {isBig ? 'sticky left-0 z-1' : ''} {gliding
@@ -215,16 +233,12 @@
                   {...tile.screen}
                   small={!isBig}
                   filled={fullscreen}
-                  onpick={alone ? undefined : (e) => pick(e, tile.id)}
+                  {alone}
+                  {onpick}
                   onfill={isBig ? () => toggleFill(tile.id) : undefined}
                 />
               {:else if tile.person}
-                <PersonTile
-                  person={tile.person}
-                  small={!isBig}
-                  {awake}
-                  onpick={alone ? undefined : (e) => pick(e, tile.share)}
-                />
+                <PersonTile person={tile.person} small={!isBig} {awake} {onpick} />
               {/if}
             </li>
           {/each}
