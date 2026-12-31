@@ -127,7 +127,7 @@
     bind:this={scroller}
     role="log"
     aria-label="Messages in {name}"
-    class="scroll-thin h-full [mask-image:linear-gradient(transparent,#000_12px,#000_calc(100%-12px),transparent)] overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
+    class="scroll-hidden h-full [mask-image:linear-gradient(transparent,#000_12px,#000_calc(100%-12px),transparent)] overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
     {onscroll}
     {onkeydown}
   >
