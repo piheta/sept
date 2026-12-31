@@ -1,12 +1,28 @@
+<script module lang="ts">
+  import { Room } from "../../lib/files";
+
+  /** For the lines and marks of all texts on the page. A long message full of code has 1000. */
+  const room = new Room(10_000);
+  /** Texts with fewer always have theirs. */
+  const FEW = 20;
+</script>
+
 <script lang="ts">
   import { highlight, type Kind } from "../../lib/highlight";
-  import { isJumbo, parse } from "../../lib/markdown";
+  import { asTyped, isJumbo, parse } from "../../lib/markdown";
   import { copy } from "../../lib/menus";
+  import { partsOf } from "../../lib/parts";
   import IconButton from "../ui/IconButton.svelte";
   import Inlines from "./Inlines.svelte";
 
   let { text }: { text: string } = $props();
-  const blocks = $derived(parse(text));
+  const place = { inView: true, load() {}, unload() {} };
+  const blocks = $derived.by(() => {
+    const blocks = parse(text);
+    const parts = partsOf(blocks);
+    return room.take(place, parts > FEW ? parts : 0) ? blocks : asTyped(text);
+  });
+  $effect(() => () => room.leave(place));
   const jumbo = $derived(isJumbo(blocks));
 
   const colours: Record<Kind, string> = {
@@ -22,6 +38,13 @@
   {#if block.type === "paragraph"}
     <p class={jumbo ? "text-[2.4rem] leading-tight" : ""}>
       {#each block.lines as line, n (n)}{#if n}<br />{/if}<Inlines nodes={line} {jumbo} />{/each}
+    </p>
+  {:else if block.type === "plain"}
+    <!-- As it's always as high, the page can leave it out while it's not in view. -->
+    <p
+      class="scroll-thin my-1 h-60 max-w-3xl overflow-y-auto rounded-md border border-line bg-black/25 p-2.5 whitespace-pre-wrap [content-visibility:auto]"
+    >
+      {block.text}
     </p>
   {:else if block.type === "heading"}
     <p class="mt-1 text-[1.1rem] font-bold"><Inlines nodes={block.children} /></p>

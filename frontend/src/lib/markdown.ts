@@ -16,9 +16,12 @@ export type Block =
   | { type: "heading"; children: Inline[] }
   | { type: "quote"; lines: Inline[][] }
   | { type: "list"; ordered: boolean; start: number; items: Inline[][] }
-  | { type: "code"; language: string; text: string };
+  | { type: "code"; language: string; text: string }
+  /** As it was typed. */
+  | { type: "plain"; text: string };
 
 const MENTION = /^@\[([^\]\n]{1,64})\]\(([A-Za-z0-9+/=_-]{8,128})\)/;
+const MENTIONS = new RegExp(MENTION.source.slice(1), "g");
 const EMOTE = /^:([A-Za-z0-9_]{1,32}):/;
 const LINK = /^\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)/;
 const URL_TEXT = /^https?:\/\/[^\s<>"'`]+/;
@@ -140,6 +143,11 @@ export function parseInline(src: string, depth = 0): Inline[] {
   if (text) out.push({ type: "text", text });
   return out;
 }
+
+/** The text as it was typed, for when there is no room for more. */
+export const asTyped = (src: string): Block[] => [
+  { type: "plain", text: src.replace(MENTIONS, "@$1") },
+];
 
 export function parse(src: string): Block[] {
   const blocks: Block[] = [];
