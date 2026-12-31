@@ -94,7 +94,7 @@ export class Pane {
   /** True while the newest message is in view. */
   atPresent = $state(true);
   /** How far its panel stops short of the bottom: a chat's composer, and what sits
-      above it. The glow of the active side goes around the panel alone. */
+      above it. The line around the active side goes around the panel alone. */
   below = $state(0);
   /** Puts a mention in this pane's message box, while there is one on screen. */
   mention: ((member: Member) => void) | null = null;

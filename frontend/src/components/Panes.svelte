@@ -151,12 +151,11 @@
     {#each items as { key, pane, at } (key)}
       {const box = $derived(boxes[at] ?? boxes[0])}
       {#if pane}
-        <!-- Of two, the one the sidebar opens things in has a soft glow behind it. It goes
-             around the panel alone, not a chat's composer below it, and is cut off halfway
-             across each gap, so it never reaches what's beside it. -->
+        <!-- Of two, the one the sidebar opens things in has a light line around it. That goes
+             around the panel alone, not a chat's composer below it. -->
         <div
           aria-hidden="true"
-          class="pointer-events-none absolute top-0 rounded-panel shadow-[0_0_4px_1px_color-mix(in_oklab,var(--color-accent)_35%,transparent)] {two &&
+          class="pointer-events-none absolute top-0 rounded-panel ring-1 ring-white/30 {two &&
           pane === app.pane
             ? 'opacity-100'
             : 'opacity-0'}"
@@ -164,7 +163,6 @@
           style:left="{box.left}px"
           style:width="{box.width}px"
           style:transition={snapping ? "none" : resizing ? fade : `${slide}, ${fade}`}
-          style:clip-path="inset(-16px -{GAP / 2}px)"
           in:grow={{ edge: at === 0 ? "left" : "right", fades: false }}
         ></div>
       {/if}
