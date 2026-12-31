@@ -452,6 +452,14 @@ export class Person {
     });
   }
 
+  /** What the browser does to the microphones that are on. */
+  capturing(what: "noiseSuppression" | "echoCancellation" | "autoGainControl") {
+    return this.page.evaluate((what) => {
+      const on = window.microphones.filter((m) => m.readyState === "live");
+      return on.map((m) => m.getSettings()[what]);
+    }, what);
+  }
+
   /** The sounds that the page played since the last time. */
   async heard(): Promise<string[]> {
     await this.page.waitForTimeout(800);

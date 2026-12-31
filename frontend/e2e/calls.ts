@@ -670,6 +670,36 @@ test("a headset is used as soon as it's there, unless another microphone is chos
   expect(await ann.microphones()).toHaveLength(4);
 });
 
+test("what is chosen for the microphone counts at once", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await ann.button("Settings").first().click();
+  await ann.button("Voice and video").first().click();
+  const settings = [
+    ["Noise suppression", "noiseSuppression"],
+    ["Echo cancellation", "echoCancellation"],
+    ["Automatic volume", "autoGainControl"],
+  ] as const;
+  for (const [name, setting] of settings) {
+    for (const on of [false, true]) {
+      await ann.page.getByRole("switch", { name }).click();
+      await expect.poll(() => ann.capturing(setting)).toEqual([on]);
+    }
+  }
+  // Also those that change before the microphone is on again.
+  for (const on of [false, true]) {
+    for (const [name] of settings) {
+      await ann.page.getByRole("switch", { name }).click();
+      await ann.page.waitForTimeout(100);
+    }
+    await ann.page.waitForTimeout(2000);
+    for (const [, setting] of settings) expect(await ann.capturing(setting)).toEqual([on]);
+  }
+  await expect.poll(() => bob.hearing()).toBe(1);
+});
+
 test("a voice plays on the chosen speakers, however loud it is", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

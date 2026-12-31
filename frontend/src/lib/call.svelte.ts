@@ -234,6 +234,8 @@ class Call implements CallEngine {
   #requesting = queue();
   /** Publishes our camera or takes it back, one after the other: there can only be one. */
   #filming = queue();
+  /** For what opens another microphone, as the last one that opens stays. */
+  #opening = queue();
 
   /** Increases whenever a call starts or ends, so late async work can tell it is stale. */
   #generation = 0;
@@ -245,10 +247,9 @@ class Call implements CallEngine {
     backend.on("state", (state) => this.#update(state));
     void backend.getState().then((state) => this.#update(state));
     Wails.On("call", ({ data }) => this.#event(data));
-    const following = queue();
     navigator.mediaDevices?.addEventListener(
       "devicechange",
-      () => void following(() => this.#followMic()),
+      () => void this.#opening(() => this.#followMic()),
     );
   }
 
@@ -1004,7 +1005,13 @@ class Call implements CallEngine {
       await this.setCamera(true);
     }
     const { output: _, camera: __, ...capture } = settings;
-    if (Object.keys(capture).length > 0 && this.status !== "idle") await this.#replaceMic();
+    if (Object.keys(capture).length === 0 || this.status === "idle") return;
+    await this.#opening(async () => {
+      if (this.status === "idle") return; // they hung up meanwhile
+      // While a microphone is on, Chromium opens it again as it is, whatever we ask for.
+      if (this.audio.input === before.input) this.#mic?.stop();
+      await this.#replaceMic();
+    });
   }
 
   async devices() {
