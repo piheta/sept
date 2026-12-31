@@ -561,9 +561,7 @@ func TestLettingBackIn(t *testing.T) {
 
 	alice.move(server, next)
 	eventually(t, "they moved", func() bool { return alice.isOn(server, next) && bob.isOn(server, next) })
-	if err := alice.NewKey(server, nil); err != nil {
-		t.Fatal(err)
-	}
+	eventually(t, "Alice has left the old room", func() bool { return alice.NewKey(server, nil) == nil })
 	eventually(t, "a new key", func() bool { return together(server, 2, alice, bob) })
 	must(mallory.JoinServer(alice.inviteTo(server)))(t)
 	eventually(t, "Mallory is back", func() bool { return together(server, 2, alice, bob, mallory) && mallory.isOn(server, next) })

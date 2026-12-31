@@ -544,9 +544,12 @@ func TestDeletedByOthers(t *testing.T) {
 func quick(t *testing.T, run, change func()) {
 	t.Helper()
 	took := func() time.Duration {
-		start := time.Now()
-		run()
-		return time.Since(start)
+		start, times := time.Now(), 0
+		for times == 0 || time.Since(start) < 20*time.Millisecond { // the clock of Windows is coarse
+			run()
+			times++
+		}
+		return time.Since(start) / time.Duration(times)
 	}
 	before := min(took(), took(), took())
 	change()

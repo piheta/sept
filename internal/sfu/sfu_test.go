@@ -116,6 +116,11 @@ func (c *client) leave() {
 }
 
 func (c *client) answer(sdp string) {
+	// Pion starts over with new keys if another offer comes before it began with the first, and
+	// then the two may never find each other. Browsers keep theirs.
+	for !c.left.Load() && c.sub.RemoteDescription() != nil && c.sub.ICEConnectionState() == webrtc.ICEConnectionStateNew {
+		time.Sleep(time.Millisecond)
+	}
 	if err := c.sub.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
 		if !c.left.Load() {
 			c.t.Errorf("apply offer: %v", err)
