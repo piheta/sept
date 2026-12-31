@@ -15,7 +15,7 @@
   style:width={size}
   style:height={size}
   style:font-size="calc({size} * 0.55)"
-  style:border-radius="max(3px, 22%)"
+  style:border-radius="max(3px, 26%)"
   style:background-color={server.icon ? undefined : `oklch(50% 0.08 ${hue})`}
   aria-hidden="true"
 >

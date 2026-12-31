@@ -38,12 +38,12 @@
     {#if server && channel}
       <button
         type="button"
-        class="no-drag ml-2.5 shrink-0 rounded-lg p-1 transition-colors hover:bg-hover"
+        class="no-drag ml-2 shrink-0 rounded-md"
         aria-label="{server.name}'s page"
         {@attach tip(server.name)}
         onclick={() => app.open(server.id)}
       >
-        <ServerIcon {server} size="1.75rem" />
+        <ServerIcon {server} size="2.5rem" />
       </button>
       <Icon
         name={channel.kind === "text" ? "hash" : "volume"}
