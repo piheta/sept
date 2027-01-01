@@ -622,6 +622,7 @@ class Call implements CallEngine {
     const [first, second = null] = camera ? cameraSizes(camera.id, this.#others()) : [null];
     if (camera) camera.quality = first;
     if (small) small.quality = second;
+    if (small && camera) small.video = camera.video; // it may be another one by now
     if (!small !== !second) void this.#filming(() => this.#publishSmall());
     for (const slot of this.#slots) if (slot.line) feed(slot.line, slot).catch(() => {});
   }
