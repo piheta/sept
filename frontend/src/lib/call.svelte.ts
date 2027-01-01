@@ -45,6 +45,13 @@ const REPLY_TIMEOUT = 15_000;
 /** How long sound may take to get through to the node. */
 const REACH_TIMEOUT = 12_000;
 
+/** How long cameras stay small after our line was too slow, in ms. */
+const PATIENCE = 60_000;
+/** The same if others have the same line, as they would suffer from each try. */
+const SHARED = 10 * 60_000;
+/** How long it takes until cameras that got smaller again don't hold up anything any more, in ms. */
+const SETTLES = 5000;
+
 const NO_STATS: CallStats = { rtt: 0, up: 0, down: 0, loss: 0, held: "" };
 /** Bytes in both directions, and the packets that we got or missed. */
 const NO_TRAFFIC = { up: 0, down: 0, received: 0, lost: 0 };
@@ -208,6 +215,13 @@ class Call implements CallEngine {
   /** What we tell the others about their cameras, see setView and #giveUp. */
   #view = "";
   #most: Participant["most"] = "";
+  /** When cameras may get larger again, and how long they have to wait for that, see #tryLarger. */
+  #largerAt = 0;
+  #patience = PATIENCE;
+  /** What we had and how our line was before cameras got larger, for a minute. */
+  #before: { at: number; most: Participant["most"]; rtt: number; loss: number } | null = null;
+  /** When we last went back to that. */
+  #wentBack = -Infinity;
   /** The shares that we asked the node for. */
   #asked = "";
   /** The first is for the microphone. */
@@ -261,7 +275,7 @@ class Call implements CallEngine {
     this.server = server;
     this.channel = channel;
     this.hidden = [];
-    this.#most = "";
+    this.#anySize();
     try {
       // From another call it's still on: turning it off and on again can take a while.
       if (this.#mic?.readyState !== "live") await this.#openMic();
@@ -335,6 +349,7 @@ class Call implements CallEngine {
       window.setInterval(() => void this.#measureLevels(), 200),
       window.setInterval(() => void this.#measureTraffic(), 2000),
       window.setInterval(() => this.#feed(), 500),
+      window.setInterval(() => this.#tryLarger(), 1000),
     );
     void this.#measureTraffic(); // the baseline for the first interval
     this.#update(this.#state); // or it takes until something changes to watch screens again
@@ -959,7 +974,7 @@ class Call implements CallEngine {
   setView(view: string) {
     if (view === this.#view) return;
     this.#view = view;
-    if (view && view !== "all") this.#most = ""; // only one is large then, and that may fit
+    if (view && view !== "all") this.#anySize(); // only one is large then, and that may fit
     this.#sendStatus();
   }
 
@@ -1222,6 +1237,8 @@ class Call implements CallEngine {
       loss: Math.min(loss, last?.loss ?? 0),
       held: held === last?.held ? held : "",
     };
+    const old = this.#before;
+    if (old && (this.stats.rtt > old.rtt + 60 || this.stats.loss > old.loss + 3)) this.#goBack();
   }
 
   /**
@@ -1230,6 +1247,11 @@ class Call implements CallEngine {
    */
   #giveUp(id: string, turn: boolean) {
     if (!this.#wantedShares.includes(id)) return; // it's gone already
+    const now = performance.now();
+    if (this.#before) this.#goBack();
+    if (!turn) this.#patience = Math.max(this.#patience, SHARED);
+    this.#largerAt = now + this.#patience;
+    if (now - this.#wentBack < SETTLES) return;
     const person = this.#filmedBy(id);
     if (this.#most !== "small" && this.#watched.some((id) => this.#filmedBy(id))) {
       this.#most = person && !this.#most ? "medium" : "small";
@@ -1241,6 +1263,34 @@ class Call implements CallEngine {
     this.error = person
       ? "Your connection is too slow for all cameras. You can show them again later."
       : "Your connection is too slow for this screen. You can try again later.";
+  }
+
+  /** Cameras may have any size again. */
+  #anySize() {
+    this.#most = "";
+    this.#before = null;
+    this.#patience = PATIENCE;
+  }
+
+  /** Larger cameras were too much, so the next try has to wait longer. */
+  #goBack() {
+    this.#most = this.#before!.most;
+    this.#before = null;
+    this.#wentBack = performance.now();
+    this.#patience *= 4;
+    this.#largerAt = this.#wentBack + this.#patience;
+    this.#sendStatus();
+  }
+
+  /** Asks for larger cameras after a while, as most trouble is over by then. */
+  #tryLarger() {
+    const at = performance.now();
+    if (this.#before && at - this.#before.at > PATIENCE) this.#before = null;
+    if (!this.#most || at < this.#largerAt) return;
+    this.#before = { at, most: this.#most, rtt: this.stats.rtt, loss: this.stats.loss };
+    this.#most = this.#most === "small" ? "medium" : "";
+    this.#largerAt = at + this.#patience;
+    this.#sendStatus();
   }
 
   dismissError() {

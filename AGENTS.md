@@ -257,7 +257,11 @@ released, and what to keep in mind while doing it.
   - Pictures that are more than two seconds late are dropped, and it goes on with a full one. If
     that happens again soon, the node says which screen or camera takes the most room (`call-slow`).
   - The app then asks for smaller cameras (`Most` in `proto.Status`). If that isn't enough, it gives
-    that one up (`#giveUp` in `lib/call.svelte.ts`). Cameras stay small until someone makes one large.
+    that one up (`#giveUp` in `lib/call.svelte.ts`).
+  - After a minute it tries the next larger size (`#tryLarger`). If voices take longer then, or get
+    lost, it goes back at once and waits four times as long. If others have the same trouble, it waits
+    for at least ten minutes, as they would suffer, too. It doesn't give up on it: the node only
+    guesses that they share a line. Making one camera large always asks for all of it.
   - The node says the same if too much gets lost for some seconds: a quarter of someone's pictures if
     most of the others have to wait, and a third if they don't, as in some lines nothing can wait.
     Less than that can be chance, however fast the line is, and it wouldn't help to send less.

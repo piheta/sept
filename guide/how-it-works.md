@@ -103,8 +103,8 @@ You only receive the screens you choose to watch. Cameras show by themselves, bu
 receive those you can see at the moment, and you can hide someone's in their menu.
 
 Voices go first. If your connection is too slow for all pictures, those wait, and cameras
-get less sharp for you, until you make one large. If that isn't enough, Sept takes screens and
-cameras away one by one.
+get less sharp for you until it's better. If that isn't enough, Sept takes screens and cameras
+away one by one.
 
 Click a screen or a camera to make it large, and the background to give everything the
 same size. You can also move someone's screen to a window of its own while you're in the

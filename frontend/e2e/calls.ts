@@ -508,6 +508,59 @@ test("a slow line gets smaller cameras, and the others the same as before", asyn
   await expect.poll(() => lines(bob, "Ann")).toBeGreaterThan(360);
 });
 
+test("cameras get sharp again a while after a line was too slow", async ({ world }) => {
+  test.setTimeout(150_000);
+  const ann = await world.person("Ann");
+  const bob = await world.person("Bob", { line: true });
+  await world.server(ann, bob);
+  for (const person of [ann, bob]) await person.join();
+  await ann.button("Turn on camera").click();
+  const camera = bob.tile("Ann").locator("video");
+  const lines = () => camera.evaluate((v: HTMLVideoElement) => v.videoHeight);
+  await expect.poll(lines).toBeGreaterThan(360);
+
+  bob.line!.speed = 700;
+  await expect.poll(lines, { timeout: 40_000 }).toBeLessThanOrEqual(360);
+  bob.line!.speed = Infinity;
+  await expect.poll(lines, { timeout: 80_000 }).toBeGreaterThan(360);
+  await bob.sees(camera);
+});
+
+test("cameras stay smaller for longer if others have the same trouble", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { line: true })];
+  await world.server(ann, bob);
+  await bob.page.clock.install();
+  for (const person of [ann, bob]) await person.join();
+  await ann.button("Turn on camera").click();
+  const camera = bob.tile("Ann").locator("video");
+  const lines = () => camera.evaluate((v: HTMLVideoElement) => v.videoHeight);
+  await expect.poll(lines).toBeGreaterThan(360);
+
+  // The node says so if several people have trouble at once, which is hard to time here.
+  await bob.page.evaluate(() => {
+    type Event = { data?: { type?: string; turn?: boolean } };
+    const wails = Reflect.get(window, "_wails") as { dispatchWailsEvent(event: Event): void };
+    const pass = wails.dispatchWailsEvent;
+    wails.dispatchWailsEvent = (event) => {
+      if (event.data?.type === "slow") event.data.turn = false;
+      pass(event);
+    };
+  });
+  bob.line!.speed = 700;
+  await expect.poll(lines, { timeout: 40_000 }).toBeLessThanOrEqual(360);
+  bob.line!.speed = Infinity;
+  await bob.page.waitForTimeout(8000);
+  await bob.page.clock.fastForward("05:00");
+  await bob.page.waitForTimeout(5000);
+  expect(await lines()).toBeLessThanOrEqual(360);
+  const later = async () => {
+    await bob.page.clock.fastForward("10:01");
+    return lines();
+  };
+  await expect.poll(later, { intervals: [5000] }).toBeGreaterThan(360);
+  await bob.sees(camera);
+});
+
 test("a camera goes when the line is too slow for all of them, and the voices stay", async ({
   world,
 }) => {
