@@ -562,6 +562,37 @@ test("a click on what is large shows all again, and one on something small makes
   await expect.poll(() => bob.page.evaluate(() => !!document.fullscreenElement)).toBe(true);
 });
 
+test("the next screen is large, also after one filled the window", async ({ world }) => {
+  const [ann, bob, cat] = [
+    await world.person("Ann"),
+    await world.person("Bob"),
+    await world.person("Cat"),
+  ];
+  await world.server(ann, bob, cat);
+  for (const person of [ann, bob, cat]) await person.join();
+  const screenOf = (name: string) => bob.page.getByLabel(`${name}'s screen`, { exact: true });
+  const isLarge = async (name: string) => {
+    await bob.button(`Watch: ${name}'s screen`).click();
+    await bob.sees(screenOf(name));
+    const wide = async () => (await screenOf(name).boundingBox())!.width;
+    const person = async () => (await bob.tile("Ann").boundingBox())!.width;
+    await expect.poll(async () => (await wide()) / (await person())).toBeGreaterThan(2);
+  };
+  await ann.share();
+  await isLarge("Ann");
+
+  // Two double clicks, to fill the window and back.
+  for (const full of [true, false]) {
+    const { x, y } = (await screenOf("Ann").boundingBox())!;
+    await bob.page.mouse.dblclick(x + 20, y + 20);
+    await expect.poll(() => bob.page.evaluate(() => !!document.fullscreenElement)).toBe(full);
+  }
+  await ann.stopSharing();
+  await expect(screenOf("Ann")).toBeHidden();
+  await cat.share();
+  await isLarge("Cat");
+});
+
 test("a call comes back after the node was away", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

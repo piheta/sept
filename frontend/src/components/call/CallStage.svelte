@@ -111,13 +111,24 @@
     if (joined) return () => call.setView("");
   });
 
-  /** The screen that a double click began on. */
+  /** The screen that a double click began on, and `app.even` before its first click. */
   let filling = "";
+  let even = false;
 
   /** The second click of a double click can land on something that just moved there. */
   function onclickcapture(e: MouseEvent) {
-    if (e.detail < 2) filling = (e.target as HTMLElement).dataset.screen ?? "";
-    else if (filling) e.stopPropagation();
+    if (e.detail > 1) {
+      if (filling) e.stopPropagation();
+      return;
+    }
+    filling = (e.target as HTMLElement).dataset.screen ?? "";
+    even = app.even;
+  }
+
+  function ondblclick() {
+    if (!filling) return;
+    app.even = even; // the first click may have changed it
+    void toggleFill(filling);
   }
 
   /** Makes a tile large, or shows all of them again. */
@@ -190,7 +201,7 @@
       bind:this={stage}
       {onclickcapture}
       onclick={onbackground}
-      ondblclick={() => filling && toggleFill(filling)}
+      {ondblclick}
       class="flex min-h-0 flex-1 flex-col gap-2 p-2 {fullscreen
         ? 'fixed inset-0 z-30 bg-black !p-0'
         : ''}"
