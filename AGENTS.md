@@ -242,7 +242,10 @@ released, and what to keep in mind while doing it.
   tells them what the numbers in a picture mean (`internal/sfu/colours.go`), or colours come out
   wrong. No canvas shows that on a Mac: it reads other colours than the screen gets. What gets lost of
   a picture on the way to the node, it asks for itself (`askForLost`). People
-  choose which screens they receive. Cameras come by themselves, but only while their
+  choose which screens they receive. While the pointer is on one, it comes as well (`glance`),
+  so that it's there at the click. That is watching like any other: should the app ever show who
+  watches, it has to go by whom the node sends pictures to. Its sound only comes with a click.
+  Cameras come by themselves, but only while their
   tile is on screen. A camera is never turned on without a click, and its track
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs

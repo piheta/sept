@@ -42,7 +42,7 @@ test("a screen can be watched, stopped and shared again", async ({ world }) => {
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   for (let i = 0; i < 2; i++) {
     await ann.share();
-    await bob.button("Watch").click();
+    await bob.button("Watch: Ann's screen").click();
     await bob.sees(screen);
     await ann.stopSharing();
     await expect(screen).toBeHidden();
@@ -57,11 +57,53 @@ test("an old picture of a screen shows blurred until it's watched", async ({ wor
   await bob.join();
   const old = bob.page.locator("[data-tile] img[src^='data:image/jpeg']");
   await expect(old).toHaveCSS("filter", /blur/, { timeout: 15_000 }); // Ann's app makes it first
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   await bob.sees(bob.page.getByLabel("Ann's screen", { exact: true }));
   await expect(old).toHaveCount(0);
   await bob.button("Stop watching").click();
   await expect(old).toBeVisible();
+});
+
+test("a screen shows while the pointer rests on it, and a click keeps it", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await bob.join();
+  await ann.share();
+  const watch = bob.button("Watch: Ann's screen");
+  const screen = bob.page.getByLabel("Ann's screen", { exact: true });
+  const videos = bob.page.locator("[data-tile] video");
+  const away = () => bob.page.mouse.move(640, 3);
+  await expect(watch).toBeVisible();
+
+  await watch.hover();
+  await bob.sees(screen);
+  await expect(watch).toBeVisible();
+  await away();
+  await expect(videos).toHaveCount(0);
+
+  await watch.hover();
+  await bob.sees(screen);
+  await watch.click();
+  await expect(watch).toBeHidden();
+  await away();
+  await bob.sees(screen);
+
+  // The pointer is still there after "Stop watching", but that was meant.
+  await bob.button("Stop watching").click();
+  await bob.page.waitForTimeout(1000);
+  await expect(videos).toHaveCount(0);
+
+  // It doesn't go on without its tile, which can go while the pointer is on it.
+  await away();
+  await watch.hover();
+  await bob.sees(screen);
+  await bob.page.keyboard.press("Alt+ArrowDown");
+  await expect(videos).toHaveCount(0);
+  await away();
+  await bob.channel("Lounge").click();
+  await expect(watch).toBeVisible();
+  await expect(videos).toHaveCount(0);
 });
 
 /** Bob watches this many screens of Ann's. */
@@ -77,7 +119,7 @@ async function watching(world: World, count = 1, system = "") {
   }
   /** Those that the call shows itself. */
   const inCall = bob.page.locator("[data-tile]").getByLabel("Ann's screen", { exact: true });
-  await bob.button(count > 1 ? "Watch all" : "Watch").click();
+  await bob.button(count > 1 ? "Watch all" : "Watch: Ann's screen").click();
   await expect(inCall).toHaveCount(count);
   return { bob, inCall };
 }
@@ -256,7 +298,7 @@ test.describe("a screen in its own window", () => {
     const { bob } = await watching(world);
     const window = await popOut(bob);
     await window.getByRole("button", { name: "Stop watching" }).click();
-    await expect(bob.button("Watch")).toBeVisible();
+    await expect(bob.button("Watch: Ann's screen")).toBeVisible();
     await expect.poll(() => window.isClosed()).toBe(true);
   });
 
@@ -329,7 +371,7 @@ test("a screen's sound arrives in stereo", async ({ world }) => {
   await ann.join();
   await bob.join();
   await ann.share({ sound: true });
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   const onlyLeft = ([left, right]: [number, number]) => left > 0.05 && right < left / 10;
   await expect.poll(async () => (await bob.loudness()).filter(onlyLeft).length).toBe(1);
   expect(await ann.bitrates()).toEqual([64, 128]);
@@ -402,7 +444,7 @@ test("a click on what is large shows all again, and one on something small makes
   await bob.join();
   await ann.button("Turn on camera").click();
   await ann.share();
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   const camera = bob.tile("Ann");
   await bob.sees(screen);
@@ -440,7 +482,7 @@ test("a call comes back after the node was away", async ({ world }) => {
   await ann.join();
   await bob.join();
   await ann.share();
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   await bob.sees(screen);
 
@@ -544,7 +586,7 @@ test("a call goes over TCP when a network blocks UDP", async ({ world }) => {
   for (const person of [ann, bob]) await expect.poll(() => person.hearing()).toBe(1);
   expect(await ann.ways()).toEqual(["tcp"]);
   await ann.share();
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   await bob.sees(bob.page.getByLabel("Ann's screen", { exact: true }));
 });
 
@@ -557,7 +599,7 @@ test("a screen stops when the line is too slow for it, but not when packets get 
   await ann.join();
   await bob.join();
   await ann.share({ busy: true });
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   await bob.sees(screen);
 
@@ -573,7 +615,7 @@ test("a screen stops when the line is too slow for it, but not when packets get 
   await expect(screen).toBeHidden();
   await expect.poll(() => bob.hearing()).toBe(1);
   bob.line!.speed = Infinity;
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   await bob.sees(screen);
 });
 
@@ -586,7 +628,7 @@ test("a screen stays when whoever shares it has the bad line", async ({ world })
   await cat.button("Turn on camera").click();
   await bob.sees(bob.tile("Cat").locator("video"));
   await ann.share({ busy: true });
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   await bob.sees(screen);
 
@@ -829,7 +871,7 @@ test("going straight to another call brings its sound, screens and cameras", asy
   await ann.sees(ann.tile("Cat").locator("video"));
   const screen = ann.page.getByLabel("Bob's screen", { exact: true });
   await expect(screen).toBeHidden(); // screens only open with a click
-  await ann.button("Watch").click();
+  await ann.button("Watch: Bob's screen").click();
   await ann.sees(screen);
   for (const person of [bob, cat]) await expect.poll(() => person.hearing()).toBe(2);
 
@@ -892,7 +934,7 @@ test("a screen that was only just shared stays behind when going to another call
   await ann.join("Office");
   await expect(bob.tile("Ann")).toBeVisible();
   await expect.poll(() => bob.hearing()).toBe(1);
-  await expect(bob.button("Watch")).toBeHidden();
+  await expect(bob.button("Watch: Ann's screen")).toBeHidden();
 });
 
 test("a headset is used as soon as it's there, unless another microphone is chosen", async ({
@@ -982,7 +1024,7 @@ test("someone who is removed is out of the call, and the others go on", async ({
   for (const person of people) await person.join();
   for (const person of people) await expect.poll(() => person.hearing()).toBe(2);
   await ann.share();
-  await bob.button("Watch").click();
+  await bob.button("Watch: Ann's screen").click();
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   await bob.sees(screen);
   await mallory.tile("Bob").click();

@@ -176,6 +176,7 @@ class Call implements CallEngine {
   speaking = $state<Record<string, boolean>>({});
   streams = $state.raw<Record<string, MediaStream>>({});
   watching = $state<string[]>([]);
+  glancing = $state("");
   hidden = $state<string[]>([]);
   sharing = $state<string[]>([]);
   stats = $state<CallStats>(NO_STATS);
@@ -425,6 +426,7 @@ class Call implements CallEngine {
     this.sharing = [];
     this.streams = {};
     this.#setWatched([]);
+    this.glancing = "";
     this.speaking = {};
     this.stats = NO_STATS;
   }
@@ -520,6 +522,7 @@ class Call implements CallEngine {
       this.#setWatched(this.#watched.filter((id) => live.has(id)));
       this.#sendWatching(); // or it would start again along with the next share
     }
+    if (!live.has(this.glancing)) this.glancing = "";
     if (this.#asked !== this.#wantedShares.join()) this.#sendWatching(); // a small one came or went
     for (const id of this.#incoming.keys()) if (!live.has(id)) this.#drop(id);
     for (const id of Object.keys(this.streams)) if (!live.has(id)) this.#show(id); // hides it
@@ -915,8 +918,17 @@ class Call implements CallEngine {
     this.#watched = this.watching = ids;
   }
 
+  glance(id: string) {
+    if (this.status !== "connected" || id === this.glancing) return;
+    const before = this.glancing;
+    this.glancing = id;
+    for (const screen of [before, id]) if (screen) this.#show(screen);
+    this.#sendWatching();
+  }
+
   watch(id: string) {
     if (this.status !== "connected" || this.#watched.includes(id)) return;
+    if (id === this.glancing) this.glancing = "";
     this.#setWatched([...this.#watched, id]);
     this.#show(id);
     this.#sendWatching();
@@ -944,7 +956,7 @@ class Call implements CallEngine {
     const track = (id: string) =>
       this.#incoming.get(id)?.findLast((e) => e.track.kind === "video")?.track;
     const video = track(this.#instead(share)) ?? track(share);
-    if (!video || !this.#watched.includes(share)) {
+    if (!video || !(share === this.glancing || this.#watched.includes(share))) {
       if (shown) this.streams = rest;
     } else if (shown?.getVideoTracks()[0] !== video) {
       this.streams = { ...rest, [share]: new MediaStream([video]) };
@@ -964,7 +976,8 @@ class Call implements CallEngine {
   }
 
   get #wantedShares() {
-    return this.#watched.map((id) => this.#instead(id));
+    const glanced = this.glancing && !this.#watched.includes(this.glancing) ? [this.glancing] : [];
+    return [...this.#watched, ...glanced].map((id) => this.#instead(id));
   }
 
   hideCamera(key: string, hide: boolean) {
@@ -1247,6 +1260,7 @@ class Call implements CallEngine {
    */
   #giveUp(id: string, turn: boolean) {
     if (!this.#wantedShares.includes(id)) return; // it's gone already
+    if (this.glancing) return this.glance(""); // before anything that someone chose to watch
     const now = performance.now();
     if (this.#before) this.#goBack();
     if (!turn) this.#patience = Math.max(this.#patience, SHARED);

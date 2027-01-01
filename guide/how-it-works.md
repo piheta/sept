@@ -99,7 +99,7 @@ each other, and files when someone clicks on them.
 ## Calls
 
 Calls go through the node, so you upload each screen once no matter how many people watch.
-You only receive the screens you choose to watch. Cameras show by themselves, but you only
+You only receive the screens you choose to watch, or point at. Cameras show by themselves, but you only
 receive those you can see at the moment, and you can hide someone's in their menu.
 
 Voices go first. If your connection is too slow for all pictures, those wait, and cameras

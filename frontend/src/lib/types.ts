@@ -513,6 +513,8 @@ export interface CallEngine {
   readonly streams: Record<string, MediaStream>;
   /** Ids of other people's screens and cameras we asked to receive. */
   readonly watching: string[];
+  /** The screen that we only look at while the pointer rests on it, or "". See glance. */
+  readonly glancing: string;
   /**
    * Whose cameras we don't receive for as long as the call lasts, because someone hid them
    * here or our line is too slow for them.
@@ -534,6 +536,11 @@ export interface CallEngine {
   stopShare(id: string): Promise<void>;
   /** Off at the start of every call. What goes wrong ends up in `error`. */
   setCamera(on: boolean): Promise<void>;
+  /**
+   * Gets a screen for as long as the pointer rests on it, without its sound. There is one at a time,
+   * and "" ends it. A click watches it, and what is here already stays.
+   */
+  glance(id: string): void;
   watch(id: string): void;
   unwatch(id: string): void;
   hideCamera(key: string, hide: boolean): void;

@@ -83,6 +83,7 @@ class MockCall implements CallEngine {
   speaking = $state<Record<string, boolean>>({});
   streams = $state.raw<Record<string, MediaStream>>({});
   watching = $state<string[]>([]);
+  glancing = $state("");
   hidden = $state<string[]>([]);
   sharing = $state<string[]>([]);
   camera = $state(false);
@@ -154,7 +155,7 @@ class MockCall implements CallEngine {
     this.#next++;
     this.speaking = speaking;
     const cameras = this.watching.filter((id) => id.endsWith("-camera")).length;
-    const screens = this.watching.length - cameras;
+    const screens = this.watching.length - cameras + (this.glancing ? 1 : 0);
     this.stats = {
       rtt: (mode.has("slow") ? 180 : 17) + (this.#next % 4),
       up: 42 + this.sharing.length * 3400 + (this.camera ? 350 : 0),
@@ -179,6 +180,7 @@ class MockCall implements CallEngine {
       speaking: {},
       streams: {},
       watching: [],
+      glancing: "",
       sharing: [],
       camera: false,
     });
@@ -240,11 +242,24 @@ class MockCall implements CallEngine {
 
   setView() {}
 
+  glance(id: string) {
+    const before = this.glancing;
+    if (this.status !== "connected" || id === before) return;
+    this.glancing = id;
+    if (before && !this.#watched.includes(before)) this.#drop(before);
+    if (id) this.#bring(id);
+  }
+
   watch(id: string) {
     if (this.#watched.includes(id)) return;
     this.watching = this.#watched = [...this.#watched, id];
+    if (id === this.glancing) this.glancing = "";
+    this.#bring(id);
+  }
+
+  #bring(id: string) {
     setTimeout(() => {
-      if (!this.watching.includes(id) || this.streams[id]) return;
+      if (!(id === this.glancing || this.watching.includes(id)) || this.streams[id]) return;
       const stream = id.endsWith("-camera") ? fakeCamera(id) : fakeScreen(kindOf(id));
       this.streams = { ...this.streams, [id]: stream };
     }, 500);
