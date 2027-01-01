@@ -288,6 +288,14 @@ released, and what to keep in mind while doing it.
   give such windows our files, so they get the styles as text. WebKitGTK can't open any, and
   the button is hidden there. Our own screens have none either, as they would show themselves.
   `lib/popout.ts` has the rules for when one stays or closes.
+  - They are on top of everything else, also of other apps, until someone turns that off with the pin.
+    That goes for all of them, and the page remembers it. While one fills the screen, none is on top.
+  - On a Mac they have no title bar, and the picture moves them. One on top never takes the keyboard
+    from another app. That can't be changed for a window that is there already, so all are of the
+    kind that can do both. WebKit ignores the pointer in such a window, so our code tells the page.
+    How far on top they are is one line in `settle`.
+  - On Windows WebView2 draws a title bar into the window itself, so it can't be taken off. Our code
+    only finds the window by its process, and puts it on top.
 - **Chats in their own window** (`internal/desktop/chats.go`, `lib/windows.svelte.ts`). A channel or a
   chat that is dragged out of the main window gets one, or by its menu. Unlike that of a screen, it's a
   window of Wails with the whole page in it, and `own` (`lib/own.ts`) is the chat in its address:

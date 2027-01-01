@@ -1,14 +1,19 @@
 import { mount, unmount } from "svelte";
 import PopOut from "../components/call/PopOut.svelte";
 import { app } from "./app.svelte";
-import { follow, type Shown } from "./popout";
-import { call } from "./services";
+import { own } from "./own";
+import { isWindows } from "./platform";
+import { follow, opening, type Shown } from "./popout";
+import { backend, call } from "./services";
+import { load, save } from "./storage";
 
 /** Someone's screen in a window of its own. */
 export class Popout implements Shown {
   id = $state("");
   lost = false;
   waiting = 0;
+  /** Whether it fills the screen. */
+  filled = $state(false);
   view: Record<string, unknown> | null = null;
 
   constructor(
@@ -44,6 +49,8 @@ function dress(page: Document) {
  */
 class Popouts {
   #all = $state.raw<Popout[]>([]);
+  /** Whether they stay on top of everything else, also of other apps. */
+  #onTop = $state(load("on-top", true));
 
   constructor() {
     $effect.root(() => {
@@ -55,6 +62,11 @@ class Popouts {
         const timer = setInterval(() => this.#follow(), 250);
         return () => clearInterval(timer);
       });
+      // Again for each new one, see KeepOnTop. Nothing is on top while one fills the screen, or it
+      // would hide whatever someone switches to.
+      $effect(() => {
+        if (!own) void backend.keepOnTop(this.#onTop && !this.#all.some((p) => p.filled));
+      });
     });
     // They can't go on without this page.
     window.addEventListener("pagehide", () => {
@@ -62,14 +74,27 @@ class Popouts {
     });
   }
 
+  get onTop() {
+    return this.#onTop;
+  }
+
+  set onTop(on: boolean) {
+    this.#onTop = on;
+    save("on-top", on);
+  }
+
   has(id: string) {
     return this.#all.some((p) => p.id === id);
   }
 
   open(id: string, owner: string) {
-    const { width = 16, height = 9 } = call.streams[id]?.getVideoTracks()[0]?.getSettings() ?? {};
-    const size = `width=960,height=${Math.round((960 * height) / width) || 540}`;
-    const opened = window.open("", "", `popup,${size}`);
+    const picture = call.streams[id]?.getVideoTracks()[0]?.getSettings() ?? {};
+    const { width, height } = opening(picture, this.#onTop);
+    const opened = window.open(
+      "",
+      "",
+      `popup,width=${width},height=${height}${this.#corner(width, height)}`,
+    );
     if (!opened) return app.toast("error", "Couldn't open a window", "The system didn't allow it.");
     dress(opened.document);
     const popout = new Popout(id, owner, opened);
@@ -77,6 +102,22 @@ class Popouts {
     opened.addEventListener("pagehide", () => setTimeout(() => this.close(popout.id)));
     popout.view = mount(PopOut, { target: opened.document.body, props: { popout } });
     this.#all = [...this.#all, popout];
+  }
+
+  /**
+   * On Windows, one on top opens in the bottom right corner, above those in the way. On a Mac
+   * popout_darwin.go finds the place.
+   */
+  #corner(width: number, height: number) {
+    if (!isWindows || !this.#onTop) return "";
+    const { availLeft, availTop } = screen as Screen & Record<"availLeft" | "availTop", number>;
+    const tall = height + 48; // with its title bar
+    const left = availLeft + screen.availWidth - width - 16;
+    let top = availTop + screen.availHeight - tall;
+    const taken = ({ window: w }: Popout) =>
+      w.screenX + w.outerWidth > left && w.screenY < top + tall && w.screenY + w.outerHeight > top;
+    for (let other; (other = this.#all.find(taken));) top = other.window.screenY - tall;
+    return `,left=${left},top=${Math.max(availTop, top)}`;
   }
 
   close(id: string) {

@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @custom-variant short (@media (max-height: 360px));
+/* With the pointer over it. `near` is from popout_darwin.go: WebKit notices no pointer in a window
+   that isn't in use, like that of a screen on top of other apps. Nor does it notice one that leaves,
+   so where we tell the page, nothing else counts. */
+@custom-variant over (&:is(.near, :root:not(.told) *:hover));
 
 @theme {
   --font-sans:

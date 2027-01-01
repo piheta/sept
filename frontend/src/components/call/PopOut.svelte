@@ -14,6 +14,9 @@
    */
   let { popout }: { popout: Popout } = $props();
 
+  /** For what only shows with the pointer over the window, or the keyboard in it. */
+  const appears =
+    "opacity-0 transition-opacity group-over:opacity-100 group-has-focus-visible:opacity-100";
   const page = $derived(popout.window.document);
   const stream = $derived(call.streams[popout.id]);
   const name = $derived(`${app.nameOf(popout.owner, app.callServer)}'s screen`);
@@ -22,17 +25,16 @@
   });
 
   let shown = $state<MediaStream | null>(null);
-  let filled = $state(false);
 
   function fill() {
     const done = page.fullscreenElement
       ? page.exitFullscreen()
       : page.documentElement.requestFullscreen();
-    done.catch(() => {}); // the window's own button does the same
+    done.catch(() => {}); // the system can refuse it
   }
 
   $effect(() => {
-    const changed = () => (filled = !!page.fullscreenElement);
+    const changed = () => (popout.filled = !!page.fullscreenElement);
     page.addEventListener("fullscreenchange", changed);
     page.addEventListener("keydown", oncallshortcut);
     return () => {
@@ -42,11 +44,12 @@
   });
 </script>
 
-{#snippet button(icon: IconName, label: string, run: () => void)}
+{#snippet button(icon: IconName, label: string, run: () => void, pressed?: boolean)}
   <button
     type="button"
-    class="flex size-8 shrink-0 items-center justify-center rounded-md bg-black/60 text-gray-200 hover:text-white"
+    class="flex size-8 shrink-0 items-center justify-center rounded-md bg-black/60 text-gray-200 over:text-white aria-pressed:bg-white/85 aria-pressed:text-black"
     aria-label={label}
+    aria-pressed={pressed}
     title={label}
     onclick={run}
   >
@@ -77,26 +80,30 @@
     </p>
   {/if}
 
-  <div
-    class="absolute inset-x-2 bottom-2 flex items-end gap-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-  >
+  <!-- Stands in for a title bar, which there is none of on a Mac. -->
+  <div class="absolute inset-x-2 top-2 flex items-start justify-between gap-2 {appears}">
     <span
       class="flex min-w-0 items-center gap-1.5 rounded-md bg-black/60 px-1.5 text-[0.78rem] leading-6"
     >
       <LiveBadge />
       <span class="truncate">{name}</span>
     </span>
-    <div class="ml-auto w-44 min-w-24 rounded-md bg-black/60">
-      <VolumeSlider id={popout.owner} of="screen" />
+    <div class="flex gap-1.5">
+      {@render button(
+        popout.filled ? "minimize" : "maximize",
+        popout.filled ? "Exit full screen" : "Full screen",
+        fill,
+      )}
+      {@render button("x", "Close window", () => popouts.close(popout.id))}
     </div>
-    {@render button(
-      filled ? "minimize" : "maximize",
-      filled ? "Exit full screen" : "Full screen",
-      fill,
-    )}
+  </div>
+  <div class="absolute right-2 bottom-2 flex gap-1.5 {appears}">
+    <VolumeSlider id={popout.owner} of="screen" folded />
+    {#if !popout.filled}
+      {@render button("pin", "Keep on top", () => (popouts.onTop = !popouts.onTop), popouts.onTop)}
+    {/if}
     {#if stream}
       {@render button("eye-off", "Stop watching", () => call.unwatch(popout.id))}
     {/if}
-    {@render button("x", "Close window", () => popouts.close(popout.id))}
   </div>
 </main>

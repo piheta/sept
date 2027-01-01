@@ -1,8 +1,12 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package desktop
 
 // AllowPopouts is only needed on a Mac.
 func AllowPopouts() {
-	// WebView2 opens windows by itself, and WebKitGTK none.
+	// WebKitGTK opens no windows.
+}
+
+func (d *Desktop) keepOnTop(bool) {
+	// There are none.
 }

@@ -438,6 +438,8 @@ export interface Backend {
   startAtLogin(on: boolean): Promise<void>;
   /** Shows or hides the three buttons in the top left of a Mac's window. */
   showButtons(on: boolean): Promise<void>;
+  /** Keeps the windows of screens on top of everything else. For Windows, again after each opens. */
+  keepOnTop(on: boolean): Promise<void>;
 
   /** Opens a chat in a window of its own, or brings that to the front. `at` is a point in this one. */
   openChatWindow(place: Place, title: string, at: { x: number; y: number } | null): Promise<void>;

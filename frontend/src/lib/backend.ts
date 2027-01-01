@@ -151,6 +151,7 @@ export const backend: Backend = {
   keepRunning: Desktop.KeepRunning,
   startAtLogin: Desktop.StartAtLogin,
   showButtons: Desktop.ShowButtons,
+  keepOnTop: Desktop.KeepOnTop,
 
   openChatWindow: Desktop.OpenChat,
   chatWindows: () => Desktop.Chats() as Promise<OwnWindow[]>,

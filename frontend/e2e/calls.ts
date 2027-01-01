@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Person, type World } from "./world";
 
 test("everyone hears everyone, but nobody who is muted", async ({ world }) => {
@@ -49,8 +50,8 @@ test("a screen can be watched, stopped and shared again", async ({ world }) => {
 });
 
 /** Bob watches this many screens of Ann's. */
-async function watching(world: World, count = 1) {
-  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+async function watching(world: World, count = 1, system = "") {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { system })];
   await world.server(ann, bob);
   await ann.join();
   await bob.join();
@@ -89,6 +90,16 @@ test.describe("a screen in its own window", () => {
     for (const window of windows) await bob.sees(window.locator("video"));
   });
 
+  test("opens beside the others on Windows", async ({ world }) => {
+    const { bob } = await watching(world, 2, "Windows NT 10.0");
+    const [first, second] = [await popOut(bob), await popOut(bob)];
+    const top = (window: typeof first) => window.evaluate(() => window.screenY);
+    const [low, high] = [await top(first), await top(second)];
+    expect(high).toBeLessThan(low);
+    await first.getByRole("button", { name: "Close window" }).click();
+    expect(await top(await popOut(bob))).toBe(low);
+  });
+
   test("goes back to the call when its window is closed", async ({ world }) => {
     const { bob, inCall } = await watching(world);
     const window = await popOut(bob);
@@ -111,6 +122,103 @@ test.describe("a screen in its own window", () => {
     await bob.button("Bring back: Ann's screen").click();
     await bob.sees(inCall);
     expect(window.isClosed()).toBe(true);
+  });
+
+  test("is small and on top at first, and remembers if it shouldn't be", async ({ world }) => {
+    const { bob } = await watching(world);
+    const first = await popOut(bob);
+    const pin = { name: "Keep on top" };
+    expect(first.viewportSize()!.width).toBe(480);
+    await expect(first.getByRole("button", { ...pin, pressed: true })).toHaveCount(1);
+    await first.getByRole("button", pin).click();
+    await expect(first.getByRole("button", { ...pin, pressed: false })).toHaveCount(1);
+    await first.getByRole("button", { name: "Close window" }).click();
+
+    const second = await popOut(bob);
+    expect(second.viewportSize()!.width).toBe(960);
+    await expect(second.getByRole("button", { ...pin, pressed: false })).toHaveCount(1);
+  });
+
+  test("asks to be on top of other apps, but not while one fills the screen", async ({ world }) => {
+    const { bob } = await watching(world);
+    // Nothing here can be on top, so this is about what the page tells the app.
+    const bindings = "bindings/github.com/piheta/sept/internal/desktop/desktop.ts";
+    const keepOnTop = Number(
+      /KeepOnTop\([^}]*ByID\((\d+)/.exec(readFileSync(bindings, "utf8"))![1],
+    );
+    const asked: unknown[] = [];
+    await bob.page.route("**/wails/runtime", (route) => {
+      const { args } = route.request().postDataJSON() as {
+        args?: { methodID?: number; args: unknown[] };
+      };
+      if (args?.methodID === keepOnTop) asked.push(args.args[0]);
+      return route.fallback();
+    });
+    const window = await popOut(bob);
+    await expect.poll(() => asked).toEqual([true]); // Windows needs it again for each new one
+    await window.getByRole("button", { name: "Full screen" }).click();
+    await expect.poll(() => asked).toEqual([true, false]);
+    await window.getByRole("button", { name: "Exit full screen" }).click();
+    await expect.poll(() => asked).toEqual([true, false, true]);
+    await window.getByRole("button", { name: "Keep on top" }).click();
+    await expect.poll(() => asked).toEqual([true, false, true, false]);
+  });
+
+  test("shows nothing but the picture until the pointer is over it", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    const page = window.locator("html");
+    const button = (name: string) => window.getByRole("button", { name });
+    const shows = async (on: boolean) => {
+      for (const part of [window.getByText("Ann's screen"), button("Close"), button("Stop")])
+        await expect(part.locator("xpath=ancestor::*[contains(@class, 'opacity-0')]")).toHaveCSS(
+          "opacity",
+          on ? "1" : "0",
+        );
+    };
+    await shows(false);
+    await window.mouse.move(20, 200);
+    await shows(true);
+
+    // On a Mac our code tells the page about the pointer, and then only that counts.
+    await page.evaluate((e) => e.classList.add("told"));
+    await shows(false);
+    await window.getByRole("main").evaluate((e) => e.classList.add("near"));
+    await shows(true);
+  });
+
+  test("has a slider for its volume behind an icon", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    const slider = window.getByRole("slider", { name: "Stream volume" });
+    const volume = window.locator("label");
+    const wide = async () => (await volume.boundingBox())!.width;
+    const away = () => window.mouse.move(20, 200);
+    await away();
+    await expect.poll(wide).toBe(32);
+    await volume.hover();
+    await expect.poll(wide).toBeGreaterThan(130);
+    const { x, y, width, height } = (await slider.boundingBox())!;
+
+    // It stays open while it's dragged, wherever that goes, and no longer.
+    await window.mouse.move(x + width / 2, y + height / 2);
+    await window.mouse.down();
+    await window.mouse.move(20, 200, { steps: 5 });
+    await expect(slider).toHaveValue("0");
+    expect(await wide()).toBeGreaterThan(130);
+    await window.mouse.up();
+    await expect.poll(wide).toBe(32);
+
+    await volume.hover();
+    await expect.poll(wide).toBeGreaterThan(130);
+    await window.mouse.dblclick(x + width / 4, y + height / 2);
+    await expect(slider).toHaveValue("100");
+
+    await away();
+    await expect.poll(wide).toBe(32);
+    await slider.press("ArrowRight");
+    await expect(slider).toHaveValue("105");
+    await expect.poll(wide).toBeGreaterThan(130);
   });
 
   test("comes back after the node was away", async ({ world }) => {

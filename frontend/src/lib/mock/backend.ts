@@ -571,6 +571,7 @@ const demo: Backend = {
     desktop.atLogin = on;
   },
   async showButtons() {},
+  async keepOnTop() {},
   async openChatWindow(place, _title, at) {
     windows.open(place, at);
   },

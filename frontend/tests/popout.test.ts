@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { follow } from "../src/lib/popout";
+import { follow, opening } from "../src/lib/popout";
 import type { CallStatus, Participant, Share } from "../src/lib/types";
 
 const person = (key: string, ...shares: Share[]): Participant => ({
@@ -36,6 +36,24 @@ function play(...states: [now: ReturnType<typeof call>, seconds?: number][]) {
   }
   return shown.id;
 }
+
+describe("a window opens", () => {
+  test("in the shape of its picture", () => {
+    expect(opening({ width: 2560, height: 1440 }, false)).toEqual({ width: 960, height: 540 });
+    expect(opening({ width: 900, height: 1600 }, false)).toEqual({ width: 540, height: 960 });
+  });
+
+  test("small if it goes on top of everything else", () => {
+    expect(opening({ width: 2560, height: 1440 }, true)).toEqual({ width: 480, height: 270 });
+    expect(opening({ width: 900, height: 1600 }, true)).toEqual({ width: 270, height: 480 });
+  });
+
+  test("before anyone knows the size of the picture", () => {
+    const usual = { width: 480, height: 270 };
+    for (const unknown of [{}, { width: 0, height: 0 }, { width: 640, height: 0 }])
+      expect(opening(unknown, true)).toEqual(usual);
+  });
+});
 
 describe("while we're connected, the window of a screen", () => {
   test("stays as long as we watch it", () => {

@@ -217,6 +217,10 @@ func (d *Desktop) placeButtons(fullscreen bool) {
 	d.window.SetMaximiseButtonState(state)
 }
 
+// KeepOnTop keeps the windows of screens on top of everything else, or no longer. The page opens those
+// itself, and calls this again after each: Windows only takes it for windows that are open.
+func (d *Desktop) KeepOnTop(on bool) { d.keepOnTop(on) }
+
 // Show brings the window to the front, also when it is closed.
 //
 //wails:ignore

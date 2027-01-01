@@ -14,6 +14,19 @@ export interface Shown {
 }
 
 /**
+ * How large a window opens for a picture of this size, which can be unknown. It has the same shape,
+ * and is small if it goes on top of everything else.
+ */
+export function opening({ width = 0, height = 0 }, onTop: boolean) {
+  const shape = width && height ? width / height : 16 / 9;
+  const side = onTop ? 480 : 960;
+  return {
+    width: Math.round(side * Math.min(1, shape)),
+    height: Math.round(side / Math.max(1, shape)),
+  };
+}
+
+/**
  * Brings a window in step with the call, and returns whether it stays. It closes when its
  * screen or the call ends. After a lost connection it waits for the same person's screen,
  * for as long as the call looks for that. `taken` are the screens that have a window already.
