@@ -9,7 +9,10 @@ export const sizes = {
   banner: { width: 1400, height: 350 },
 };
 
-/** What people outside a call see of each screen in it: a small picture, and now and then a new one. */
+/**
+ * What people see of a screen in a call before they watch it: a small picture, and now and then a new
+ * one.
+ */
 export const STILL = {
   width: 320,
   height: 180,

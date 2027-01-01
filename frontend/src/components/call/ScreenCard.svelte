@@ -25,7 +25,7 @@
   $effect(() => {
     const timer = setInterval(() => {
       now = Date.now();
-      app.lookAt(server.id, person);
+      app.lookAt(server.id, screens);
     }, 5000);
     return () => clearInterval(timer);
   });

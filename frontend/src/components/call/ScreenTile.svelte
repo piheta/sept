@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade } from "svelte/transition";
   import { app } from "../../lib/app.svelte";
   import { screenMenu } from "../../lib/menus";
   import { canPopOut } from "../../lib/platform";
@@ -9,6 +10,7 @@
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import LiveBadge from "../ui/LiveBadge.svelte";
+  import Waiting from "./Waiting.svelte";
 
   type Props = {
     id: string;
@@ -28,8 +30,18 @@
   const stream = $derived(call.streams[id]);
   const name = $derived(own ? "Your screen" : `${app.nameOf(owner, app.callServer)}'s screen`);
 
-  /** The stream the picture has arrived of. Until then there is only black. */
+  /** The stream the picture has arrived of. Until then there is an old one, see STILL in picture.ts. */
   let shown = $state<MediaStream | null>(null);
+  const still = $derived(app.stills[`${call.server}/${id}`]);
+
+  // Before anyone clicks, so that it's there at once. A screen that only just began has none yet.
+  $effect(() => {
+    if (own || watching) return;
+    const look = () => app.lookAt(call.server, [{ id }]);
+    look();
+    const timer = setInterval(look, 5000);
+    return () => clearInterval(timer);
+  });
 
   const stop = () => app.attempt("Couldn't stop sharing", () => call.stopShare(id));
 </script>
@@ -39,6 +51,16 @@
   class="group card relative flex size-full items-center justify-center overflow-hidden bg-black/45 [container-type:size]"
   oncontextmenu={(e) => watching && !own && screenMenu(e, id, owner)}
 >
+  {#if still && !own && !popouts.has(id) && !(watching && stream && shown === stream)}
+    <!-- Blurred, as it's small, and not what is on the screen now. -->
+    <img
+      src={still.url}
+      alt=""
+      class="absolute size-full scale-105 object-contain blur-[2.5cqw] brightness-50"
+      out:fade={{ duration: 150 }}
+    />
+  {/if}
+
   {#if popouts.has(id)}
     <button
       type="button"
@@ -68,9 +90,7 @@
       ></video>
     {/if}
     {#if !stream || shown !== stream}
-      <p class="absolute animate-pulse text-[0.88rem] text-gray-300" role="status">
-        Waiting for picture
-      </p>
+      <Waiting />
     {/if}
 
     {#if onpick}
@@ -133,24 +153,26 @@
   {:else if small}
     <button
       type="button"
-      class="flex size-full flex-col items-center justify-center gap-1 pb-4 text-[0.82rem] font-semibold text-gray-200 hover:bg-white/5"
+      class="relative flex size-full flex-col items-center justify-center gap-1 pb-4 text-[0.82rem] font-semibold text-white hover:bg-white/5"
       onclick={(e) => {
         call.watch(id);
         onpick?.(e);
       }}
     >
-      <Avatar id={owner} size="1.75rem" />
+      {#if !still}<Avatar id={owner} size="1.75rem" />{/if}
       Watch
     </button>
   {:else}
     <div
-      class="flex size-full flex-col items-center justify-center gap-2.5 pb-5 [container-type:size]"
+      class="relative flex size-full flex-col items-center justify-center gap-2.5 pb-5 [container-type:size]"
     >
-      <Avatar
-        id={owner}
-        size="clamp(2rem, 30cqh, 5rem)"
-        class="[@container_(max-height:8.5rem)]:hidden"
-      />
+      {#if !still}
+        <Avatar
+          id={owner}
+          size="clamp(2rem, 30cqh, 5rem)"
+          class="[@container_(max-height:8.5rem)]:hidden"
+        />
+      {/if}
       <Button look="glass" icon="eye" onclick={() => call.watch(id)}>Watch</Button>
     </div>
   {/if}

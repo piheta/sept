@@ -168,7 +168,7 @@ class App {
   soundsOn = $state(load("sounds", true));
 
   #typing = $state<Record<string, number>>({});
-  /** What people's screens look like in calls that we aren't in, by server and screen. See lookAt. */
+  /** What the screens looked like that we don't watch, by server and screen. See lookAt. */
   stills = $state<Record<string, { url: string; at: number; got: number }>>({});
   #screens = new LiveScreens();
   /** The screen or camera that we want large, or "". */
@@ -287,9 +287,9 @@ class App {
     return this.nameOf(server.peer, server) + (server.peer === this.me?.key ? " (you)" : "");
   }
 
-  /** Asks for the pictures of someone's screens, unless we just did. */
-  lookAt(server: string, person: Participant) {
-    for (const { id } of screensOf(person)) {
+  /** Asks for the pictures of screens, unless we just did. */
+  lookAt(server: string, screens: { id: string }[]) {
+    for (const { id } of screens) {
       const got = this.stills[`${server}/${id}`]?.got ?? 0;
       if (Date.now() - got > STILL_MS) backend.lookAt(server, id).catch(() => {});
     }

@@ -11,10 +11,10 @@ import (
 	"github.com/piheta/sept/internal/proto"
 )
 
-// People outside a call can look at a small still picture of each screen in it, which isn't new: whoever
-// shares makes one when the screen begins, and another every few minutes, see STILL in the page. The
-// node has the newest, which it can't open, and gives it to members who ask. Nothing that they do makes
-// one come sooner. Otherwise someone could follow a screen without being in the call.
+// People who don't watch a screen, also outside its call, can look at a small still picture of it, which
+// isn't new: whoever shares makes one when the screen begins, and another every few minutes, see STILL in
+// the page. The node has the newest, which it can't open, and gives it to members who ask. Nothing that
+// they do makes one come sooner. Otherwise someone could follow a screen without being in the call.
 
 const (
 	// stillSize is what every picture is filled up to, or its size would tell the node how much is on
@@ -42,8 +42,7 @@ func (a *App) CallStill(id, picture string, at int64) error {
 	return a.sendInCall(proto.TStill, proto.Still{ID: id, Data: sealStill(s, id, data, at)})
 }
 
-// LookAt asks the node for the picture of a screen in a call that we aren't in. If there is one, it comes
-// as an event.
+// LookAt asks the node for the picture of a screen in a call. If there is one, it comes as an event.
 func (a *App) LookAt(server, screen string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

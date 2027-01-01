@@ -38,6 +38,9 @@
 
   --animate-appear: appear 120ms ease-out;
   --animate-flash: flash 1.8s ease-out;
+  /* While a screen's picture is on its way, see Waiting.svelte. */
+  --animate-light: light 2s ease-in-out 500ms infinite both;
+  --animate-late: late 200ms 5s both;
 
   @keyframes appear {
     from {
@@ -48,6 +51,19 @@
   @keyframes flash {
     from {
       background-color: rgb(255 255 255 / 0.16);
+    }
+  }
+  @keyframes light {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes late {
+    from {
+      opacity: 0;
     }
   }
 }

@@ -422,7 +422,7 @@ export interface Backend {
   savePlan(server: string, plan: Plan): Promise<void>;
   markRead(server: string, channel: string): Promise<void>;
   typing(server: string, channel: string): Promise<void>;
-  /** Asks for the picture of a screen in a call that we aren't in. If there is one, it comes as an event. */
+  /** Asks for the small picture of a screen that we don't watch. If there is one, it comes as an event. */
   lookAt(server: string, screen: string): Promise<void>;
   /** Newest first, across every text channel of the server. */
   search(server: string, query: string): Promise<Message[]>;

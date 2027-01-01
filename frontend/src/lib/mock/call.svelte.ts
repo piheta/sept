@@ -99,6 +99,8 @@ class MockCall implements CallEngine {
   #volumes = $state<Record<string, number>>({});
   #timer: ReturnType<typeof setInterval> | undefined;
   #next = 0;
+  /** The same as `watching`, see Call. */
+  #watched: string[] = [];
 
   #people(): Participant[] {
     return (
@@ -164,6 +166,7 @@ class MockCall implements CallEngine {
 
   async leave() {
     clearInterval(this.#timer);
+    this.#watched = [];
     for (const s of Object.values(this.streams)) s.getTracks().forEach((t) => t.stop());
     for (const server of world.servers) {
       for (const c of server.calls) c.participants = c.participants.filter((p) => p.key !== me.key);
@@ -238,8 +241,8 @@ class MockCall implements CallEngine {
   setView() {}
 
   watch(id: string) {
-    if (this.watching.includes(id)) return;
-    this.watching = [...this.watching, id];
+    if (this.#watched.includes(id)) return;
+    this.watching = this.#watched = [...this.#watched, id];
     setTimeout(() => {
       if (!this.watching.includes(id) || this.streams[id]) return;
       const stream = id.endsWith("-camera") ? fakeCamera(id) : fakeScreen(kindOf(id));
@@ -248,7 +251,8 @@ class MockCall implements CallEngine {
   }
 
   unwatch(id: string) {
-    this.watching = this.watching.filter((w) => w !== id);
+    if (!this.#watched.includes(id)) return;
+    this.watching = this.#watched = this.#watched.filter((w) => w !== id);
     this.#drop(id);
   }
 

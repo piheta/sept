@@ -7,6 +7,7 @@
   import Icon from "../ui/Icon.svelte";
   import LiveBadge from "../ui/LiveBadge.svelte";
   import VolumeSlider from "../ui/VolumeSlider.svelte";
+  import Waiting from "./Waiting.svelte";
 
   /**
    * All there is in the window of a screen. Tips and menus appear in the main window, so
@@ -75,9 +76,13 @@
     ></video>
   {/if}
   {#if !stream || shown !== stream}
-    <p class="absolute animate-pulse text-[0.88rem] text-gray-300" role="status">
-      {call.status === "reconnecting" ? "Connection lost. Reconnecting" : "Waiting for picture"}
-    </p>
+    {#if call.status === "reconnecting"}
+      <p class="absolute animate-pulse text-[0.88rem] text-gray-300" role="status">
+        Connection lost. Reconnecting
+      </p>
+    {:else}
+      <Waiting />
+    {/if}
   {/if}
 
   <!-- Stands in for a title bar, which there is none of on a Mac. -->

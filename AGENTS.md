@@ -271,9 +271,10 @@ released, and what to keep in mind while doing it.
   - Whoever films sends a second, smaller picture (`KindSmall`) only while someone's line needs one
     and others need more. Layers in one picture would be simpler, but the Mac's web view can't.
 - **Pictures of screens** (`internal/app/still.go`, `STILL` in `lib/picture.ts`) are for members who
-  aren't in the call, and show in a card in the sidebar. Whoever shares makes a small one when the
-  screen begins, and another every five minutes. The node keeps the newest of each screen in
-  memory, sealed, and gives it to members who ask.
+  aren't in the call, and show in a card in the sidebar. In the call they show blurred, until someone
+  watches the screen itself. Whoever shares makes a small one when the screen begins, and another
+  every five minutes. The node keeps the newest of each screen in memory, sealed, and gives it to
+  members who ask.
   - Nothing that someone outside the call does may make a newer one come. Otherwise a changed
     app could follow the screen without anyone in the call seeing that. So only the clock of
     whoever shares counts, and no question ever reaches them. After a lost connection their

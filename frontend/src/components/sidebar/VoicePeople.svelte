@@ -32,7 +32,7 @@
 
   /** Asks for the pictures while the card waits, so that they are there when it opens. */
   function look(person: Participant) {
-    if (!joined) app.lookAt(server.id, person);
+    if (!joined) app.lookAt(server.id, screensOf(person));
     show(person.session);
   }
 

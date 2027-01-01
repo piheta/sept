@@ -62,7 +62,7 @@ interface Screen {
   quality: ShareQuality;
   /** The share's id, or empty while it isn't published. */
   id: string;
-  /** What people outside the call see of it, and when that was made. */
+  /** What people see of it who don't watch it, and when that was made. */
   still?: { jpeg: string; at: number };
 }
 
@@ -756,8 +756,8 @@ class Call implements CallEngine {
   }
 
   /**
-   * Makes a picture of a screen for people outside the call, and another when it's time. Only this
-   * clock decides that: if they had a say in it, they could follow the screen from out there.
+   * Makes a picture of a screen for people who don't watch it, and another when it's time. Only this
+   * clock decides that: if those outside the call had a say in it, they could follow the screen.
    */
   async #keepStill(screen: Screen) {
     const [video] = screen.stream.getVideoTracks();

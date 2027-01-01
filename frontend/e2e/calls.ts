@@ -49,6 +49,21 @@ test("a screen can be watched, stopped and shared again", async ({ world }) => {
   }
 });
 
+test("an old picture of a screen shows blurred until it's watched", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await ann.join();
+  await ann.share();
+  await bob.join();
+  const old = bob.page.locator("[data-tile] img[src^='data:image/jpeg']");
+  await expect(old).toHaveCSS("filter", /blur/, { timeout: 15_000 }); // Ann's app makes it first
+  await bob.button("Watch").click();
+  await bob.sees(bob.page.getByLabel("Ann's screen", { exact: true }));
+  await expect(old).toHaveCount(0);
+  await bob.button("Stop watching").click();
+  await expect(old).toBeVisible();
+});
+
 /** Bob watches this many screens of Ann's. */
 async function watching(world: World, count = 1, system = "") {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob", { system })];
