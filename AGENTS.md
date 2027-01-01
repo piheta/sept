@@ -67,7 +67,7 @@ released, and what to keep in mind while doing it.
 |------|------------|
 | `main.go`, `windowdrag_*.go`, `webview_*.go` | Starts Wails and the window. Since macOS 27 the window is moved by our own code, see below. Writing Tools, the Siri button and trackpad pressure are turned off in the page |
 | `internal/app` | All app logic, without UI. Wails binds the exported methods of `App` for the page, and events go out with `emit` |
-| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login, windows for chats, and those that the page opens on a Mac |
+| `internal/desktop` | Sept outside its window: notifications, the number on the icon, the menu bar or tray, starting at login, windows for chats, and those that the page opens for screens |
 | `internal/store` | The app's SQLite database. The schema is in `schema.sql`, and migrations are in `prepare` |
 | `internal/proto` | Frames between apps and nodes |
 | `internal/client` | Keeps an app connected to a node |
@@ -297,18 +297,27 @@ released, and what to keep in mind while doing it.
 - **Screens in their own window** (`lib/popouts.svelte.ts`, `internal/desktop/popout_*.go`). The page
   opens these with `window.open`, and not Wails, so that they share its memory. They show the
   same stream, without receiving or decoding it again. Sound, tips and menus stay in the main
-  window. On a Mac our own code makes the window, and WebView2 does it by itself. It doesn't
+  window. Our own code makes the window, as Wails has no way for that. WebView2 doesn't
   give such windows our files, so they get the styles as text. WebKitGTK can't open any, and
   the button is hidden there. Our own screens have none either, as they would show themselves.
   `lib/popout.ts` has the rules for when one stays or closes.
   - They are on top of everything else, also of other apps, until someone turns that off with the pin.
     That goes for all of them, and the page remembers it. While one fills the screen, none is on top.
-  - On a Mac they have no title bar, and the picture moves them. One on top never takes the keyboard
+  - They have no title bar, and the picture moves them. On a Mac, one on top never takes the keyboard
     from another app. That can't be changed for a window that is there already, so all are of the
     kind that can do both. WebKit ignores the pointer in such a window, so our code tells the page.
     How far on top they are is one line in `settle`.
-  - On Windows WebView2 draws a title bar into the window itself, so it can't be taken off. Our code
-    only finds the window by its process, and puts it on top.
+  - By itself WebView2 opens a window with a title bar and an address, which can't be taken off. So
+    `popout_windows.go` answers the page with a web view in a window of Wails (`NativeContent`). That view
+    has to come from the environment of the main page, or the two share nothing. Wails keeps this to
+    itself, so `pageIn` gets it by reflection, and `webview_windows.go` calls WebView2. Should a newer
+    Wails change that, a test fails, and people get the window of WebView2. No test on GitHub opens these
+    windows, and Wails calls `NativeContent` experimental. So try them by hand after each update of Wails.
+  - There the page tells the app when to move or resize the window (`MovePopout`), and may have to fill
+    it a second time, once the window has got its view.
+  - The window keeps the shape of its picture. A Mac does that by itself. On Windows our code corrects each
+    size that someone drags it to (`resized`), and any that it gets in another way (`settle`). The page
+    says when the picture has another shape (`ShapePopouts`).
 - **Chats in their own window** (`internal/desktop/chats.go`, `lib/windows.svelte.ts`). A channel or a
   chat that is dragged out of the main window gets one, or by its menu. Unlike that of a screen, it's a
   window of Wails with the whole page in it, and `own` (`lib/own.ts`) is the chat in its address:
@@ -327,6 +336,13 @@ released, and what to keep in mind while doing it.
     and brings a strip with the X along (`TitleBar.svelte`). Linux draws a title bar of its own.
   - These windows don't come back after Sept quits, but the text does, in the main window. An update doesn't
     restart Sept while one is open. Closing one never ends the call.
+- **Corners** (`corners_windows.go`, and `round` in `app.css`). Windows 11 rounds those of windows, and Windows
+  10 doesn't. So there each page asks the app first (`RoundCorners`), which makes its window see-through, and
+  then draws round ones. Until then, and wherever that fails, the window is a dark one with square corners.
+  It is that again while its page is gone after a crash (`whenPageFails`), or nobody would see it.
+  - Everything that reaches a corner has to be in `#app`, which cuts it off. Only a dialog isn't: its
+    backdrop and its title bar go by `--corner`.
+  - Don't use `BackgroundTypeTransparent` for that: such a window can be invisible without a graphics card.
 - **Private chats** (`internal/app/chats.go`):
   - A chat is a server with two members and the single channel `chat`. Its id comes from
     both people's ids. Whoever starts it makes its first key, and either can make the next
@@ -533,6 +549,10 @@ when a call breaks in a way that the others didn't catch, and see it fail withou
   Its `loss` and `speed` make it a bad one, also in the middle of a call.
 - It can't tell how a call sounds, and it knows nothing of real microphones or the web
   views of Windows and macOS. Try those by hand.
+
+`wails3 task e2e-windows` does the same for the windows of Windows (`frontend/e2e/windows.ts`): it opens
+the app itself there, moves the real pointer, and keeps pictures of the screen in `bin/pictures`. So don't
+use the computer meanwhile.
 
 ### End to end by hand, with real apps and a real node
 

@@ -164,7 +164,6 @@ func main() {
 	frame := &application.WindowTheme{BorderColour: &border}
 	fixWindowDrag()
 	adjustWebView()
-	desktop.AllowPopouts()
 	look := application.WebviewWindowOptions{
 		// The page draws the title bar there, see TitleBar.svelte.
 		Frameless:        runtime.GOOS == "windows",
@@ -186,6 +185,8 @@ func main() {
 		Windows: application.WindowsWindow{
 			Theme:       application.Dark,
 			CustomTheme: application.ThemeSettings{DarkModeActive: frame, DarkModeInactive: frame},
+			// The page rounds the corners there, and the shadow would stay square.
+			DisableFramelessWindowDecorations: desktop.SquareCorners(),
 		},
 	}
 	first := look

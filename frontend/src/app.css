@@ -72,6 +72,8 @@
   :root {
     /* How high our own title bar is, where there is one. */
     --bar: 0px;
+    /* The corners of the window, where we draw them. */
+    --corner: 0px;
     /* The room above the panels. Our title bar is that room, where there is one. */
     --lead: 0.625rem;
     /* Where the nub of a hidden sidebar begins, below the title bar: 64px high, in the middle. */
@@ -97,6 +99,24 @@
      the window's own colour, see main.go. */
   html.solid {
     background-color: rgb(25 31 40);
+  }
+
+  /* A window that Windows 10 leaves square, see RoundCorners. Nothing covers what is behind its
+     corners, which go around those of the panels. It has no shadow to set it off. */
+  html.round:not(:fullscreen) {
+    --corner: calc(var(--radius-panel) + 0.5rem);
+    background: none;
+  }
+
+  html.round #app {
+    contain: paint; /* also what is fixed */
+    background-color: rgb(25 31 40);
+    box-shadow: var(--edge);
+  }
+
+  html.round #app,
+  html.round dialog::backdrop {
+    border-radius: var(--corner);
   }
 
   html.windows:not(:fullscreen) {

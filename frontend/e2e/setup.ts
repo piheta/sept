@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, type Person } from "./world";
+import { covers, expect, methodOf, test, type Person } from "./world";
 
 declare global {
   interface Window {
@@ -533,6 +533,74 @@ test("the header of a chat's window moves and closes it on Windows", async ({ wo
   ).toBe(true);
   await dialog.getByRole("button", { name: "Close window" }).click();
   await expect(here).toHaveValue("not sent");
+});
+
+/** Plays a window of Windows 10, which leaves its corners to the page. Here is none. */
+async function squareWindow({ page }: Person) {
+  const window = { maximised: false };
+  const roundCorners = methodOf("RoundCorners");
+  await page.context().route("**/wails/runtime", (route) => {
+    const { object, method, args } = route.request().postDataJSON() as {
+      object: number;
+      method: number;
+      args?: { methodID?: number };
+    };
+    if (args?.methodID === roundCorners) return route.fulfill({ json: true });
+    if (object === 6 && method === 14) return route.fulfill({ json: window.maximised });
+    return route.fallback();
+  });
+  return window;
+}
+
+test("the window has round corners where Windows leaves them square", async ({ world }) => {
+  const bob = await world.newcomer("Bob", { system: "Windows NT 10.0" });
+  const { page } = bob;
+  await expect(bob.button("Skip")).toBeVisible();
+  expect(await covers(page)).toEqual([255, 255]);
+
+  const window = await squareWindow(bob);
+  await page.reload();
+  const isRound = () => expect.poll(() => covers(page)).toEqual([0, 255]);
+  await expect(bob.button("Skip")).toBeVisible();
+  await isRound();
+  await world.setUp(bob);
+  await isRound();
+  const close = page.getByRole("button", { name: "Close window" });
+  await close.hover();
+  await isRound();
+  await page.setViewportSize({ width: 400, height: 300 });
+  await bob.button(/^Show sidebar/).click(); // which goes over all of it
+  await expect(bob.button("Close sidebar")).toBeVisible();
+  await isRound();
+  await page.setViewportSize({ width: 1000, height: 640 });
+  await bob.button("Create a server").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await close.last().hover();
+  await isRound();
+
+  window.maximised = true;
+  await page.evaluate(() => dispatchEvent(new Event("resize")));
+  await expect.poll(() => covers(page)).toEqual([255, 255]);
+});
+
+test("a chat's window has round corners where Windows leaves them square", async ({ world }) => {
+  const bob = await world.person("Bob", { system: "Windows NT 10.0" });
+  await world.server(bob);
+  await write(bob, "soup is ready");
+  await popOut(bob, "general");
+  const window = await squareWindow(bob);
+  const { page } = await world.chatWindow(bob);
+  const message = page.getByText("soup is ready");
+  await expect(message).toBeVisible();
+  await expect.poll(() => covers(page)).toEqual([0, 255]);
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(await covers(page)).toEqual([0, 255]);
+
+  window.maximised = true;
+  await page.evaluate(() => dispatchEvent(new Event("resize")));
+  await expect.poll(() => covers(page)).toEqual([255, 255]);
 });
 
 test("a server's page shows everyone what the others put there", async ({ world }) => {

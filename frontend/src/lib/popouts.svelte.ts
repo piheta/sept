@@ -15,6 +15,8 @@ export class Popout implements Shown {
   /** Whether it fills the screen. */
   filled = $state(false);
   view: Record<string, unknown> | null = null;
+  /** What we filled. A window that loads again gets a new one. */
+  page: Document | null = null;
 
   constructor(
     id: string,
@@ -37,6 +39,16 @@ function dress(page: Document) {
     .join("\n");
   page.head.append(style);
   page.documentElement.lang = "en";
+  page.documentElement.classList.toggle("round", isWindows);
+}
+
+/** What a window shows, or nothing if that is from elsewhere. Then we may not look. */
+function pageOf(opened: Window) {
+  try {
+    return opened.document;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -62,8 +74,7 @@ class Popouts {
         const timer = setInterval(() => this.#follow(), 250);
         return () => clearInterval(timer);
       });
-      // Again for each new one, see KeepOnTop. Nothing is on top while one fills the screen, or it
-      // would hide whatever someone switches to.
+      // Nothing is on top while one fills the screen, or it would hide whatever someone switches to.
       $effect(() => {
         if (!own) void backend.keepOnTop(this.#onTop && !this.#all.some((p) => p.filled));
       });
@@ -90,34 +101,25 @@ class Popouts {
   open(id: string, owner: string) {
     const picture = call.streams[id]?.getVideoTracks()[0]?.getSettings() ?? {};
     const { width, height } = opening(picture, this.#onTop);
-    const opened = window.open(
-      "",
-      "",
-      `popup,width=${width},height=${height}${this.#corner(width, height)}`,
-    );
+    // Where it goes is up to popout_darwin.go and popout_windows.go.
+    const opened = window.open("", "", `popup,width=${width},height=${height}`);
     if (!opened) return app.toast("error", "Couldn't open a window", "The system didn't allow it.");
-    dress(opened.document);
     const popout = new Popout(id, owner, opened);
-    // Its own menu can reload it, which would leave it empty. WebKit ignores a close right then.
-    opened.addEventListener("pagehide", () => setTimeout(() => this.close(popout.id)));
-    popout.view = mount(PopOut, { target: opened.document.body, props: { popout } });
+    this.#fill(popout);
     this.#all = [...this.#all, popout];
   }
 
-  /**
-   * On Windows, one on top opens in the bottom right corner, above those in the way. On a Mac
-   * popout_darwin.go finds the place.
-   */
-  #corner(width: number, height: number) {
-    if (!isWindows || !this.#onTop) return "";
-    const { availLeft, availTop } = screen as Screen & Record<"availLeft" | "availTop", number>;
-    const tall = height + 48; // with its title bar
-    const left = availLeft + screen.availWidth - width - 16;
-    let top = availTop + screen.availHeight - tall;
-    const taken = ({ window: w }: Popout) =>
-      w.screenX + w.outerWidth > left && w.screenY < top + tall && w.screenY + w.outerHeight > top;
-    for (let other; (other = this.#all.find(taken));) top = other.window.screenY - tall;
-    return `,left=${left},top=${Math.max(availTop, top)}`;
+  #fill(popout: Popout) {
+    if (popout.view) void unmount(popout.view);
+    const { window: opened } = popout;
+    popout.page = opened.document;
+    dress(popout.page);
+    // On a Mac its own menu can reload it, which would leave it empty. WebKit ignores a close right
+    // then. On Windows it may only now get the view that we made for it, and is filled again.
+    opened.addEventListener("pagehide", () =>
+      setTimeout(() => (isWindows ? this.#follow() : this.close(popout.id))),
+    );
+    popout.view = mount(PopOut, { target: popout.page.body, props: { popout } });
   }
 
   close(id: string) {
@@ -137,7 +139,9 @@ class Popouts {
     const now = { status, watching, people: app.callPeople };
     for (const popout of this.#all) {
       const taken = this.#all.map((p) => p.id);
+      const page = pageOf(popout.window);
       if (popout.window.closed || !follow(popout, now, taken)) this.#end(popout);
+      else if (isWindows && page && page !== popout.page) this.#fill(popout);
     }
   }
 }

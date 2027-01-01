@@ -32,7 +32,7 @@
 {:else if isWindows}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="drag fixed inset-x-0 top-0 z-40 flex h-(--bar) justify-end overflow-hidden"
+    class="drag fixed inset-x-0 top-0 z-40 flex h-(--bar) justify-end overflow-hidden rounded-t-(--corner)"
     onmousedown={(e) => e.preventDefault()}
     ondblclick={(e) => e.target === e.currentTarget && frame.run("ToggleMaximise")}
   >

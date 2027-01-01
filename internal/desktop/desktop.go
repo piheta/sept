@@ -124,6 +124,7 @@ func (d *Desktop) Hidden() bool {
 //wails:ignore
 func (d *Desktop) Attach(window *application.WebviewWindow, look application.WebviewWindowOptions) {
 	d.window, d.look = window, look
+	d.prepareWindows()
 	d.reopen()
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
@@ -218,8 +219,24 @@ func (d *Desktop) placeButtons(fullscreen bool) {
 }
 
 // KeepOnTop keeps the windows of screens on top of everything else, or no longer. The page opens those
-// itself, and calls this again after each: Windows only takes it for windows that are open.
+// itself.
 func (d *Desktop) KeepOnTop(on bool) { d.keepOnTop(on) }
+
+// MovePopout is for a press in the window of a screen on Windows, which has nothing around the picture
+// to take hold of: it moves the window, or resizes it at an edge such as "se".
+func (d *Desktop) MovePopout(edge string) { d.movePopout(edge) }
+
+// ShapePopouts is for a picture that has another shape than before, in the window of a screen on
+// Windows. The window takes that on, and keeps it while someone resizes it.
+func (d *Desktop) ShapePopouts() { d.shapePopouts() }
+
+// RoundCorners is how a page asks whether to round the corners of its window, as some systems leave them
+// square. If so, what is behind the window shows from then on where the page has nothing. Until then the
+// window has a colour, and is there without its page.
+func (d *Desktop) RoundCorners(ctx context.Context) bool {
+	window, ok := ctx.Value(application.WindowKey).(*application.WebviewWindow)
+	return ok && roundCorners(window, d.look.BackgroundColour)
+}
 
 // Show brings the window to the front, also when it is closed.
 //

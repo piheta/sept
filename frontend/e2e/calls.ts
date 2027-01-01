@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { expect, test, type Person, type World } from "./world";
+import { covers, expect, methodOf, test, type Person, type World } from "./world";
 
 test("everyone hears everyone, but nobody who is muted", async ({ world }) => {
   const [ann, bob, cat] = [
@@ -121,7 +120,7 @@ async function watching(world: World, count = 1, system = "") {
   const inCall = bob.page.locator("[data-tile]").getByLabel("Ann's screen", { exact: true });
   await bob.button(count > 1 ? "Watch all" : "Watch: Ann's screen").click();
   await expect(inCall).toHaveCount(count);
-  return { bob, inCall };
+  return { ann, bob, inCall };
 }
 
 /** Moves the first screen that someone watches to its own window. */
@@ -129,6 +128,19 @@ async function popOut(person: Person) {
   const opened = person.page.waitForEvent("popup");
   await person.button("Open in new window").first().click();
   return opened;
+}
+
+/** What the page asks the app to do with such windows, by the name of a method of Desktop. */
+async function askedOf(person: Person, method: string) {
+  const [id, asked] = [methodOf(method), [] as unknown[]];
+  await person.page.route("**/wails/runtime", (route) => {
+    const { args } = route.request().postDataJSON() as {
+      args?: { methodID?: number; args: unknown[] };
+    };
+    if (args?.methodID === id) asked.push(args.args[0]);
+    return route.fallback();
+  });
+  return asked;
 }
 
 test.describe("a screen in its own window", () => {
@@ -147,14 +159,86 @@ test.describe("a screen in its own window", () => {
     for (const window of windows) await bob.sees(window.locator("video"));
   });
 
-  test("opens beside the others on Windows", async ({ world }) => {
+  test("is moved and resized by what it shows on Windows", async ({ world }) => {
+    const { bob } = await watching(world, 1, "Windows NT 10.0");
+    const window = await popOut(bob);
+    await bob.sees(window.locator("video"));
+    // Nothing moves here, so this is about what the page tells the app.
+    const asked = await askedOf(bob, "MovePopout");
+    const { mouse } = window;
+    const pull = async (x: number, y: number) => {
+      await mouse.move(x, y);
+      await mouse.down();
+      for (let i = 1; i < 9; i++) await mouse.move(x - i, y - i);
+      await mouse.up();
+    };
+    await pull(200, 100);
+    await expect.poll(() => asked).toEqual([""]);
+    await pull(478, 268);
+    await pull(478, 130);
+    await expect.poll(() => asked).toEqual(["", "se", "e"]);
+
+    // A double click is still for full screen, where nothing moves. Nor do the buttons move it.
+    const pin = (await window.getByRole("button", { name: "Keep on top" }).boundingBox())!;
+    await pull(pin.x + 20, pin.y + 20);
+    await mouse.dblclick(200, 100);
+    await expect.poll(() => window.evaluate(() => !!document.fullscreenElement)).toBe(true);
+    await pull(200, 100);
+    await pull(1, 100);
+    expect(asked).toEqual(["", "se", "e"]);
+  });
+
+  test("takes on the shape of its picture on Windows", async ({ world }) => {
+    const { ann, bob } = await watching(world, 1, "Windows NT 10.0");
+    const asked = await askedOf(bob, "ShapePopouts");
+    const video = (await popOut(bob)).locator("video");
+    await bob.sees(video);
+    const before = asked.length;
+    await ann.page.evaluate(() => (window.tall = true));
+    await expect.poll(() => asked.length).toBeGreaterThan(before);
+    const isTall = (v: HTMLVideoElement) => v.videoWidth < v.videoHeight;
+    expect(await video.evaluate(isTall)).toBe(true);
+  });
+
+  test("doesn't open what is dropped on it", async ({ world }) => {
+    const { bob } = await watching(world);
+    const window = await popOut(bob);
+    const refused = await window.locator("video").evaluate((v) =>
+      ["dragover", "drop"].map((type) => {
+        return !v.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true }));
+      }),
+    );
+    expect(refused).toEqual([true, true]);
+  });
+
+  test("closes as usual when another one shows something else on Windows", async ({ world }) => {
     const { bob } = await watching(world, 2, "Windows NT 10.0");
-    const [first, second] = [await popOut(bob), await popOut(bob)];
-    const top = (window: typeof first) => window.evaluate(() => window.screenY);
-    const [low, high] = [await top(first), await top(second)];
-    expect(high).toBeLessThan(low);
-    await first.getByRole("button", { name: "Close window" }).click();
-    expect(await top(await popOut(bob))).toBe(low);
+    const [lost, window] = [await popOut(bob), await popOut(bob)];
+    await lost.route("http://elsewhere.test/", (route) => route.fulfill({ body: "elsewhere" }));
+    await lost.evaluate(() => void (location.href = "http://elsewhere.test/"));
+    await expect(lost.getByText("elsewhere")).toBeVisible();
+    await window.getByRole("button", { name: "Stop watching" }).click();
+    await expect.poll(() => window.isClosed()).toBe(true);
+    await bob.leave();
+    await expect.poll(() => lost.isClosed()).toBe(true);
+  });
+
+  test("has round corners on Windows, with nothing around them", async ({ world }) => {
+    const { bob } = await watching(world, 1, "Windows NT 10.0");
+    const window = await popOut(bob);
+    await bob.sees(window.locator("video"));
+    expect(await covers(window)).toEqual([0, 255]);
+  });
+
+  test("is filled again when it loads again on Windows", async ({ world }) => {
+    const { bob } = await watching(world, 1, "Windows NT 10.0");
+    const window = await popOut(bob);
+    await bob.sees(window.locator("video"));
+    await window.evaluate(() => location.reload());
+    await expect(window.getByRole("button", { name: "Close window" })).toHaveCount(1);
+    await bob.sees(window.locator("video"));
+    await window.getByRole("button", { name: "Close window" }).click();
+    await expect.poll(() => window.isClosed()).toBe(true);
   });
 
   test("goes back to the call when its window is closed", async ({ world }) => {
@@ -199,20 +283,9 @@ test.describe("a screen in its own window", () => {
   test("asks to be on top of other apps, but not while one fills the screen", async ({ world }) => {
     const { bob } = await watching(world);
     // Nothing here can be on top, so this is about what the page tells the app.
-    const bindings = "bindings/github.com/piheta/sept/internal/desktop/desktop.ts";
-    const keepOnTop = Number(
-      /KeepOnTop\([^}]*ByID\((\d+)/.exec(readFileSync(bindings, "utf8"))![1],
-    );
-    const asked: unknown[] = [];
-    await bob.page.route("**/wails/runtime", (route) => {
-      const { args } = route.request().postDataJSON() as {
-        args?: { methodID?: number; args: unknown[] };
-      };
-      if (args?.methodID === keepOnTop) asked.push(args.args[0]);
-      return route.fallback();
-    });
+    const asked = await askedOf(bob, "KeepOnTop");
     const window = await popOut(bob);
-    await expect.poll(() => asked).toEqual([true]); // Windows needs it again for each new one
+    await expect.poll(() => asked).toEqual([true]); // as at the start
     await window.getByRole("button", { name: "Full screen" }).click();
     await expect.poll(() => asked).toEqual([true, false]);
     await window.getByRole("button", { name: "Exit full screen" }).click();

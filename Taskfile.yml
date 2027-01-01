@@ -97,3 +97,14 @@ tasks:
       - go build -tags server,production -o "{{.BIN_DIR}}/sept-server{{exeExt}}" .
       - task: node
       - cd frontend && bunx playwright test
+
+  e2e-windows:
+    summary: Plays what Sept does with its windows on Windows, which takes the pointer and the keyboard
+    platforms: [windows]
+    deps:
+      - task: common:build:frontend
+    cmds:
+      - go build -tags server,production -o "{{.BIN_DIR}}/sept-server.exe" .
+      - go build -o "{{.BIN_DIR}}/sept-hand.exe" ./frontend/e2e/hand
+      - task: node
+      - cd frontend && bunx playwright test -c windows.config.ts

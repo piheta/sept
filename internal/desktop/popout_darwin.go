@@ -282,11 +282,15 @@ static bool opensWindows(void) {
 */
 import "C"
 
-// AllowPopouts lets the page open windows for shared screens, which Wails has no way for.
-// It must run before the window is made.
-func AllowPopouts() { C.allowPopouts() }
+// prepareWindows lets the page open windows for shared screens, which Wails has no way for.
+// It must run before the main window is made.
+func (d *Desktop) prepareWindows() { C.allowPopouts() }
 
 func (d *Desktop) keepOnTop(on bool) { C.keepOnTop(C.bool(on)) }
+
+// The view does both by itself.
+func (d *Desktop) movePopout(string) {}
+func (d *Desktop) shapePopouts()     {}
 
 // opensWindows is for the test, which can't use C.
 func opensWindows() bool { return bool(C.opensWindows()) }

@@ -438,8 +438,14 @@ export interface Backend {
   startAtLogin(on: boolean): Promise<void>;
   /** Shows or hides the three buttons in the top left of a Mac's window. */
   showButtons(on: boolean): Promise<void>;
-  /** Keeps the windows of screens on top of everything else. For Windows, again after each opens. */
+  /** Keeps the windows of screens on top of everything else. */
   keepOnTop(on: boolean): Promise<void>;
+  /** For a press in such a window on Windows: moves it, or resizes it at an edge such as "se". */
+  movePopout(edge: string): Promise<void>;
+  /** Has such windows take on the shape of their picture, after that changed. */
+  shapePopouts(): Promise<void>;
+  /** Whether the page rounds the corners of its window, which is see-through from then on. */
+  roundCorners(): Promise<boolean>;
 
   /** Opens a chat in a window of its own, or brings that to the front. `at` is a point in this one. */
   openChatWindow(place: Place, title: string, at: { x: number; y: number } | null): Promise<void>;

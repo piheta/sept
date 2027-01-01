@@ -2,11 +2,12 @@
 
 package desktop
 
-// AllowPopouts is only needed on a Mac.
-func AllowPopouts() {
-	// WebKitGTK opens no windows.
-}
+// WebKitGTK opens no windows for the page.
 
-func (d *Desktop) keepOnTop(bool) {
-	// There are none.
-}
+func (d *Desktop) prepareWindows() {}
+
+func (d *Desktop) keepOnTop(bool) {}
+
+func (d *Desktop) movePopout(string) {}
+
+func (d *Desktop) shapePopouts() {}

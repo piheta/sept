@@ -152,6 +152,9 @@ export const backend: Backend = {
   startAtLogin: Desktop.StartAtLogin,
   showButtons: Desktop.ShowButtons,
   keepOnTop: Desktop.KeepOnTop,
+  movePopout: Desktop.MovePopout,
+  shapePopouts: Desktop.ShapePopouts,
+  roundCorners: Desktop.RoundCorners,
 
   openChatWindow: Desktop.OpenChat,
   chatWindows: () => Desktop.Chats() as Promise<OwnWindow[]>,

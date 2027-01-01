@@ -572,6 +572,11 @@ const demo: Backend = {
   },
   async showButtons() {},
   async keepOnTop() {},
+  async movePopout() {},
+  async shapePopouts() {},
+  async roundCorners() {
+    return false;
+  },
   async openChatWindow(place, _title, at) {
     windows.open(place, at);
   },

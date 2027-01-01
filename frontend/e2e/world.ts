@@ -1,15 +1,17 @@
 // Real apps, built without a window, on a real node. Each person has an app of their
 // own, and a page in a headless browser that is used the way a person would.
-import { test as base, expect, type Browser, type Page } from "@playwright/test";
+import { test as base, chromium, expect, type Browser, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createSocket, type Socket } from "node:dgram";
 import { once } from "node:events";
-import { mkdirSync, openSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-const bin = process.env.SEPT_BIN ?? resolve(import.meta.dirname, "../../bin");
+export const bin = process.env.SEPT_BIN ?? resolve(import.meta.dirname, "../../bin");
 
-const program = (name: string) => `${bin}/${name}${process.platform === "win32" ? ".exe" : ""}`;
+export const program = (name: string) =>
+  `${bin}/${name}${process.platform === "win32" ? ".exe" : ""}`;
 
 /** What the page's sounds are, by their notes, see lib/sounds.ts. */
 const TUNES: Record<string, string> = {
@@ -31,6 +33,8 @@ declare global {
     /** Whether the next screen comes with sound, and whether a lot happens on it. */
     loud: boolean;
     busy: boolean;
+    /** Whether screens are higher than wide, also in the middle of sharing one. */
+    tall: boolean;
     tunes: number[][];
   }
 }
@@ -101,8 +105,10 @@ function prepare({ udp, port }: { udp: boolean; port: number }) {
     const g = canvas.getContext("2d")!;
     let x = 0;
     setInterval(() => {
+      const [width, height] = window.tall ? [720, 1280] : [1280, 720];
+      if (canvas.width !== width) Object.assign(canvas, { width, height });
       g.fillStyle = "#224";
-      g.fillRect(0, 0, 1280, 720);
+      g.fillRect(0, 0, width, height);
       g.fillStyle = "#fff";
       g.fillRect((x += 9) % 1280, 240, 160, 240);
       for (let i = 0; window.busy && i < 400; i++) {
@@ -201,6 +207,31 @@ function prepare({ udp, port }: { udp: boolean; port: number }) {
     tune.push(this.frequency.value);
     start.call(this, at);
   };
+}
+
+/** The number that the page calls a method of Desktop by. */
+export function methodOf(name: string): number {
+  const bindings = "bindings/github.com/piheta/sept/internal/desktop/desktop.ts";
+  const made = new RegExp(`${name}\\([^}]*ByID\\((\\d+)`).exec(readFileSync(bindings, "utf8"));
+  return Number(made![1]);
+}
+
+/** How much a page covers at most of what is behind its corners, and at least at its edges, up to 255. */
+export async function covers(page: Page): Promise<number[]> {
+  const picture = await page.screenshot({ omitBackground: true });
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+    g.drawImage(bitmap, 0, 0);
+    const at = (x: number, y: number) => g.getImageData(x, y, 1, 1).data[3];
+    const [right, bottom] = [bitmap.width - 1, bitmap.height - 1];
+    const [x, y] = [right >> 1, bottom >> 1];
+    return [
+      Math.max(at(0, 0), at(right, 0), at(0, bottom), at(right, bottom)),
+      Math.min(at(x, 0), at(x, bottom), at(0, y), at(right, y)),
+    ];
+  }, picture.toString("base64"));
 }
 
 export class Person {
@@ -523,13 +554,41 @@ export class World {
    * have a line to the node that can be bad.
    */
   async person(name: string, options?: Parameters<World["newcomer"]>[1]): Promise<Person> {
-    const person = await this.newcomer(name, options);
+    return this.setUp(await this.newcomer(name, options));
+  }
+
+  /** Sets Sept up as someone new, without words. */
+  async setUp(person: Person) {
     await person.button("Skip").click();
-    await person.page.getByPlaceholder("Name").fill(name);
+    await person.page.getByPlaceholder("Name").fill(person.name);
     await person.button("Continue").click();
     await person.button("Skip").click(); // the words
     await expect(person.button("Skip")).toBeHidden();
     return person;
+  }
+
+  /**
+   * The same with the app as people have it, windows and all, for windows.ts. Its page is reached
+   * through a port for debugging.
+   */
+  async real(name: string, more = "") {
+    const port = this.#port + ++this.#ports;
+    const fake = "--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --mute-audio";
+    const about = {
+      SEPT_DATA: `${this.dir}/${name}`,
+      APPDATA: mkdtempSync(`${tmpdir()}/sept-`), // for what the web view keeps by itself
+      SEPT_BROWSER: `--remote-debugging-port=${port} --disable-backgrounding-occluded-windows ${fake} ${more}`,
+    };
+    const start = () => this.#run("sept-real", [], name, about);
+    const app = start();
+    await this.#answers(`http://127.0.0.1:${port}/json/version`);
+    const [context] = (await chromium.connectOverCDP(`http://127.0.0.1:${port}`)).contexts();
+    const page = context.pages()[0] ?? (await context.waitForEvent("page"));
+    page.on("pageerror", (e) => this.errors.push(`${name}: ${e.message}`));
+    const person = await this.setUp(new Person(name, page));
+    /** Starts it once more, which only shows the window of the first. */
+    const again = () => once(start(), "exit");
+    return { person, process: app.pid!, again };
   }
 
   /** The same, before they set Sept up. The page can believe that it's on another `system`. */
