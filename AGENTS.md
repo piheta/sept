@@ -242,11 +242,29 @@ released, and what to keep in mind while doing it.
   tells them what the numbers in a picture mean (`internal/sfu/colours.go`), or colours come out
   wrong. No canvas shows that on a Mac: it reads other colours than the screen gets. People
   choose which screens they receive. Cameras come by themselves, but only while their
-  tile is on screen. What doesn't fit through our line takes the voices with it, so it goes
-  (`#stuck` in `lib/call.svelte.ts`). A camera is never turned on without a click, and its track
+  tile is on screen. A camera is never turned on without a click, and its track
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs
   only as sharp as that needs.
+- **Slow lines.** Whatever waits in someone's line holds up voices, and what doesn't fit in takes
+  them with it. So nothing of a picture may wait there:
+  - Browsers tell the node many times a second which packets of pictures arrived when. From that it
+    knows how fast a line is and what is still in it (`internal/sfu/line.go`). Pictures wait at the
+    node while there is too much (`way.go`). Voices never wait.
+  - A line that is always full doesn't tell how long a packet takes when it's empty. So every five
+    seconds, pictures wait there until it is. Otherwise voices come later and later.
+  - Pictures that are more than two seconds late are dropped, and it goes on with a full one. If
+    that happens again soon, the node says which screen or camera takes the most room (`call-slow`).
+  - The app then asks for smaller cameras (`Most` in `proto.Status`). If that isn't enough, it gives
+    that one up (`#giveUp` in `lib/call.svelte.ts`). Cameras stay small until someone makes one large.
+  - The node says the same if too much gets lost for some seconds: a quarter of someone's pictures if
+    most of the others have to wait, and a third if they don't, as in some lines nothing can wait.
+    Less than that can be chance, however fast the line is, and it wouldn't help to send less.
+  - The node's own line can be too slow for everyone in a call, mostly at someone's home. So whoever
+    has that trouble gets smaller cameras, but only one after the other gives something up
+    (`CallSlow.Turn`), as that can be enough for all.
+  - Whoever films sends a second, smaller picture (`KindSmall`) only while someone's line needs one
+    and others need more. Layers in one picture would be simpler, but the Mac's web view can't.
 - **Pictures of screens** (`internal/app/still.go`, `STILL` in `lib/picture.ts`) are for members who
   aren't in the call, and show in a card in the sidebar. Whoever shares makes a small one when the
   screen begins, and another every five minutes. The node keeps the newest of each screen in

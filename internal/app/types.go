@@ -69,6 +69,7 @@ type Participant struct {
 	Muted    bool    `json:"muted"`
 	Deafened bool    `json:"deafened"`
 	View     string  `json:"view"` // the camera they show large, "all", or ""
+	Most     string  `json:"most"` // the sharpest camera that their line takes, or "" for any
 	Shares   []Share `json:"shares"`
 }
 
@@ -255,11 +256,14 @@ type LinkEvent struct {
 }
 
 // CallEvent drives the WebRTC side of a call, which lives in the webview.
-// Type is "joined", "failed", "offer" or "answer", which come from the node, "lost" if
-// that is gone or the server isn't there any more, or "ended" if we aren't in the
-// server any more.
+// Type is "joined", "failed", "offer", "answer" or "slow", which come from the node,
+// "lost" if that is gone or the server isn't there any more, or "ended" if we aren't
+// in the server any more. Share and Turn are about what is too much for our line, see
+// proto.CallSlow.
 type CallEvent struct {
 	Type   string `json:"type"`
 	Reason string `json:"reason"`
 	SDP    string `json:"sdp"`
+	Share  string `json:"share"`
+	Turn   bool   `json:"turn"`
 }

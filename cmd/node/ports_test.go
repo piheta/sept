@@ -133,7 +133,7 @@ func callOverTCP(t *testing.T, media *sfu.SFU) {
 			connected <- struct{}{}
 		}
 	})
-	peer, err := media.NewCall().Join(func(string) {})
+	peer, err := media.NewCall().Join(func(string) {}, func(string, bool) {})
 	if err != nil {
 		t.Fatal(err)
 	}

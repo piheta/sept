@@ -185,6 +185,7 @@ function person(
     muted: !!opts.muted || !!opts.deafened,
     deafened: !!opts.deafened,
     view: "",
+    most: "",
     shares: [
       { id: `${id}-mic`, kind: "mic" },
       ...Array.from({ length: opts.screens ?? 0 }, (_, i) => ({

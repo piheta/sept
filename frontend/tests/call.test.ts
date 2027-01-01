@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { arrange } from "../src/lib/grid";
 import {
   askAgain,
-  cameraQuality,
+  cameraSizes,
   feed,
   newSlot,
   startFast,
@@ -48,11 +48,30 @@ test("a long strip scrolls instead of shrinking", () => {
 });
 
 test("a camera is as sharp as others show it", () => {
-  expect(cameraQuality("me", ["", "me", "all"], 20)).toBe("large"); // someone made it large
-  expect(cameraQuality("me", ["", "all"], 3)).toBe("large");
-  expect(cameraQuality("me", ["you", "all"], 10)).toBe("medium");
-  expect(cameraQuality("me", ["all"], 13)).toBe("small");
-  expect(cameraQuality("me", ["", "you"], 3)).toBe("small"); // only in the strip, or not at all
+  const sizes = (...views: string[]) =>
+    cameraSizes(
+      "me",
+      views.map((view) => ({ view, most: "" })),
+    );
+  const none = (n: number) => Array(n).fill("");
+  expect(sizes("me", "all", ...none(18))).toEqual(["large"]); // someone made it large
+  expect(sizes("", "all")).toEqual(["large"]);
+  expect(sizes("you", "all", ...none(7))).toEqual(["medium"]);
+  expect(sizes("all", ...none(11))).toEqual(["small"]);
+  expect(sizes("", "you")).toEqual(["small"]); // only in the strip, or not at all
+});
+
+test("whoever has a slow line gets a smaller camera, and nobody else", () => {
+  const all = { view: "all", most: "" } as const;
+  expect(cameraSizes("me", [{ view: "all", most: "medium" }])).toEqual(["medium"]);
+  expect(cameraSizes("me", [all, { view: "all", most: "medium" }])).toEqual(["large", "medium"]);
+  expect(cameraSizes("me", [all, { view: "", most: "small" }])).toEqual(["large", "small"]);
+  expect(
+    cameraSizes("me", [
+      { view: "", most: "" },
+      { view: "", most: "medium" },
+    ]),
+  ).toEqual(["small"]);
 });
 
 test("a limit that didn't work is set again", async () => {

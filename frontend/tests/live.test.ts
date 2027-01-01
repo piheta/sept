@@ -10,6 +10,7 @@ const person = (key: string, connection: string, ...screens: string[]): Particip
   muted: false,
   deafened: false,
   view: "",
+  most: "",
   shares: [
     { id: `${key}-${connection}`, kind: "mic" },
     ...screens.map((id) => ({ id, kind: "screen" as const })),

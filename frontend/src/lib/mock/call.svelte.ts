@@ -135,6 +135,7 @@ class MockCall implements CallEngine {
       muted: this.muted,
       deafened: this.deafened,
       view: "",
+      most: "",
       shares: [{ id: "s-me-mic", kind: "mic" }],
     });
     this.status = "connected";

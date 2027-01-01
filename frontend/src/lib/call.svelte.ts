@@ -6,7 +6,7 @@ import type { KeyMessage, TransformOptions } from "./e2ee.worker";
 import E2EEWorker from "./e2ee.worker?worker";
 import {
   askAgain,
-  cameraQuality,
+  cameraSizes,
   feed,
   limit,
   newSlot,
@@ -45,21 +45,9 @@ const REPLY_TIMEOUT = 15_000;
 /** How long sound may take to get through to the node. */
 const REACH_TIMEOUT = 12_000;
 
-/** A line is too slow if this much of what is sent to us is missing, in percent, */
-const MISSING = 15;
-/** and a screen shows fewer pictures than this in a second. Repeats make up for other loss. */
-const PICTURES = 3;
-/**
- * It can also be the line of whoever sends. It's ours if this much of all pictures had to be sent
- * to us again, in percent: a line that is too narrow loses about every other packet,
- */
-const REPEATS = 40;
-/** or if the node takes longer than this to answer, in ms: without UDP, everything waits. */
-const WAITS = 500;
-
 const NO_STATS: CallStats = { rtt: 0, up: 0, down: 0, loss: 0, held: "" };
-/** Bytes in both directions, and packets: all that we got or missed, pictures, and repeats. */
-const NO_TRAFFIC = { up: 0, down: 0, received: 0, lost: 0, pictures: 0, again: 0 };
+/** Bytes in both directions, and the packets that we got or missed. */
+const NO_TRAFFIC = { up: 0, down: 0, received: 0, lost: 0 };
 
 /** A screen we share. */
 interface Screen {
@@ -217,8 +205,11 @@ class Call implements CallEngine {
    * shows it `watching` from before: after a call, that would bring the whole list back.
    */
   #watched: string[] = [];
-  /** What we tell the others about their cameras, see setView. */
+  /** What we tell the others about their cameras, see setView and #giveUp. */
   #view = "";
+  #most: Participant["most"] = "";
+  /** The shares that we asked the node for. */
+  #asked = "";
   /** The first is for the microphone. */
   #slots: Slot[] = [];
 
@@ -270,6 +261,7 @@ class Call implements CallEngine {
     this.server = server;
     this.channel = channel;
     this.hidden = [];
+    this.#most = "";
     try {
       // From another call it's still on: turning it off and on again can take a while.
       if (this.#mic?.readyState !== "live") await this.#openMic();
@@ -474,6 +466,9 @@ class Call implements CallEngine {
       case "ended":
         if (this.status !== "idle") void this.#fail(event.reason);
         break;
+      case "slow":
+        this.#giveUp(event.share, event.turn);
+        break;
       case "answer":
         this.#answered?.resolve(event.sdp);
         break;
@@ -510,6 +505,7 @@ class Call implements CallEngine {
       this.#setWatched(this.#watched.filter((id) => live.has(id)));
       this.#sendWatching(); // or it would start again along with the next share
     }
+    if (this.#asked !== this.#wantedShares.join()) this.#sendWatching(); // a small one came or went
     for (const id of this.#incoming.keys()) if (!live.has(id)) this.#drop(id);
     for (const id of Object.keys(this.streams)) if (!live.has(id)) this.#show(id); // hides it
     for (const { key, device, shares } of others) {
@@ -597,13 +593,13 @@ class Call implements CallEngine {
   /** Sends what is in our slots, a camera only as sharp as the others need it. */
   #feed() {
     if (this.status !== "connected") return;
-    const others = this.#others();
-    const views = others.map((p) => p.view);
-    for (const slot of this.#slots) {
-      if (slot.kind === "camera" && slot.busy)
-        slot.quality = cameraQuality(slot.id, views, others.length + 1);
-      if (slot.line) feed(slot.line, slot).catch(() => {});
-    }
+    const camera = this.#slots.find((s) => s.kind === "camera" && s.busy);
+    const small = this.#slots.find((s) => s.kind === "small" && s.busy);
+    const [first, second = null] = camera ? cameraSizes(camera.id, this.#others()) : [null];
+    if (camera) camera.quality = first;
+    if (small) small.quality = second;
+    if (!small !== !second) void this.#filming(() => this.#publishSmall());
+    for (const slot of this.#slots) if (slot.line) feed(slot.line, slot).catch(() => {});
   }
 
   async #publish(
@@ -828,6 +824,19 @@ class Call implements CallEngine {
     }
   }
 
+  /** Begins or stops to send our camera a second time, for those whose line is too slow for it. */
+  async #publishSmall() {
+    const generation = this.#generation;
+    const camera = this.#slots.find((s) => s.kind === "camera" && s.busy);
+    const small = this.#slots.find((s) => s.kind === "small" && s.busy);
+    const [, second] = camera ? cameraSizes(camera.id, this.#others()) : [];
+    if (small && !second) await this.#release(small);
+    if (small || !second) return;
+    await this.#publish("small", camera!.video, null, second).catch((error) => {
+      if (generation === this.#generation) console.warn("smaller camera", error);
+    });
+  }
+
   async #stopCamera(problem = "") {
     const camera = this.#camera;
     if (!camera) return;
@@ -911,17 +920,36 @@ class Call implements CallEngine {
    * Shows or hides a share's picture. Its tracks stay until the node removes
    * them: if we watch it again before that, we aren't sent new ones.
    */
-  #show(share: string) {
-    if (this.#slots.some((s) => s.id === share)) return; // our own
+  #show(id: string) {
+    if (this.#slots.some((s) => s.id === id)) return; // our own
+    const owner = this.#participants().find((p) => p.shares.some((s) => s.id === id));
+    const of = (kind: Share["kind"]) => owner?.shares.find((s) => s.kind === kind)?.id ?? "";
+    const share = id === of("small") ? of("camera") : id;
     const { [share]: shown, ...rest } = this.streams;
-    const video = this.#incoming.get(share)?.findLast((e) => e.track.kind === "video")?.track;
+    const track = (id: string) =>
+      this.#incoming.get(id)?.findLast((e) => e.track.kind === "video")?.track;
+    const video = track(this.#instead(share)) ?? track(share);
     if (!video || !this.#watched.includes(share)) {
       if (shown) this.streams = rest;
     } else if (shown?.getVideoTracks()[0] !== video) {
       this.streams = { ...rest, [share]: new MediaStream([video]) };
     }
-    const owner = this.#participants().find((p) => p.shares.some((s) => s.id === share));
     if (owner) this.#adjust(owner.key);
+  }
+
+  /** Whose camera this is, if it's one. */
+  #filmedBy(id: string) {
+    return this.#others().find((p) => p.shares.some((s) => s.id === id && s.kind !== "screen"));
+  }
+
+  /** What we get for a share: if our line is too slow for a camera, the small one if it's there. */
+  #instead(id: string): string {
+    const small = this.#filmedBy(id)?.shares.find((s) => s.kind === "small")?.id;
+    return (this.#most && small) || id;
+  }
+
+  get #wantedShares() {
+    return this.#watched.map((id) => this.#instead(id));
   }
 
   hideCamera(key: string, hide: boolean) {
@@ -931,15 +959,18 @@ class Call implements CallEngine {
   setView(view: string) {
     if (view === this.#view) return;
     this.#view = view;
+    if (view && view !== "all") this.#most = ""; // only one is large then, and that may fit
     this.#sendStatus();
   }
 
   // Requests to Go can overtake each other, so these go one at a time, each with
   // the newest list.
   #sendWatching() {
-    void this.#requesting(async () => this.#pub && App.CallWatch(this.#watched)).catch((error) =>
-      console.warn("watch", error),
-    );
+    void this.#requesting(async () => {
+      const wanted = this.#wantedShares;
+      this.#asked = wanted.join();
+      if (this.#pub) await App.CallWatch(wanted);
+    }).catch((error) => console.warn("watch", error));
   }
 
   // --- Sound ---
@@ -963,7 +994,8 @@ class Call implements CallEngine {
 
   #sendStatus() {
     void this.#requesting(async () => {
-      if (this.status === "connected") await App.CallStatus(this.muted, this.deafened, this.#view);
+      if (this.status === "connected")
+        await App.CallStatus(this.muted, this.deafened, this.#view, this.#most);
     }).catch(() => {});
   }
 
@@ -982,7 +1014,7 @@ class Call implements CallEngine {
       if (participant.key !== key) continue;
       for (const { id, kind } of participant.shares) {
         // Cameras have no sound. If one does, whoever sends it is up to something.
-        const hidden = kind === "camera" || (kind === "screen" && !this.#watched.includes(id));
+        const hidden = kind !== "mic" && (kind !== "screen" || !this.#watched.includes(id));
         for (const { player } of this.#incoming.get(id) ?? []) {
           if (!player) continue;
           player.volume = this.volume(key, kind);
@@ -1131,8 +1163,8 @@ class Call implements CallEngine {
 
   #traffic: Traffic | null = null;
 
-  /** The last measurement, and the picture that got stuck in it, see #stuck. */
-  #measured: (Pick<CallStats, "rtt" | "loss" | "held"> & { stuck: string }) | null = null;
+  /** The last measurement. */
+  #measured: Pick<CallStats, "rtt" | "loss" | "held"> | null = null;
 
   async #measureTraffic() {
     const generation = this.#generation;
@@ -1140,7 +1172,6 @@ class Call implements CallEngine {
     let rtt = 0;
     let lostUp = 0;
     let held: CallStats["held"] = "";
-    const moving = new Set<MediaStreamTrack>();
     for (const pc of this.#connections) {
       const total = { ...NO_TRAFFIC };
       if (pc.connectionState === "disconnected") lostUp = 1; // nothing gets through
@@ -1161,15 +1192,6 @@ class Call implements CallEngine {
           total.down += report.bytesReceived;
           total.received += report.packetsReceived;
           total.lost += report.packetsLost;
-          if (report.kind === "video") {
-            total.pictures += report.packetsReceived;
-            // There is no count before the first repeat. Web views before macOS 14.4 never have
-            // one, nor an assembly time, so there it's always our line.
-            const none = report.totalAssemblyTime === undefined ? report.packetsReceived : 0;
-            total.again += report.retransmittedPacketsReceived ?? none;
-          }
-          const line = lines.find((t) => t.mid === report.mid);
-          if (line && report.framesPerSecond >= PICTURES) moving.add(line.receiver.track);
         }
       }
       now.totals.set(pc, total);
@@ -1192,15 +1214,7 @@ class Call implements CallEngine {
     // Short trouble is normal, for instance when a screen share starts, so only
     // what lasts for two measurements counts.
     const last = this.#measured;
-    // A page that hardly changes has so few packets that chance would decide.
-    const again = since.again > 10 ? (100 * since.again) / since.pictures : 0;
-    const ours = again > REPEATS || rtt > WAITS;
-    let stuck = missing > MISSING ? this.#stuck(moving) : "";
-    if (stuck && last?.stuck && ours) {
-      this.#giveUp(stuck);
-      stuck = ""; // it takes two more before the next one goes
-    }
-    this.#measured = { rtt, loss, held, stuck };
+    this.#measured = { rtt, loss, held };
     this.stats = {
       rtt: Math.min(rtt, last?.rtt ?? rtt),
       up: rate(since.up),
@@ -1211,23 +1225,17 @@ class Call implements CallEngine {
   }
 
   /**
-   * What takes the voices with it if our line is too slow: the last screen we began to watch that
-   * shows no moving picture. Without a screen it's the last camera, whether it moves or not.
+   * Our line is too slow for all pictures, and this one takes the most room. First cameras get
+   * smaller, and then it goes, if it's our turn.
    */
-  #stuck(moving: Set<MediaStreamTrack>): string {
-    const screens = this.#watched.filter((id) => !this.#filmedBy(id));
-    const still = (id: string) => !this.#incoming.get(id)?.some(({ track }) => moving.has(track));
-    return (screens.length ? screens.findLast(still) : this.#watched.at(-1)) ?? "";
-  }
-
-  /** Whose camera this is, if it's one. */
-  #filmedBy(id: string) {
-    return this.#others().find((p) => p.shares.some((s) => s.id === id && s.kind === "camera"));
-  }
-
-  /** Stops a picture that our line is too slow for. */
-  #giveUp(id: string) {
+  #giveUp(id: string, turn: boolean) {
+    if (!this.#wantedShares.includes(id)) return; // it's gone already
     const person = this.#filmedBy(id);
+    if (this.#most !== "small" && this.#watched.some((id) => this.#filmedBy(id))) {
+      this.#most = person && !this.#most ? "medium" : "small";
+      return this.#sendStatus();
+    }
+    if (!turn) return;
     if (person) this.hideCamera(person.key, true);
     else this.unwatch(id);
     this.error = person

@@ -106,8 +106,9 @@ func New(cfg Config) (*SFU, error) {
 	return s, nil
 }
 
-// connection makes one for someone who joins.
-func (s *SFU) connection() (*webrtc.PeerConnection, error) {
+// connection makes one for someone who joins. What is `next` to the network there also sees what
+// is sent again.
+func (s *SFU) connection(next ...interceptor.Factory) (*webrtc.PeerConnection, error) {
 	settings, known := s.settings, false
 	// Browsers try all ways to us, and then tell which one they take. When that gets lost, they
 	// repeat it after a second. So the first way that they try will do until then.
@@ -116,12 +117,21 @@ func (s *SFU) connection() (*webrtc.PeerConnection, error) {
 		known = true
 		return first
 	})
+	interceptors := &interceptor.Registry{}
+	for _, i := range append(next, others{s.interceptors}) {
+		interceptors.Add(i)
+	}
 	return webrtc.NewAPI(
 		webrtc.WithMediaEngine(s.media),
-		webrtc.WithInterceptorRegistry(s.interceptors),
+		webrtc.WithInterceptorRegistry(interceptors),
 		webrtc.WithSettingEngine(settings),
 	).NewPeerConnection(webrtc.Configuration{})
 }
+
+// others are the interceptors that all connections have alike.
+type others struct{ *interceptor.Registry }
+
+func (o others) NewInterceptor(id string) (interceptor.Interceptor, error) { return o.Build(id) }
 
 // elsewhere returns the public addresses that this machine doesn't have itself, and
 // one that it has.

@@ -100,9 +100,11 @@ each other, and files when someone clicks on them.
 
 Calls go through the node, so you upload each screen once no matter how many people watch.
 You only receive the screens you choose to watch. Cameras show by themselves, but you only
-receive those you can see at the moment, and you can hide someone's in their menu. If a
-screen or the cameras are too much for your connection, Sept takes them away one by one,
-so that you still hear everyone.
+receive those you can see at the moment, and you can hide someone's in their menu.
+
+Voices go first. If your connection is too slow for all pictures, those wait, and cameras
+get less sharp for you, until you make one large. If that isn't enough, Sept takes screens and
+cameras away one by one.
 
 Click a screen or a camera to make it large, and the background to give everything the
 same size. You can also move someone's screen to a window of its own while you're in the

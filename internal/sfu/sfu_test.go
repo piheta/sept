@@ -90,7 +90,7 @@ func join(t *testing.T, call *Call) *client {
 	}
 	c.sub.OnTrack(c.count)
 	offers := make(chan string, 64)
-	if c.peer, err = call.Join(func(sdp string) { offers <- sdp }); err != nil {
+	if c.peer, err = call.Join(func(sdp string) { offers <- sdp }, func(string, bool) {}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -369,7 +369,7 @@ func reaches(t *testing.T, s *SFU, protocol, address string, port int) bool {
 			close(connected)
 		}
 	})
-	peer, err := s.NewCall().Join(func(string) {})
+	peer, err := s.NewCall().Join(func(string) {}, func(string, bool) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestJoinOnBadLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	peer, err := newSFU(t).NewCall().Join(func(string) {})
+	peer, err := newSFU(t).NewCall().Join(func(string) {}, func(string, bool) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +543,7 @@ func TestOfferTooLarge(t *testing.T) {
 		"long":              {[]string{all + strings.Repeat("a=x\r\n", maxOffer/5)}, ErrOfferTooLarge},
 		"too many together": {[]string{all, renamed(all)}, ErrOfferTooLarge},
 	} {
-		peer, err := call.Join(func(string) {})
+		peer, err := call.Join(func(string) {}, func(string, bool) {})
 		if err != nil {
 			t.Fatal(err)
 		}

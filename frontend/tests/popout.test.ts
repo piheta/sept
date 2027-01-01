@@ -9,6 +9,7 @@ const person = (key: string, ...shares: Share[]): Participant => ({
   muted: false,
   deafened: false,
   view: "",
+  most: "",
   shares,
 });
 const screen = (id: string): Share => ({ id, kind: "screen" });

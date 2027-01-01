@@ -32,7 +32,8 @@ var ErrOfferTooLarge = errors.New("offer too large")
 
 // Call is a set of peers who can receive each other's streams.
 type Call struct {
-	sfu *SFU
+	sfu   *SFU
+	turns turns
 
 	mu    sync.Mutex
 	peers map[*Peer]struct{}
@@ -73,9 +74,15 @@ type track struct {
 
 // viewer is someone who gets a track, and what still has to go out to them before anything else.
 type viewer struct {
-	out     *webrtc.TrackLocalStaticRTP
+	track   *track
+	share   string
+	out     func(*rtp.Packet) error
 	colours uint8 // the number under which they hear of the picture's colours, or 0
 	before  []*rtp.Packet
+
+	way  *way   // nil for sound, which never waits
+	full uint32 // the last full picture that went that way
+	cut  bool   // they get nothing until the next one
 }
 
 func (v *viewer) send(packet *rtp.Packet, c colours) {
@@ -83,7 +90,15 @@ func (v *viewer) send(packet *rtp.Packet, c colours) {
 	if packet.Marker && v.colours > 0 { // browsers look for it in a picture's last packet
 		_ = packet.SetExtension(v.colours, c[:])
 	}
-	if err := v.out.WriteRTP(packet); err != nil {
+	if v.way == nil {
+		v.write(packet)
+	} else if !v.way.pass(v, packet) {
+		v.track.wantFull()
+	}
+}
+
+func (v *viewer) write(packet *rtp.Packet) {
+	if err := v.out(packet); err != nil {
 		slog.Debug("forward packet", "error", err)
 	}
 }
@@ -101,6 +116,7 @@ type Peer struct {
 	offer func(sdp string)
 	pub   *webrtc.PeerConnection
 	sub   *webrtc.PeerConnection
+	way   *way
 
 	// Guarded by call.mu.
 	shares  map[string]*share
@@ -116,19 +132,23 @@ type Peer struct {
 }
 
 // Join adds a peer. offer is called with SDP whenever the streams sent to this
-// peer change, and the reply belongs in Answer.
-func (c *Call) Join(offer func(sdp string)) (*Peer, error) {
+// peer change, and the reply belongs in Answer. slow is called with a screen or
+// camera that is too much for the peer's line, until it isn't watched any more.
+// If others have the same trouble, it isn't the peer's turn to give that up, but
+// smaller pictures would help.
+func (c *Call) Join(offer func(sdp string), slow func(share string, turn bool)) (*Peer, error) {
 	pub, err := c.sfu.connection()
 	if err != nil {
 		return nil, err
 	}
-	sub, err := c.sfu.connection()
+	way := newWay(&c.turns, slow)
+	sub, err := c.sfu.connection(way.line)
 	if err != nil {
 		pub.Close()
 		return nil, err
 	}
 	p := &Peer{
-		call: c, offer: offer, pub: pub, sub: sub,
+		call: c, offer: offer, pub: pub, sub: sub, way: way,
 		shares: map[string]*share{}, watched: map[string]bool{},
 		senders: map[*track]*webrtc.RTPSender{}, fresh: map[*track]*webrtc.TrackLocalStaticRTP{},
 	}
@@ -163,6 +183,7 @@ func (p *Peer) Close() {
 	if err := errors.Join(p.pub.Close(), p.sub.Close()); err != nil {
 		slog.Debug("close peer", "error", err)
 	}
+	p.way.close()
 	p.subMu.Lock()
 	for t := range p.senders {
 		t.hide(p, false)
@@ -374,7 +395,10 @@ const keepFor = 10 * time.Second
 // take no picture twice, so whoever comes back to the same one needs another.
 func (t *track) show(p *Peer, out *webrtc.TrackLocalStaticRTP) {
 	t.mu.Lock()
-	v := &viewer{out: out, colours: colourNumber(p.senders[t].GetParameters().HeaderExtensions)}
+	v := &viewer{track: t, share: t.remote.StreamID(), out: out.WriteRTP, colours: colourNumber(p.senders[t].GetParameters().HeaderExtensions)}
+	if t.video {
+		v.way = p.way
+	}
 	t.viewers[p] = v
 	old := !t.full.IsZero() && time.Since(t.full) > keepFor
 	kept := len(t.since) > 0 && !old && !t.had[p]
@@ -424,6 +448,10 @@ func (t *track) requestKeyframe() {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.wantFull()
+}
+
+func (t *track) wantFull() {
 	t.asked = time.Now()
 	if !t.waiting {
 		t.ask()

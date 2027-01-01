@@ -475,7 +475,42 @@ test("a screen stays when whoever shares it has the bad line", async ({ world })
   await bob.sees(screen);
 });
 
-test("cameras go when the line is too slow for them, and the voices stay", async ({ world }) => {
+test("a slow line gets smaller cameras, and the others the same as before", async ({ world }) => {
+  const ann = await world.person("Ann");
+  const bob = await world.person("Bob", { line: true });
+  const cat = await world.person("Cat");
+  await world.server(ann, bob, cat);
+  for (const person of [ann, bob, cat]) await person.join();
+  for (const person of [ann, cat]) await person.button("Turn on camera").click();
+  const lines = (person: Person, of: string) =>
+    person
+      .tile(of)
+      .locator("video")
+      .evaluate((v: HTMLVideoElement) => v.videoHeight);
+  await expect.poll(() => lines(bob, "Cat")).toBeGreaterThan(360);
+
+  bob.line!.speed = 900;
+  for (const name of ["Ann", "Cat"]) {
+    await expect.poll(() => lines(bob, name)).toBeLessThanOrEqual(360);
+    await bob.sees(bob.tile(name).locator("video"));
+  }
+  await expect.poll(() => bob.madeUp()).toBeLessThan(0.02);
+  expect(await lines(ann, "Cat")).toBeGreaterThan(360);
+  await ann.sees(ann.tile("Cat").locator("video"));
+
+  // Alone with Ann, nobody needs a second picture.
+  await cat.leave();
+  await bob.sees(bob.tile("Ann").locator("video"));
+  await expect.poll(() => lines(bob, "Ann")).toBeLessThanOrEqual(360);
+
+  bob.line!.speed = Infinity;
+  await bob.tile("Ann").click();
+  await expect.poll(() => lines(bob, "Ann")).toBeGreaterThan(360);
+});
+
+test("a camera goes when the line is too slow for all of them, and the voices stay", async ({
+  world,
+}) => {
   const ann = await world.person("Ann");
   const bob = await world.person("Bob", { line: true });
   const cat = await world.person("Cat");
@@ -486,15 +521,16 @@ test("cameras go when the line is too slow for them, and the voices stay", async
 
   bob.line!.speed = 500;
   const hidden = bob.page.getByRole("button", { name: "camera hidden" });
-  await expect(hidden).toHaveCount(1);
+  await expect(hidden).toHaveCount(1, { timeout: 40_000 });
   await expect(bob.page.getByText("Your connection is too slow for all cameras.")).toBeVisible();
-  await expect(hidden).toHaveCount(2);
   await expect.poll(() => bob.madeUp()).toBeLessThan(0.02);
+  await bob.sees(bob.page.locator("[data-tile] video").first());
 
   bob.line!.speed = Infinity;
-  await bob.tile("Cat").click({ button: "right" });
+  const [gone] = await hidden.all();
+  await gone.click({ button: "right" });
   await bob.page.getByRole("menuitem", { name: "Show camera" }).click();
-  await bob.sees(bob.tile("Cat").locator("video"));
+  for (const name of ["Ann", "Cat"]) await bob.sees(bob.tile(name).locator("video"));
 });
 
 test("a voice has no holes when packets get lost in a row", async ({ world }) => {

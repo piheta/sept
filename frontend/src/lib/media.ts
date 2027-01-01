@@ -1,8 +1,11 @@
 import type { Player } from "./player";
-import type { Share, ShareQuality } from "./types";
+import type { Participant, Share, ShareQuality } from "./types";
+
+/** Of cameras, from the smallest. */
+const SIZES = ["small", "medium", "large"] as const;
 
 /** How we send a picture: a screen as its owner chose, a camera as large as others see it. */
-export type Quality = ShareQuality | "large" | "medium" | "small";
+export type Quality = ShareQuality | (typeof SIZES)[number];
 
 export const QUALITY: Record<
   Quality,
@@ -17,13 +20,22 @@ export const QUALITY: Record<
 };
 
 /**
- * How sharp our camera has to be, by what the others show large (see `view` in
- * Participant) and how many people share their windows.
+ * How sharp our camera has to be, by what the others show large (see `view` in Participant), how
+ * many people share their windows, and what their lines take. If someone's takes less than what
+ * others need, they get a second picture of that size.
  */
-export function cameraQuality(id: string, views: string[], people: number): Quality {
-  if (views.includes(id)) return "large";
-  if (!views.includes("all") || people > 12) return "small";
-  return people > 4 ? "medium" : "large";
+export function cameraSizes(
+  id: string,
+  others: Pick<Participant, "view" | "most">[],
+): [Quality, Quality?] {
+  const people = others.length + 1;
+  const all = people > 12 ? 0 : people > 4 ? 1 : 2;
+  const takes = others.map(({ most }) => (most ? SIZES.indexOf(most) : 2));
+  const needs = others.map(({ view }, i) =>
+    Math.min(takes[i], view === id ? 2 : view === "all" ? all : 0),
+  );
+  const [first, least] = [Math.max(0, ...needs), Math.min(2, ...takes)];
+  return least < first ? [SIZES[first], SIZES[least]] : [SIZES[first]];
 }
 
 /** How long after a lost connection we look for the screens that we were watching. */

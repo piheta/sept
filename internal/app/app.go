@@ -481,7 +481,7 @@ func (a *App) describeCall(s *server, channel string) Call {
 			if key == "" {
 				continue
 			}
-			v := Participant{Session: p.Session, Key: key, Device: device, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Shares: []Share{}}
+			v := Participant{Session: p.Session, Key: key, Device: device, Muted: p.Muted, Deafened: p.Deafened, View: p.View, Most: p.Most, Shares: []Share{}}
 			for _, s := range p.Shares {
 				v.Shares = append(v.Shares, Share(s))
 			}
@@ -951,6 +951,6 @@ func (a *App) CallWatch(ids []string) error {
 	return a.inCall(proto.TWatch, proto.Watch{IDs: ids})
 }
 
-func (a *App) CallStatus(muted, deafened bool, view string) error {
-	return a.inCall(proto.TStatus, proto.Status{Muted: muted, Deafened: deafened, View: view})
+func (a *App) CallStatus(muted, deafened bool, view, most string) error {
+	return a.inCall(proto.TStatus, proto.Status{Muted: muted, Deafened: deafened, View: view, Most: most})
 }

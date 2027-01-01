@@ -23,9 +23,10 @@ const DefaultPort = 7378
 //	2: people have several devices
 //	3: voices carry a copy of older sound, which is noise to older apps
 //	3: servers have roles
+//	4: nodes tell an app what is too much for its line
 const (
-	Version = 3
-	Oldest  = 3
+	Version = 4
+	Oldest  = 4
 )
 
 // TooOld is the code that a node closes the connection to an app with that is.
@@ -67,6 +68,7 @@ const (
 	TCalls   = "calls"
 	TJoined  = "call-joined"
 	TFailed  = "call-failed"
+	TSlow    = "call-slow"
 )
 
 // Frames sent by the app.
@@ -205,6 +207,7 @@ const (
 	KindMic    = "mic"
 	KindScreen = "screen"
 	KindCamera = "camera"
+	KindSmall  = "small" // the camera once more, for those whose line is too slow for it
 )
 
 type Share struct {
@@ -218,6 +221,7 @@ type Participant struct {
 	Muted    bool    `json:"muted"`
 	Deafened bool    `json:"deafened"`
 	View     string  `json:"view,omitempty"` // see Status
+	Most     string  `json:"most,omitempty"`
 	Shares   []Share `json:"shares"`
 }
 
@@ -238,6 +242,15 @@ type CallJoin struct {
 
 type CallFailed struct {
 	Reason string `json:"reason"`
+}
+
+// CallSlow names a screen or camera that is too much for the app's line. It gets that
+// in pieces until it stops watching.
+type CallSlow struct {
+	ID string `json:"id"`
+	// Turn is false if others have the same trouble, and one of them gives something up
+	// first. Smaller cameras are for all of them.
+	Turn bool `json:"turn,omitempty"`
 }
 
 // RTC targets. Each participant has two peer connections so that neither side
@@ -280,4 +293,7 @@ type Status struct {
 	// sharp theirs has to be: the id of one, "all" if they have the same size, or
 	// "" for none.
 	View string `json:"view,omitempty"`
+	// Most is the sharpest picture of a camera that the app's line takes: "medium",
+	// "small", or "" for any.
+	Most string `json:"most,omitempty"`
 }

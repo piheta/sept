@@ -274,6 +274,11 @@ func (a *App) frame(l *link, f proto.Frame) {
 		if err = json.Unmarshal(f.Data, &d); err == nil {
 			a.callEvent(l, CallEvent{Type: "failed", Reason: d.Reason})
 		}
+	case proto.TSlow:
+		var d proto.CallSlow
+		if err = json.Unmarshal(f.Data, &d); err == nil {
+			a.callEvent(l, CallEvent{Type: "slow", Share: d.ID, Turn: d.Turn})
+		}
 	case proto.TRTC:
 		var d proto.RTC
 		if err = json.Unmarshal(f.Data, &d); err == nil {

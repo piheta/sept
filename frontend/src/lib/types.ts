@@ -72,15 +72,20 @@ export interface Member {
   roles: string[];
 }
 
-/** One published microphone, screen or camera. `id` is what you pass to `watch`. */
+/**
+ * One published microphone, screen or camera. `id` is what you pass to `watch`. A small one is the
+ * camera once more, which the call shows in its place if our line is too slow for that.
+ */
 export interface Share {
   id: string;
-  kind: "mic" | "screen" | "camera";
+  kind: "mic" | "screen" | "camera" | "small";
 }
 
 export interface Participant {
   /** The id of the camera they show large, "all" if everyone's have the same size, or "". */
   view: string;
+  /** The sharpest picture of a camera that their line takes, or "" for any. */
+  most: "" | "medium" | "small";
   /** Unique per connection; `key` identifies the person. */
   session: string;
   key: string;

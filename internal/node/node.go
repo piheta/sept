@@ -482,7 +482,7 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 		return with(f, func(d proto.Still) error { return n.still(s, d) })
 	case proto.TStatus:
 		return with(f, func(d proto.Status) error {
-			if len(d.View) > maxView {
+			if len(d.View) > maxView || len(d.Most) > maxView {
 				return errors.New("bad view")
 			}
 			n.mu.Lock()
@@ -673,7 +673,7 @@ func (r *room) describeCalls(name string) proto.Calls {
 		c := proto.Call{ID: id}
 		for _, s := range r.calls[id].participants {
 			c.Participants = append(c.Participants, proto.Participant{
-				Session: s.id, Key: s.key, Muted: s.status.Muted, Deafened: s.status.Deafened, View: s.status.View,
+				Session: s.id, Key: s.key, Muted: s.status.Muted, Deafened: s.status.Deafened, View: s.status.View, Most: s.status.Most,
 				Shares: append([]proto.Share{}, s.shares...),
 			})
 		}
@@ -717,7 +717,9 @@ func (n *Node) joinCall(s *session, d proto.CallJoin) error {
 	}
 	// Before anything can be offered, or the app misses that and hears nobody.
 	s.send(proto.TJoined, struct{}{})
-	peer, err := c.sfu.Join(func(sdp string) { s.send(proto.TRTC, proto.RTC{Target: proto.TargetSub, SDP: sdp}) })
+	peer, err := c.sfu.Join(
+		func(sdp string) { s.send(proto.TRTC, proto.RTC{Target: proto.TargetSub, SDP: sdp}) },
+		func(share string, turn bool) { s.send(proto.TSlow, proto.CallSlow{ID: share, Turn: turn}) })
 	if err != nil {
 		slog.Error("join call", "error", err)
 		return errors.New("the node could not set up the call")
@@ -754,7 +756,8 @@ func (n *Node) peer(s *session) (*sfu.Peer, error) {
 }
 
 func (n *Node) publish(s *session, d proto.Share) error {
-	if d.Kind != proto.KindMic && d.Kind != proto.KindScreen && d.Kind != proto.KindCamera {
+	camera := d.Kind == proto.KindCamera || d.Kind == proto.KindSmall
+	if d.Kind != proto.KindMic && d.Kind != proto.KindScreen && !camera {
 		return errors.New("unknown kind of share")
 	}
 	peer, err := n.peer(s)
@@ -762,7 +765,7 @@ func (n *Node) publish(s *session, d proto.Share) error {
 		return err
 	}
 	n.mu.Lock()
-	another := d.Kind == proto.KindCamera &&
+	another := camera &&
 		slices.ContainsFunc(s.shares, func(v proto.Share) bool { return v.Kind == d.Kind && v.ID != d.ID })
 	taken := n.taken(s, d.ID)
 	n.mu.Unlock()

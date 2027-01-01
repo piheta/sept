@@ -771,7 +771,7 @@ func TestOfferTooLarge(t *testing.T) {
 	}
 }
 
-// Everyone can have one camera on at a time.
+// Everyone can have one camera on at a time, and send it a second time for slow lines.
 func TestCamera(t *testing.T) {
 	addr := startWithCalls(t)
 	alice := connect(t, addr, newIdentity(t), "")
@@ -783,20 +783,24 @@ func TestCamera(t *testing.T) {
 	alice.send(proto.TPublish, proto.Share{ID: "screen", Kind: proto.KindScreen})
 	alice.send(proto.TUnpublish, proto.Unpublish{ID: "one"})
 	alice.send(proto.TPublish, proto.Share{ID: "two", Kind: proto.KindCamera})
+	alice.send(proto.TPublish, proto.Share{ID: "small", Kind: proto.KindSmall})
+	alice.send(proto.TPublish, proto.Share{ID: "smaller", Kind: proto.KindSmall})
 	alice.send(proto.TStatus, proto.Status{View: strings.Repeat("x", maxView+1)})
-	alice.send(proto.TStatus, proto.Status{View: "all"})
+	alice.send(proto.TStatus, proto.Status{Most: strings.Repeat("x", maxView+1)})
+	alice.send(proto.TStatus, proto.Status{View: "all", Most: "medium"})
 	// Every change is announced, and refusals change nothing.
 	var got []string
-	for len(got) < 6 {
+	for len(got) < 7 {
 		for _, c := range next[proto.Calls](alice, proto.TCalls).Calls {
 			var ids []string
 			for _, s := range c.Participants[0].Shares {
 				ids = append(ids, s.ID)
 			}
-			got = append(got, strings.Join(ids, "+")+c.Participants[0].View)
+			got = append(got, strings.Join(append(ids, c.Participants[0].View, c.Participants[0].Most), " "))
 		}
 	}
-	if want := []string{"", "one", "one+screen", "screen", "screen+two", "screen+twoall"}; !slices.Equal(got, want) {
+	want := []string{" ", "one  ", "one screen  ", "screen  ", "screen two  ", "screen two small  ", "screen two small all medium"}
+	if !slices.Equal(got, want) {
 		t.Errorf("Alice shared %q, want %q", got, want)
 	}
 }
