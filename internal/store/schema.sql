@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS devices (
     PRIMARY KEY (server, key)
 );
 
+CREATE INDEX IF NOT EXISTS devices_by_person ON devices (server, person);
+
+-- What those lists come from: everything that anyone said about someone's devices, in the order in which
+-- we heard it. Each is an identity.Link in JSON, and is only here if whoever it says ("by") signed it.
+CREATE TABLE IF NOT EXISTS links (
+    server TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    id     TEXT NOT NULL,
+    person TEXT NOT NULL,
+    by     TEXT NOT NULL,
+    adds   TEXT NOT NULL, -- a device, or empty
+    link   TEXT NOT NULL,
+    UNIQUE (server, id)
+);
+CREATE INDEX IF NOT EXISTS links_by_maker ON links (server, person, by, (adds = ''));
+
 -- The source of truth: everything members ever wrote, signed. The tables below
 -- are derived from it and only exist to make reading fast. Where entries replace
 -- each other, "ord" decides which one counts (see Entry.order). "author" is the device
@@ -84,6 +99,7 @@ CREATE TABLE IF NOT EXISTS entries (
     UNIQUE (server, id)
 );
 CREATE INDEX IF NOT EXISTS entries_by_person ON entries (server, person, at);
+CREATE INDEX IF NOT EXISTS entries_by_device ON entries (server, author);
 CREATE INDEX IF NOT EXISTS entries_waiting ON entries (server, unsent, at) WHERE unsent;
 CREATE INDEX IF NOT EXISTS entries_keeping ON entries (server) WHERE instr(body, CAST('"kind":"keep"' AS BLOB));
 CREATE INDEX IF NOT EXISTS entries_rekeying ON entries (server) WHERE instr(body, CAST('"kind":"key"' AS BLOB));

@@ -231,15 +231,17 @@ func deviceName() string {
 // RemoveDevices takes some of our devices off the list, by their keys: one, and maybe those that
 // it added. The servers that they were in get new keys, see renew.
 func (a *App) RemoveDevices(keys []string) error {
-	if _, err := a.shareNotes(); err != nil { // or our other devices don't hear of it
+	notes, err := a.shareNotes()
+	if err != nil { // or our other devices don't hear of it
 		return err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	list, err := a.store.Own()
-	about, before, err2 := a.store.Said()
-	data, err3 := json.Marshal(list)
-	if err := errors.Join(err, err2, err3); err != nil {
+	_, err = a.server(notes)
+	list, err2 := a.store.Own()
+	about, before, err3 := a.store.Said()
+	data, err4 := json.Marshal(list)
+	if err := errors.Join(err, err2, err3, err4); err != nil {
 		return err
 	}
 	added := 0

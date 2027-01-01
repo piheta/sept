@@ -9,7 +9,10 @@ import (
 	"github.com/piheta/sept/internal/store"
 )
 
-var errOut = errors.New("you aren't in this server any more")
+var (
+	errOut  = errors.New("you aren't in this server any more")
+	errGone = errors.New("that server is gone")
+)
 
 // renewWithin is how long it takes at most until a server gets a new key by itself. Each of the
 // owner's devices waits for a moment of its own, so that they don't all make one.
@@ -27,6 +30,9 @@ func (a *App) NewKey(id string, without []string) error {
 	defer a.mu.Unlock()
 	s, err := a.server(id)
 	if err != nil {
+		return err
+	}
+	if err := a.hurry(s); err != nil {
 		return err
 	}
 	if err := s.ready(false); err != nil {
@@ -72,7 +78,7 @@ func (a *App) renew() {
 	}
 	for _, id := range stale {
 		s := a.servers[id]
-		if s == nil || s.ready(false) != nil {
+		if s == nil || a.hurry(s) != nil || s.ready(false) != nil {
 			continue
 		}
 		node := s.Node

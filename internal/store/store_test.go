@@ -716,11 +716,18 @@ func TestWhenItCame(t *testing.T) {
 		{Text: "last week, too", SentAt: now.UnixMilli(), From: days(-6).UnixMilli()},
 		{Text: "tomorrow", SentAt: now.UnixMilli(), From: began.Add(23 * time.Hour).UnixMilli()},
 	}
-	for _, again := range []bool{false, true} {
-		if again {
-			must(ann.db.Exec(`DELETE FROM messages; DELETE FROM revisions`))(t)
-			must(0, ann.tx(func(tx *sql.Tx) error { return ann.replay(tx, server, `TRUE`) }))(t)
-		}
+	for _, after := range []func() error{
+		func() error { return nil },
+		func() error { // a new version changed the database
+			_, err := ann.db.Exec(`PRAGMA user_version = 8`)
+			return errors.Join(err, ann.prepare())
+		},
+		func() error {
+			_, err := ann.db.Exec(`DELETE FROM messages; DELETE FROM revisions`)
+			return errors.Join(err, ann.tx(func(tx *sql.Tx) error { return ann.replay(tx, server, `TRUE`) }))
+		},
+	} {
+		must(0, after())(t)
 		all := page(t, ann)
 		if len(all) != len(want) {
 			t.Fatalf("she reads %+v", all)

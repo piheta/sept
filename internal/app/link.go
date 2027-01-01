@@ -269,8 +269,9 @@ func (a *App) endLink(l *linking, reason string) {
 
 // addDevice puts a new device on our list, and returns what it takes for it to be one of ours.
 func (a *App) addDevice(notes string, p linkPacket) (gift []byte, err error) {
-	list, err := a.store.Own()
-	if err != nil {
+	_, err = a.server(notes)
+	list, err2 := a.store.Own()
+	if err := errors.Join(err, err2); err != nil {
 		return nil, err
 	}
 	on, out := list.Devices()
@@ -289,7 +290,7 @@ func (a *App) addDevice(notes string, p linkPacket) (gift []byte, err error) {
 	a.share("device/"+p.Key, p.Name)
 	a.showProfile()
 	inv, err := a.store.Invite(notes)
-	list, err2 := a.store.Own()
+	list, err2 = a.store.Own()
 	if err := errors.Join(err, err2); err != nil {
 		return nil, err
 	}

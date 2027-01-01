@@ -253,7 +253,7 @@ func (s *Store) wipe(tx *sql.Tx, server string) error {
 			return err
 		}
 	}
-	for _, others := range []string{"devices WHERE person", "members WHERE key"} {
+	for _, others := range []string{"devices WHERE person", "members WHERE key", "links WHERE person"} {
 		if _, err := tx.Exec(`DELETE FROM `+others+` <> ? AND server = ?`, s.Me(), server); err != nil {
 			return err
 		}

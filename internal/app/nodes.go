@@ -207,6 +207,9 @@ const goodbye = math.MaxInt64
 // that. The others leave when they read it, and the node sends everything in order. So by then we have all that they
 // have from there. Expects a.mu.
 func (a *App) relocate(s *server, e store.Entry) error {
+	if err := a.hurry(s); err != nil {
+		return err
+	}
 	if _, err := a.store.Append(s.ID, e); err != nil {
 		return err
 	}
@@ -225,8 +228,15 @@ func (a *App) relocate(s *server, e store.Entry) error {
 // on another node, or from before it got a new key. read tells whether we have all that
 // the others have from there. Expects a.mu.
 func (a *App) follow(s *server, read bool) {
-	s.leaving = time.Time{}
 	now, err := a.store.Server(s.ID)
+	if err == nil && read && len(s.turns) > 0 && (now.Node != s.Node || !bytes.Equal(now.Key.Secret, s.Key.Secret)) {
+		s.leaving = time.Now() // so the old room gets nothing else, see flush
+		if a.hurry(s) != nil { // what waits is from there, or anyone could have us think that we lack something
+			return
+		}
+		now, err = a.store.Server(s.ID)
+	}
+	s.leaving = time.Time{}
 	if err != nil {
 		slog.Error("read server", "error", err)
 		return

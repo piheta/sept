@@ -39,6 +39,12 @@ func unspell(text string) (code, node string, err error) {
 // Invite returns a link that lets people into a server for a week. With alone, those that this
 // device made before stop working.
 func (a *App) Invite(id string, alone bool) (Invite, error) {
+	a.mu.Lock()
+	_, err := a.server(id)
+	a.mu.Unlock()
+	if err != nil {
+		return Invite{}, err
+	}
 	inv, err := a.store.Invite(id)
 	if err == nil && inv.Key != nil && len(inv.Key.Secret) == 0 {
 		err = errOut

@@ -51,6 +51,8 @@ type App struct {
 	call     string             // id of the server we are in a call in, also while its node is gone
 	moved    chan struct{}      // one of our servers did, see leaveWord
 	renewing bool               // see renewSoon
+	turning  bool               // see takeTurns
+	rest     time.Time          // until when nobody has a turn who used up their time, see spend
 	linking  *linking           // while someone adds a device, see link.go
 
 	// Private chats, see chats.go.
@@ -82,13 +84,16 @@ type server struct {
 	fetch    *fetch            // what we are getting from another member, if anything
 	present  map[string]string // which other devices are on the node, by session. See person
 	calls    []proto.Call
-	met      map[string]bool // the devices that had nothing more than we do, since we may lack something
-	sure     bool            // one of those says that they lack nothing
-	leaving  time.Time       // since when our word is on its way to the room that it leaves, see relocate
-	brings   bool            // we brought it to this room, and haven't left word there yet that this is all, see vouch
-	fresh    bool            // a chat that we only just heard of
-	early    []invite.Invite // to chats, from people we don't know yet, see answer
-	told     map[string]bool // what we said about it since we started, see reachOut and shareNews
+	met      map[string]bool          // the devices that had nothing more than we do, since we may lack something
+	sure     bool                     // one of those says that they lack nothing
+	leaving  time.Time                // since when our word is on its way to the room that it leaves, see relocate
+	brings   bool                     // we brought it to this room, and haven't left word there yet that this is all, see vouch
+	fresh    bool                     // a chat that we only just heard of
+	early    []invite.Invite          // to chats, from people we don't know yet, see answer
+	told     map[string]bool          // what we said about it since we started, see reachOut and shareNews
+	turns    []*turn                  // of people whose devices we have to work out first, see wait
+	spent    map[string]time.Duration // how much time each had for that
+	words    [][]byte                 // digests of all there is that we haven't compared with ours yet, see vouched
 }
 
 // New opens the app's data in dir. Events are delivered through emit, possibly
@@ -222,7 +227,7 @@ func (a *App) attach(id string) error {
 	if err != nil {
 		return err
 	}
-	v := &server{Server: s, keys: keys, link: a.linkTo(a.addressFor(s)), present: map[string]string{}, met: map[string]bool{}, told: map[string]bool{}}
+	v := &server{Server: s, keys: keys, link: a.linkTo(a.addressFor(s)), present: map[string]string{}, met: map[string]bool{}, told: map[string]bool{}, spent: map[string]time.Duration{}}
 	a.servers[id] = v
 	if s.Removed {
 		a.cleanUp(id) // in case we quit before that was done
@@ -287,11 +292,12 @@ func (a *App) send(s *server, kind string, data any) {
 	}
 }
 
+// server finds one for the page. What we do there goes by all that came in, see hurry. Expects a.mu.
 func (a *App) server(id string) (*server, error) {
-	if s := a.servers[id]; s != nil {
+	if s := a.servers[id]; s != nil && (!s.holds() || a.hurry(s) == nil) {
 		return s, nil
 	}
-	return nil, errors.New("that server is gone")
+	return nil, errGone
 }
 
 // joined returns a server if we are still in it.
@@ -835,7 +841,10 @@ func (a *App) writeLocked(id string, e store.Entry, channel string, pass func(s 
 	s, err := a.joined(id)
 	if err == nil && (e.Write != nil || e.Roles != nil) { // which our app also lists something for
 		var takes bool
-		if takes, err = a.takes(id, e); err == nil {
+		if err = a.hurry(s); err == nil {
+			takes, err = a.takes(id, e)
+		}
+		if err == nil {
 			err = s.ready(takes)
 		}
 	}

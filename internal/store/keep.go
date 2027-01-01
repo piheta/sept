@@ -51,8 +51,9 @@ const isKeep = `instr(e.body, CAST('"kind":"keep"' AS BLOB))`
 
 // over tells in SQL whether the entry e takes a list to count, as its device d or its person m is out. Until
 // there is a complete one, that goes by the date. What has no id, such as the key in an invite, always does.
-// What a device listed itself never does, or it would be gone before another one lists it again.
-const over = `(d.until < e.at AND ` + isKeep + ` IS NOT TRUE OR m.until < e.at OR e.id IS NOT NULL AND (
+// What a device listed itself never does, or it would be gone before another one lists it again. But one that
+// never was theirs (until 0, see setList) has no say in anything, and that goes for lists as well.
+const over = `(d.until = 0 OR d.until < e.at AND ` + isKeep + ` IS NOT TRUE OR m.until < e.at OR e.id IS NOT NULL AND (
 	d.until IS NOT NULL AND '` + keepDevice + `' || d.key IN (SELECT id FROM closed WHERE server = @server)
 	OR m.until IS NOT NULL AND '` + keepPerson + `' || m.key IN (SELECT id FROM closed WHERE server = @server)))`
 
@@ -86,7 +87,7 @@ func (s *Store) applyKeep(tx *sql.Tx, server string, e Entry) error {
 			AND person <> '' AND @about IN (person, author) AND `+whose+` = '')`, args...).Scan(&all); err != nil {
 		return err
 	} else if all {
-		return s.settle(tx, server)
+		return s.settleFor(tx, server, e.Author, true)
 	}
 	var more []string
 	if err := find(tx, &more, `SELECT json_group_array(id)`+back, args...); err != nil || len(more) == 0 {
@@ -101,7 +102,7 @@ func (s *Store) applyKeep(tx *sql.Tx, server string, e Entry) error {
 
 // Keep lists what stays of our devices that are out, and of the people whom we removed from a server of
 // ours, unless another device of ours has done that. It takes all that others have of them, or the rest
-// would be gone. news tells whether there was something to list.
+// would be gone. What a device wrote that never was ours doesn't stay. news tells whether there was something to list.
 func (s *Store) Keep(server string) (news bool, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
 		args := []any{sql.Named("server", server), sql.Named("me", s.Me()), sql.Named("soon", time.Now().Add(maxAhead).UnixMilli())}
@@ -111,7 +112,7 @@ func (s *Store) Keep(server string) (news bool, err error) {
 				ORDER BY type NOT IN (SELECT id FROM closed WHERE server = @server)) FROM (
 				SELECT '`+keepPerson+`' || key AS type, 'person' AS whose, key, until FROM members WHERE server = @server AND @me = (SELECT owner FROM servers WHERE id = @server)
 				UNION ALL SELECT '`+keepDevice+`' || key, 'author', key, until FROM devices WHERE server = @server AND person = @me) o
-			WHERE until < @soon AND NOT EXISTS (SELECT 1 FROM closed c WHERE server = @server AND id = o.type AND c.until IS NULL)`, args...); err != nil || len(out) == 0 {
+			WHERE until > 0 AND until < @soon AND NOT EXISTS (SELECT 1 FROM closed c WHERE server = @server AND id = o.type AND c.until IS NULL)`, args...); err != nil || len(out) == 0 {
 			return err
 		}
 		news = true

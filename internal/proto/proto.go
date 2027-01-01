@@ -24,6 +24,7 @@ const DefaultPort = 7378
 //	3: voices carry a copy of older sound, which is noise to older apps
 //	3: servers have roles
 //	4: nodes tell an app what is too much for its line
+//	4: what counts of a list of devices has limits
 const (
 	Version = 4
 	Oldest  = 4

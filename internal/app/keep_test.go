@@ -908,6 +908,36 @@ func TestMovedWhileOff(t *testing.T) {
 	}
 }
 
+// Bob comes back alone after Alice brought the server elsewhere, and finds word there of all there is. Something that he
+// got with that waits, but he has it, and so lacks nothing. Nor does it matter that Alice wrote more after the word.
+func TestWordWhileSomethingWaits(t *testing.T) {
+	quickly(t)
+	n, other := startNode(t, ""), startNode(t, "")
+	alice, bob := startApp(t, "Alice"), startApp(t, "Bob")
+	id := den(t, n, alice, bob)
+	is := func(a *testApp, what func(s *server) bool) func() bool {
+		return func() (yes bool) { a.locked(func() { yes = what(a.servers[id]) }); return yes }
+	}
+	eventually(t, "both have everything", func() bool { return level(id, alice, bob) && is(bob, (*server).whole)() })
+	bob.shutdown()
+	searchFor = 7 * 24 * time.Hour
+	alice.say(id, "while he was off")
+	alice.move(id, other)
+	alice.newKey(id)
+	eventually(t, "it's all there", func() bool {
+		return alice.sent(id) && alice.informed() && is(alice, func(s *server) bool { return !s.brings })()
+	})
+	alice.say(id, "and after that")
+	eventually(t, "that is, too", func() bool { return alice.sent(id) })
+	alice.shutdown()
+	before := ample
+	ample = 1 // so everything about lists and keys has to wait, but for the first
+	t.Cleanup(func() { ample = before })
+	bob.start()
+	eventually(t, "Bob is back", func() bool { return bob.isOn(id, other) && len(bob.texts(id)) == 2 })
+	eventually(t, "he knows that he has everything", is(bob, (*server).whole))
+}
+
 // What takes nothing from anyone doesn't wait, such as right after a server left a node that is gone.
 func TestTakesNothing(t *testing.T) {
 	quickly(t)

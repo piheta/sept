@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -34,6 +35,7 @@ type Link struct {
 	Sig    []byte   `json:"-"`
 	Words  []byte   `json:"-"` // the key of the words, if they signed. They only add devices
 	body   []byte
+	sure   bool // that it's valid, as that was checked before
 }
 
 type signedLink struct {
@@ -120,11 +122,28 @@ type List struct {
 	Person string   `json:"person"`
 	Links  []Link   `json:"links,omitempty"`
 	named  []string // see Settle
+	ever   []string // see Makers
 }
 
 // MaxDevices is how many devices a person can have at once. Only our own app sees to that. In
 // other apps the first ones count, where it matters.
 const MaxDevices = 10
+
+// MaxAdds and MaxRemovals are how many links of each kind we look at of one device. Not each of its
+// removals has to count, so there is room for more of them than can. If there are still more, those
+// count that we heard first, and those that whoever removed the device says stay.
+const (
+	MaxAdds     = maxAdded + maxWords
+	MaxRemovals = 4 * maxRemoved
+)
+
+// maxTurns is how often a link can join a list that it was taken away from in between. In a row in which
+// each device removed the one before, everything can come and go once for every two of them. maxAgain is how
+// often all links can do that together, and how often those can try again that took away what they stand on.
+const (
+	maxTurns = (maxAdded+maxWords)/2 + 2
+	maxAgain = 2000
+)
 
 // maxAdded is how many devices a person can ever have, maxWords how often they can use their
 // words, maxRemoved how many devices each can remove, and maxLink how long a link can be. So
@@ -166,11 +185,60 @@ func Settle(person string, ids []string, links []Link) List {
 	list, ever := List{Person: person}, List{Person: person}
 	ever.Merge(slices.DeleteFunc(slices.Concat(first, links), func(link Link) bool { return link.Add == "" }))
 	joined := ever.joined()
+	list.ever = slices.Sorted(maps.Keys(joined))
 	first = slices.DeleteFunc(first, func(link Link) bool { return !link.settled(joined) })
 	list.named = List{Person: person, Links: first}.IDs()
 	list.Merge(first)
 	list.Merge(links)
 	return list
+}
+
+// Makers returns the devices whose links it takes to make a list again, see Settle. Those of others
+// can't count.
+func (l List) Makers() []string {
+	on, out := l.Devices()
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat([]string{l.Person}, l.ever, on, slices.Collect(maps.Keys(out))))))
+}
+
+// Kept names what stays of the devices that someone removed, see Link.Keep.
+func (l List) Kept() (ids []string) {
+	for _, link := range l.Links {
+		ids = append(ids, link.Keep...)
+	}
+	return ids
+}
+
+// Valid returns the links of a list that say one thing and are from who they say, each once. To check
+// that takes long, so it takes those that we have stored from there. News are the others.
+func (l List) Valid(stored []Link) (all, news List) {
+	have, seen := map[string]Link{}, map[string]bool{}
+	for _, link := range stored {
+		have[link.ID(l.Person)] = link
+	}
+	all, news = List{Person: l.Person}, List{Person: l.Person}
+	for _, link := range l.Links {
+		id := link.ID(l.Person)
+		ours, known := have[id]
+		if known {
+			link = ours
+		}
+		if seen[id] || !link.sure && !link.valid(l.Person) {
+			continue
+		}
+		seen[id], link.sure = true, true
+		if all.Links = append(all.Links, link); !known {
+			news.Links = append(news.Links, link)
+		}
+	}
+	return all, news
+}
+
+// Stored marks links that were valid when we stored them, so that nobody checks them again.
+func Stored(links []Link) []Link {
+	for i := range links {
+		links[i].sure = true
+	}
+	return links
 }
 
 // IDs names the links of a list, for Settle and Link.Keep.
@@ -183,54 +251,135 @@ func (l List) IDs() []string {
 }
 
 // Merge takes over the links that count, and tells whether there were any new ones. A later
-// one can make an earlier one count, so it takes several rounds. With more than there are
-// links, devices remove each other in a ring, and any end is as good as another.
+// one can make an earlier one count, so it takes several rounds. What was taken away again and
+// again stays out, as then devices remove each other in a ring, and any end is as good as another.
 func (l *List) Merge(more []Link) (news bool) {
-	joined := l.joined()
-	for range more {
-		again := false
-		for _, link := range more {
-			if !l.fits(link) || !l.counts(link, joined) || !link.valid(l.Person) {
+	x := l.index()
+	left := slices.Repeat([]int{maxTurns}, len(more)) // how often each can still join
+	undone := make([]bool, len(more))                 // whether it took away what it stands on, the last time it tried
+	rest, tries := maxAgain, maxAgain
+	for again := true; again; {
+		again = false
+		rest = max(0, rest-len(more)/50) // to look at all of them takes time, too
+		for i := range more {
+			link := &more[i]
+			if left[i] == 0 || left[i] < maxTurns && rest == 0 || undone[i] && tries == 0 || !x.fits(link) || !x.counts(link) {
 				continue
 			}
-			before := l.Links
-			l.Links = append(slices.Clone(before), link)
-			if l.voids(link) {
-				l.settle()
+			if undone[i] {
+				tries--
 			}
-			if !l.fits(link) {
-				again, news = true, true
-			} else {
-				l.Links = before // it took away what it stands on
+			if undone[i] = x.undoes(link); undone[i] {
+				continue
 			}
-			joined = l.joined()
+			if left[i] == maxTurns && !link.sure && !link.valid(l.Person) { // which takes long, so it's the last thing
+				left[i] = 0
+				continue
+			}
+			before := x.links
+			if x.add(link); x.voids(link) {
+				x.settle()
+			}
+			if undone[i] = !x.have[x.id(link)]; undone[i] {
+				x = x.with(before)
+				continue
+			}
+			if left[i] < maxTurns {
+				rest--
+			}
+			left[i]--
+			again, news = true, true
 		}
-		if !again {
-			break
+	}
+	if news {
+		l.Links = nil
+		for _, link := range x.links {
+			l.Links = append(l.Links, *link)
 		}
 	}
 	return news
 }
 
+// index is a list with what it takes to tell quickly whether a link counts.
+type index struct {
+	person       string
+	links        []*Link           // in the order of the list
+	ids          map[string]string // of links, by what was signed
+	named, have  map[string]bool   // by id
+	adds         []Link
+	by, out      map[string][]*Link // what each device made, and what removes it
+	removed      map[string]int     // how many each did
+	joined       map[string]place
+	added, words int
+}
+
+func (l List) index() *index {
+	x := &index{person: l.Person, ids: map[string]string{}, named: map[string]bool{}}
+	for _, id := range l.named {
+		x.named[id] = true
+	}
+	var links []*Link
+	for _, link := range l.Links {
+		links = append(links, &link)
+	}
+	return x.with(links)
+}
+
+// with is the index of other links of the same person.
+func (x *index) with(links []*Link) *index {
+	x = &index{person: x.person, ids: x.ids, named: x.named, have: map[string]bool{},
+		by: map[string][]*Link{}, out: map[string][]*Link{}, removed: map[string]int{}}
+	x.joined = List{Person: x.person}.joined()
+	x.add(links...)
+	return x
+}
+
+func (x *index) add(links ...*Link) {
+	before := len(x.adds)
+	for _, link := range links {
+		x.links = append(x.links, link)
+		x.have[x.id(link)] = true
+		x.by[link.By] = append(x.by[link.By], link)
+		x.count(link, 1)
+		if link.Add != "" {
+			x.adds = append(x.adds, *link)
+		} else {
+			x.out[link.Remove] = append(x.out[link.Remove], link)
+		}
+	}
+	if len(x.adds) != before {
+		x.joined = List{Person: x.person, Links: x.adds}.joined()
+	}
+}
+
+func (x *index) count(link *Link, n int) {
+	if link.Words != nil {
+		x.words += n
+	} else if link.Add != "" {
+		x.added += n
+	} else {
+		x.removed[link.By] += n
+	}
+}
+
+func (x *index) id(link *Link) string {
+	id := x.ids[string(link.body)]
+	if id == "" {
+		id = link.ID(x.person)
+		x.ids[string(link.body)] = id
+	}
+	return id
+}
+
 // fits tells whether a link is a new one, and there is room for it.
-func (l List) fits(link Link) bool {
-	added, words, removed := 0, 0, 0
-	for _, other := range l.Links {
-		if bytes.Equal(other.body, link.body) {
-			return false
-		}
-		if other.Words != nil {
-			words++
-		} else if other.Add != "" {
-			added++
-		} else if other.By == link.By {
-			removed++
-		}
+func (x *index) fits(link *Link) bool {
+	if x.have[x.id(link)] {
+		return false
 	}
 	if link.Words != nil {
-		return words < maxWords
+		return x.words < maxWords
 	}
-	return link.Add != "" && added < maxAdded || link.Remove != "" && removed < maxRemoved
+	return link.Add != "" && x.added < maxAdded || link.Remove != "" && x.removed[link.By] < maxRemoved
 }
 
 // place is how a device got on the list, and when: with what the words said last about it, or
@@ -291,23 +440,23 @@ func (l List) Replaced(device string) bool {
 // removal that Settle goes by stands even if its maker is gone since, as long as nobody else
 // removed the same one. Otherwise devices could undo each other's links in a ring, and every
 // new key would call for the next.
-func (l List) counts(link Link, joined map[string]place) bool {
+func (x *index) counts(link *Link) bool {
 	if link.Words != nil {
 		return true
 	}
-	id := link.ID(l.Person)
-	_, known := joined[link.By]
-	_, stands := joined[link.Remove]
-	stands = stands && slices.Contains(l.named, id)
-	for _, other := range l.Links {
-		if bytes.Equal(other.body, link.body) {
-			continue
-		}
-		if stands && !known && other.Remove == link.Remove || !stands && other.Remove == link.By && !slices.Contains(other.Keep, id) {
-			return false
-		}
+	other := func(other *Link) bool { return !bytes.Equal(other.body, link.body) }
+	if x.stands(link) {
+		_, known := x.joined[link.By]
+		return known || !slices.ContainsFunc(x.out[link.Remove], other)
 	}
-	return stands || link.settled(joined)
+	return link.settled(x.joined) && !slices.ContainsFunc(x.out[link.By], func(out *Link) bool {
+		return other(out) && !slices.Contains(out.Keep, x.id(link))
+	})
+}
+
+func (x *index) stands(link *Link) bool {
+	_, there := x.joined[link.Remove]
+	return there && len(x.named) > 0 && x.named[x.id(link)]
 }
 
 // KnownBy is by when a link that counts was there for sure. If a device on the list made it, that is
@@ -329,31 +478,76 @@ func (l List) KnownBy(link Link) int64 {
 
 // voids tells whether a link takes away others. Most don't, and to look at all of them again
 // takes long.
-func (l List) voids(link Link) bool {
-	return link.Words != nil || link.Remove != "" && slices.ContainsFunc(l.Links, func(other Link) bool {
-		return other.By == link.Remove && !slices.Contains(link.Keep, other.ID(l.Person))
+func (x *index) voids(link *Link) bool {
+	return link.Words != nil || link.Remove != "" && slices.ContainsFunc(x.by[link.Remove], func(other *Link) bool {
+		return !slices.Contains(link.Keep, x.id(other))
 	})
+}
+
+// undoes tells whether a removal takes away what it stands on, without looking at all of them.
+func (x *index) undoes(link *Link) bool {
+	gone := func(other Link) bool {
+		return other.By == link.Remove && other.Words == nil && !slices.Contains(link.Keep, x.id(&other))
+	}
+	if link.Remove == "" || x.stands(link) || !slices.ContainsFunc(x.adds, gone) {
+		return false
+	}
+	return !link.settled(List{Person: x.person, Links: slices.DeleteFunc(slices.Clone(x.adds), gone)}.joined())
 }
 
 // settle drops the links that don't count any more after a removal.
-func (l *List) settle() {
-	for before := -1; before != len(l.Links); {
-		before = len(l.Links)
-		joined := l.joined()
-		l.Links = slices.DeleteFunc(slices.Clone(l.Links), func(link Link) bool { return !l.counts(link, joined) })
+func (x *index) settle() {
+	for {
+		var out map[*Link]bool
+		for _, link := range x.links {
+			if !x.counts(link) {
+				if out == nil {
+					out = map[*Link]bool{}
+				}
+				out[link] = true
+			}
+		}
+		if out == nil {
+			return
+		}
+		x.drop(out)
 	}
 }
 
-// Early tells whether what we hear says that a new device removed another. That may only count
-// tomorrow, so it has to come again. So does a removal that is dated more than a day ahead, or a stolen
+func (x *index) drop(out map[*Link]bool) {
+	gone := func(link *Link) bool { return out[link] }
+	var left []*Link // the list before may still be needed
+	for _, link := range x.links {
+		if !out[link] {
+			left = append(left, link)
+		}
+	}
+	x.links = left
+	for link := range out {
+		delete(x.have, x.id(link))
+		x.count(link, -1)
+		x.by[link.By] = slices.DeleteFunc(x.by[link.By], gone)
+		if link.Remove != "" {
+			x.out[link.Remove] = slices.DeleteFunc(x.out[link.Remove], gone)
+		}
+	}
+	before := len(x.adds)
+	x.adds = slices.DeleteFunc(x.adds, func(link Link) bool { return !x.have[x.id(&link)] })
+	if len(x.adds) != before {
+		x.joined = List{Person: x.person, Links: x.adds}.joined()
+	}
+}
+
+// Early returns the links of what we hear that say that a new device removed another. That may only count
+// tomorrow, so they have to come again. So does a removal that is dated more than a day ahead, or a stolen
 // device could say that it leaves in ten years, and count until then.
-func (l List) Early(heard List) bool {
+func (l List) Early(heard List) List {
 	l.Merge(heard.Links)
 	joined := l.joined()
-	return slices.ContainsFunc(heard.Links, func(link Link) bool {
+	return List{Person: l.Person, Links: slices.DeleteFunc(slices.Clone(heard.Links), func(link Link) bool {
 		ahead := link.At - now()
-		return ahead > 0 && !link.settled(joined) || link.Remove != "" && ahead > MaxAhead.Milliseconds()
-	})
+		return (ahead <= 0 || link.settled(joined)) && (link.Remove == "" || ahead <= MaxAhead.Milliseconds())
+	})}
 }
 
 // Devices returns the devices on the list, those first that we heard of first, and those that

@@ -531,6 +531,99 @@ func TestRing(t *testing.T) {
 	}
 }
 
+// Each of many devices removed the one before, and didn't know what that had done. That is no ring, so everyone
+// ends up with the same list at once, in whatever order they hear of it.
+func TestRemovalsInARow(t *testing.T) {
+	desk := newDevice(0, "")
+	person := desk.Key()
+	devices := []*device{desk}
+	var links []Link
+	for i := range 20 {
+		devices = append(devices, newDevice(1+i, person))
+		links = append(links, desk.Change(List{Person: person}, Link{At: 1, Add: devices[1+i].Key(), Yes: devices[1+i].Join(person)}))
+	}
+	for i := range 20 {
+		links = append(links, devices[1+i].Change(List{Person: person}, Link{At: int64(2 + i), Remove: devices[i].Key(), Keep: List{Person: person, Links: links[:20]}.IDs()}))
+	}
+	want := says(Settle(person, nil, links))
+	for seed := range seeds(100) {
+		r := rand.New(rand.NewPCG(seed, 0))
+		r.Shuffle(len(links), func(i, j int) { links[i], links[j] = links[j], links[i] })
+		if got := says(Settle(person, nil, links)); got != want {
+			t.Fatalf("seed %d: %s\nwant %s", seed, got, want)
+		}
+	}
+}
+
+// Nobody has to wait for a list, however it was made and in whatever order it comes.
+func TestAnyListIsQuick(t *testing.T) {
+	desk := newDevice(0, "")
+	person := desk.Key()
+	var row, rings []Link
+	devices := []*device{desk}
+	for i := range 49 {
+		devices = append(devices, newDevice(1+i, person))
+		row = append(row, devices[i].Change(List{Person: person}, Link{At: int64(i), Add: devices[i+1].Key(), Yes: devices[i+1].Join(person)}))
+		rings = append(rings, desk.Change(List{Person: person}, Link{At: 1, Add: devices[i+1].Key(), Yes: devices[i+1].Join(person)}))
+	}
+	slices.Reverse(row)
+	remove := func(by, other int, at int64) Link {
+		return devices[by].Change(List{Person: person}, Link{At: at, Remove: devices[other].Key(), Keep: []string{}})
+	}
+	for i := range 270 {
+		row = append(row, remove(3+i%47, 1+i%47, int64(100+i))) // each comes from the one it removes
+		first := 1 + i/3%16*3
+		rings = append(rings, remove(first+i%3, first+(i+1)%3, int64(100+i)))
+	}
+	var many, ring []Link // of which most can't count
+	for i := range 49 {
+		by := desk
+		if i >= 26 {
+			by = devices[26]
+		}
+		many = append(many, by.Change(List{Person: person}, Link{At: 1, Add: devices[i+1].Key(), Yes: devices[i+1].Join(person)}))
+	}
+	for i := range 23 * MaxRemovals {
+		many = append(many, remove(27+i%23, 26, int64(100+i)))
+	}
+	for i := range 25 {
+		ring = append(ring, remove(1+(1+2*i)%25, 1+(2+2*i)%25, 100))
+	}
+	slices.Reverse(ring)
+	many = append(many, ring...)
+	for name, links := range map[string][]Link{"a row told backwards": row, "devices that remove each other": rings, "many removals": many} {
+		start := time.Now()
+		list := Settle(person, nil, links)
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("%s: %d links took %v", name, len(links), took)
+		}
+		for range 3 { // see TestRing
+			list = Settle(person, list.IDs(), links)
+		}
+		if got := Settle(person, list.IDs(), links); says(got) != says(list) {
+			t.Errorf("%s: it goes on: %s\nwas %s", name, says(got), says(list))
+		}
+	}
+	expect(t, "a row told backwards", Settle(person, nil, row), devices...)
+}
+
+// What one device says too often doesn't count, and leaves room for what the others say.
+func TestTooManyLinks(t *testing.T) {
+	desk := newDevice(0, "")
+	person := desk.Key()
+	phone, tablet := newDevice(1, person), newDevice(2, person)
+	links := []Link{desk.add(phone, 1), desk.add(tablet, 1)}
+	for i := range 2 * MaxRemovals {
+		links = append(links, phone.Change(phone.list, Link{At: 2, Remove: fmt.Sprint("nobody ", i)}))
+	}
+	links = append(links, tablet.Change(desk.list, Link{At: 3, Remove: phone.Key()}))
+	list := Settle(person, nil, links)
+	expect(t, "without the phone", list, desk, tablet)
+	if len(list.Links) != 3 {
+		t.Errorf("%d links count", len(list.Links))
+	}
+}
+
 // Someone talks Ann into adding his device. It can't remove hers before she notices.
 func TestNewDeviceWaits(t *testing.T) {
 	Settled = 24 * time.Hour
@@ -551,7 +644,8 @@ func TestNewDeviceWaits(t *testing.T) {
 	if friend.Merge([]Link{soon, late}) {
 		t.Error("it didn't have to wait")
 	}
-	if friend.Early(List{Links: []Link{soon}}) || !friend.Early(List{Links: []Link{late}}) {
+	early := func(links ...Link) bool { return len(friend.Early(List{Links: links}).Links) > 0 }
+	if early(soon) || !early(late) {
 		t.Error("only the later one can count tomorrow")
 	}
 	posing := soon
@@ -571,12 +665,12 @@ func TestNewDeviceWaits(t *testing.T) {
 
 	// The older ones don't have to wait, also if their clock is ahead. What he did goes with his.
 	phone.remove(his, now+2*hour)
-	if friend.Early(phone.list) {
+	if early(phone.list.Links...) {
 		t.Error("the phone has to wait")
 	}
 	friend.Merge(phone.list.Links)
 	expect(t, "she noticed", friend, desk, phone)
-	if !friend.Early(List{Links: []Link{phone.Change(phone.list, Link{At: now + 100*hour, Remove: phone.Key()})}}) {
+	if !early(phone.Change(phone.list, Link{At: now + 100*hour, Remove: phone.Key()})) {
 		t.Error("the phone can stay until a day that it chose")
 	}
 

@@ -140,8 +140,9 @@ func (s *Store) Settle() error {
 func (s *Store) prepare() error {
 	// 1 added profiles, 2 GIFs in them, 3 moving to another node, 4 parts of
 	// servers, 5 only known parts of profiles, 6 new keys, 7 people with several devices,
-	// 8 roles, for which all that is said about a server went into one table.
-	const current = 8
+	// 8 roles, for which all that is said about a server went into one table, 9 a table
+	// for what is said about devices.
+	const current = 9
 	var version int
 	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
@@ -213,7 +214,7 @@ func (s *Store) prepare() error {
 			}
 		}
 		if version < current {
-			if _, err := tx.Exec(`DELETE FROM revisions WHERE text IS NULL; UPDATE messages SET place = sent_at; ` + chatChannel + `WHERE peer <> ''`); err != nil {
+			if _, err := tx.Exec(`DELETE FROM revisions WHERE text IS NULL; UPDATE messages SET place = sent_at WHERE place = 0; ` + chatChannel + `WHERE peer <> ''`); err != nil {
 				return err
 			}
 			all, err := s.servers(tx, ``)
@@ -221,6 +222,9 @@ func (s *Store) prepare() error {
 				return err
 			}
 			for _, v := range all {
+				if err := relearn(tx, v.ID); err != nil {
+					return err
+				}
 				// If the updater brought an older version back for a while, that let everything count.
 				if err := s.settle(tx, v.ID); err != nil {
 					return err
@@ -383,7 +387,12 @@ func (s *Store) addServer(tx *sql.Tx, v Server) error {
 	if err != nil {
 		return err
 	}
-	return s.settle(tx, v.ID, append(lists, own)...)
+	for _, list := range append(lists, own) {
+		if err := note(tx, v.ID, list); err != nil {
+			return err
+		}
+	}
+	return s.settle(tx, v.ID)
 }
 
 // RemoveServer forgets a server and all of its history on this device.
@@ -677,26 +686,27 @@ func (s *Store) count(tx *sql.Tx, server string, e Entry) error {
 // Receive verifies and applies an entry from another member, or another device of ours. The
 // entry is returned with fresh = false if we already had it, or if it doesn't count.
 func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err error) {
-	if e, err = open(server, signed); err != nil {
-		return e, false, err
+	v, err := s.Open(server, signed)
+	if err != nil {
+		return v.Entry, false, err
 	}
-	if e.SentAt > time.Now().Add(maxAhead).UnixMilli() {
-		return e, false, errEarly
+	if v.Devices != nil {
+		s.Hear(server, v)
+	}
+	return s.Add(server, v)
+}
+
+// Add is the last part of Receive, for an entry that went through Open and Hear.
+func (s *Store) Add(server string, v *Arrival) (e Entry, fresh bool, err error) {
+	if e = v.Entry; v.refused != nil {
+		return e, false, v.refused
 	}
 	err = s.tx(func(tx *sql.Tx) error {
 		var known bool
 		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM entries WHERE server = ? AND id = ?)`, server, e.ID).Scan(&known); err != nil || known {
 			return err
 		}
-		if e.Devices != nil { // first, as it can say whose this is, and whether it counts
-			if v, err := s.servers(tx, `WHERE id = ?`, server); err != nil || len(v) == 0 || v[0].Removed {
-				return err
-			}
-			if err := s.learn(tx, server, *e.Devices); err != nil {
-				return err
-			}
-		}
-		if e.Author, err = s.whose(tx, server, e.Device, e.SentAt, e.ID, signed.Body); err != nil {
+		if e.Author, err = s.whose(tx, server, e.Device, e.SentAt, e.ID, v.signed.Body); err != nil {
 			return err
 		}
 		if fresh = e.Author != ""; !fresh {
@@ -711,7 +721,7 @@ func (s *Store) Receive(server string, signed Signed) (e Entry, fresh bool, err 
 		if err != nil {
 			return err
 		}
-		if err := s.put(tx, server, signed, e, 0, came); err != nil || !fresh {
+		if err := s.put(tx, server, v.signed, e, 0, came); err != nil || !fresh {
 			return err
 		}
 		if e.Gone {

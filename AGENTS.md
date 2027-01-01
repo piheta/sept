@@ -98,8 +98,17 @@ released, and what to keep in mind while doing it.
     (`Entry.Author`). Everything but the log goes by the person.
   - Each device shows its list in every server, as the `device` part of its profile, with a
     key to seal something for it (`internal/store/devices.go`). That can come after its other
-    entries, or say that some don't count. Then `settle` makes the server's tables again.
+    entries, or say that some don't count. Then `settleFor` changes what these devices wrote in the
+    server's tables. After a new key, or if it's about the owner or us, `settle` makes all of them again.
     What doesn't count stays in the log without a `person`, as it may count again.
+  - The table `links` keeps everything that anyone said about someone's devices, if they signed it. A
+    list is always worked out from that. It only takes what devices said that were ever on it, and
+    not more of each than counts. So nobody can fill up a list, or make it slow.
+  - That still takes a moment, and anyone can say something new as often as they like. So what came in
+    together is worked out once, and everyone has some of our time in each server. Whoever used that up
+    waits for a turn (`internal/app/turns.go`). Until then it's as if we hadn't heard what they said, and
+    they have no say (`person`). Never go by the old list for them. What needs everything, such as writing
+    in a server whose owner has to wait, takes the turns first (`hurry`).
   - A list is only for the server that it was heard in. Otherwise a server's owner could
     say in others which devices are someone's.
 - **Words** (`internal/identity/words.go`, `internal/app/words.go`) show that someone is still

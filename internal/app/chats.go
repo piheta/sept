@@ -236,7 +236,7 @@ func (a *App) decline(s *server) error {
 // online, but not in the chat. They may have lost their way to it, too, as may our own devices
 // to our notes. Only once there is something to read. Expects a.mu.
 func (a *App) reachOut(chat *server) {
-	if chat.Peer == "" || a.alone(chat) || a.bare(chat) || chat.Key.N == 0 { // or it gets its first key soon, see renew
+	if chat.Peer == "" || a.alone(chat) || a.bare(chat) || chat.Key.N == 0 || chat.holds() { // or it gets its first key soon, see renew
 		return
 	}
 	seals, err := a.store.Seals(chat.Server) // only those devices can read it

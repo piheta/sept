@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -92,7 +93,7 @@ type fetch struct {
 
 // relay sends a packet to one session, or to everyone online if to is empty.
 func (a *App) relay(s *server, to string, p packet) {
-	if to == "" && len(s.present) == 0 {
+	if to == "" && len(s.present) == 0 || s.holds() {
 		return
 	}
 	a.send(s, proto.TSend, proto.Send{Room: s.keys.Room(), To: to, Data: s.seal(p)})
@@ -114,7 +115,7 @@ func (a *App) flush(s *server) {
 	if !s.leaving.IsZero() && time.Since(s.leaving) > giveUp {
 		a.follow(s, false)
 	}
-	if !s.leaving.IsZero() || time.Since(s.sending) < giveUp || !s.caughtUp || s.handing != nil {
+	if !s.leaving.IsZero() || time.Since(s.sending) < giveUp || !s.caughtUp || s.handing != nil || s.holds() {
 		return
 	}
 	entries, rows, err := a.store.Unsent(s.ID, 50)
@@ -157,14 +158,31 @@ func (a *App) vouch(s *server) {
 }
 
 // vouched is for when we find that. A device that is new doesn't go by it, as anyone in the server can say so.
+//
+// What others wrote after the word isn't part of what it's about. So we look at once. But someone could leave some with
+// everything they say, and to look takes the turns here, and longer the more there is. So all word together has as much
+// time as one person, and then waits until we have read the rest, see backlog.
 func (a *App) vouched(s *server, digest []byte) {
 	if s.Unsure == 0 || s.New {
+		return
+	}
+	s.words = append(s.words, digest)
+	if s.spent[aWord] < ample {
+		a.spend(s, aWord, func() { a.goByWord(s) })
+	}
+}
+
+// goByWord tells whether the word that we found is right. What waits here is part of what there is, so that comes first.
+func (a *App) goByWord(s *server) {
+	words, at := s.words, s.room()
+	s.words = nil
+	if len(words) == 0 || a.hurry(s) != nil || s.room() != at {
 		return
 	}
 	ours, err := a.store.Digest(s.ID)
 	if err != nil {
 		slog.Error("compare entries", "error", err)
-	} else if bytes.Equal(ours, digest) {
+	} else if slices.ContainsFunc(words, func(word []byte) bool { return bytes.Equal(word, ours) }) {
 		a.whole(s)
 	}
 }
@@ -331,6 +349,13 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 		}
 		s.Cursor = item.N
 	}
+	if d.Done && !s.caughtUp { // what follows goes by all of it
+		clear(s.spent)
+		if a.hurry(s) != nil || s.room() != at {
+			return
+		}
+		a.goByWord(s)
+	}
 	if d.Gone { // maybe after what someone vouched for, so this comes last
 		a.missed(s)
 	}
@@ -361,8 +386,8 @@ func (a *App) backlog(s *server, d proto.Backlog) {
 }
 
 func (a *App) saveCursor(s *server) {
-	if !s.leaving.IsZero() {
-		return // how far we have read here says nothing about the next room, where the store is already
+	if !s.leaving.IsZero() || len(s.turns) > 0 {
+		return // how far we have read here says nothing about the next room, where the store is already. Or something still waits
 	}
 	if err := a.store.SetCursor(s.ID, s.Storage, s.Cursor); err != nil {
 		slog.Error("save position", "error", err)
@@ -413,7 +438,7 @@ func (a *App) person(s *server, session string) string {
 	if err != nil {
 		slog.Error("read whose a device is", "error", err)
 	}
-	if s.Peer != "" && key != s.Peer && key != a.store.Me() {
+	if s.Peer != "" && key != s.Peer && key != a.store.Me() || s.holds(device, key) {
 		return ""
 	}
 	return key
@@ -519,13 +544,25 @@ func (a *App) listed(s *server, from string, p packet) error {
 	if s.fetch != nil && time.Since(s.fetch.asked) < giveUp {
 		return nil // one at a time; we compare again when it's done
 	}
-	lacking, err := a.store.Lacking(s.ID, p.IDs)
+	lacking, err := a.lacking(s, p.IDs)
 	if err != nil {
 		return err
 	}
 	s.fetch = &fetch{from: from, ids: lacking, all: p.All, whole: p.Whole}
 	a.want(s)
 	return nil
+}
+
+// lacking returns those of the given entries that we don't have, and that don't wait here either.
+func (a *App) lacking(s *server, ids []string) ([]string, error) {
+	lacking, err := a.store.Lacking(s.ID, ids)
+	here := map[string]bool{}
+	for _, t := range s.turns {
+		for _, v := range t.came {
+			here[v.ID] = true
+		}
+	}
+	return slices.DeleteFunc(lacking, func(id string) bool { return here[id] }), err
 }
 
 // want asks for the next entries of a fetch, or ends it.
@@ -594,7 +631,7 @@ func (s *server) connected() bool {
 func (s *server) ready(list bool) error {
 	if !s.connected() || !s.leaving.IsZero() {
 		return errors.New("not connected to this server's node")
-	} else if s.Peer == "" && (s.New && len(s.met) == 0 || list && s.searching() && !s.sure) {
+	} else if len(s.turns) > 0 || s.Peer == "" && (s.New && len(s.met) == 0 || list && s.searching() && !s.sure) {
 		return errors.New("this device may not have everything yet. Try again later, or when more people are online")
 	}
 	return nil
@@ -602,16 +639,21 @@ func (s *server) ready(list bool) error {
 
 // missed is for when others may have written something that the node doesn't have for us.
 func (a *App) missed(s *server) {
-	s.sure, s.met = false, map[string]bool{}
+	s.sure, s.met, s.words = false, map[string]bool{}, nil
 	if !s.searching() { // or the week was over before this
 		a.setUnsure(s, time.Now().UnixMilli())
 	}
 }
 
 // whole tells whether we have everything of a server that others have.
-func (s *server) whole() bool { return s.connected() && s.leaving.IsZero() && s.Unsure == 0 }
+func (s *server) whole() bool {
+	return s.connected() && s.leaving.IsZero() && s.Unsure == 0 && len(s.turns) == 0
+}
 
 func (a *App) whole(s *server) {
+	if a.hurry(s) != nil {
+		return
+	}
 	a.setUnsure(s, 0)
 	a.keep(s)
 }
@@ -650,7 +692,7 @@ func (a *App) keep(s *server) {
 // answered continues a fetch after entries came in.
 func (a *App) answered(s *server) error {
 	f := s.fetch
-	left, err := a.store.Lacking(s.ID, f.ids)
+	left, err := a.lacking(s, f.ids)
 	if err != nil {
 		return err
 	}
@@ -678,9 +720,14 @@ func (a *App) resync() {
 		}
 		a.mu.Lock()
 		for _, s := range a.servers {
+			if a.hurry(s) != nil { // or someone who never stops could put off what needs everything
+				continue
+			}
 			a.flush(s)
 			a.compare(s)
+			a.keep(s)
 			a.remember(s)
+			s.refill()
 		}
 		a.renewSoon() // something may have waited until we're connected for sure
 		a.mu.Unlock()
@@ -785,7 +832,7 @@ func (a *App) receive(s *server, from string, sealed []byte, live bool) {
 	if p.Knock != nil && s.Peer == "" {
 		a.knockedAt(s, *p.Knock) // stored ones come from nobody in particular
 	}
-	if from == "" && p.Whole {
+	if from == "" && p.Whole && len(p.Digest) == store.DigestSize {
 		a.vouched(s, p.Digest)
 	}
 	key := a.person(s, from)
@@ -842,8 +889,27 @@ func (a *App) notify(s *server, e store.Entry) {
 	})
 }
 
-// accept stores entries, tells the UI which channels changed, and goes where they lead.
+// accept takes over entries, apart from those that have to wait, see turns.go.
 func (a *App) accept(s *server, entries []store.Signed, live bool) {
+	var now []*store.Arrival
+	for _, signed := range entries {
+		v, err := a.store.Open(s.ID, signed)
+		if err != nil {
+			slog.Warn("rejected entry", "error", err)
+			continue
+		}
+		if v.Live = live; !a.wait(s, v) {
+			now = append(now, v)
+		}
+	}
+	a.takeOver(s, now)
+	for s.waiting() > proto.MaxPayload && a.servers[s.ID] == s { // then what isn't about lists takes longest anyway
+		a.takeTurn(s)
+	}
+}
+
+// takeOver stores entries, tells the UI which channels changed, and goes where they lead.
+func (a *App) takeOver(s *server, came []*store.Arrival) {
 	var channels []string
 	refresh := func(channel string) {
 		if channel != "" && !slices.Contains(channels, channel) {
@@ -853,14 +919,50 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 	whose, moves, ours, rules := false, false, false, false
 	var deleted []string
 	heard := identity.List{Person: a.store.Me()}
-	for _, signed := range entries {
-		e, fresh, err := a.store.Receive(s.ID, signed)
+	about := map[string][]*store.Arrival{}
+	for _, v := range came {
+		if v.Devices != nil {
+			about[v.Devices.Person] = append(about[v.Devices.Person], v)
+		}
+		whose = whose || v.About != ""
+	}
+	for _, v := range came { // in the order in which we heard of these people
+		if v.Devices == nil || about[v.Devices.Person] == nil {
+			continue
+		}
+		all := about[v.Devices.Person]
+		delete(about, v.Devices.Person)
+		hear := func() { a.store.Hear(s.ID, all...) }
+		if i := slices.IndexFunc(all, func(v *store.Arrival) bool { return v.About != "" }); i >= 0 {
+			who, _ := a.subject(s, all[i])
+			a.spend(s, who, hear)
+		} else {
+			hear()
+		}
+	}
+	// The last key comes first, as those before it change nothing then.
+	number := func(v *store.Arrival) int {
+		if v.Key == nil {
+			return 0
+		}
+		return v.Key.N
+	}
+	slices.SortStableFunc(came, func(v, o *store.Arrival) int { return cmp.Compare(number(o), number(v)) })
+	for _, v := range came {
+		var e store.Entry
+		var fresh bool
+		var err error
+		add := func() { e, fresh, err = a.store.Add(s.ID, v) }
+		if who, takes := a.subject(s, v); takes && v.About == "" {
+			a.spend(s, who, add)
+		} else {
+			add()
+		}
 		if err != nil {
 			slog.Warn("rejected entry", "error", err)
 			continue
 		}
-		whose = whose || e.Devices != nil
-		if e.Devices != nil && e.Devices.Person == heard.Person {
+		if e.Devices != nil && e.Devices.Person == heard.Person && (v.About != "" || fresh && e.Author == heard.Person) {
 			heard.Links = append(heard.Links, e.Devices.Links...)
 		}
 		if e.Devices != nil || e.Seal != nil { // someone removed a device, or a chat can have its first key now
@@ -887,7 +989,7 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 					slog.Error("accept chat", "error", err)
 				}
 			}
-			if live && e.Author != a.store.Me() && time.Since(time.UnixMilli(e.SentAt)) < recent {
+			if v.Live && e.Author != a.store.Me() && time.Since(time.UnixMilli(e.SentAt)) < recent {
 				a.notify(s, e)
 			}
 		case store.KindEdit, store.KindDelete, store.KindReact:
@@ -907,7 +1009,7 @@ func (a *App) accept(s *server, entries []store.Signed, live bool) {
 		a.forget(s, id, false)
 	}
 	if len(heard.Links) > 0 {
-		a.relisted(heard)
+		a.spend(s, "", func() { a.relisted(heard) })
 		if a.servers[s.ID] != s {
 			return // they removed this one
 		}

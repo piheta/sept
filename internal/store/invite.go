@@ -91,12 +91,15 @@ func (s *Store) take(tx *sql.Tx, v Server, list *identity.List) (news bool, err 
 		}
 	}
 	if list != nil && v.Peer != "" {
-		if err := s.learn(tx, v.ID, *list); err != nil {
-			return false, err
+		if early, err := s.learn(tx, v.ID, *list); err != nil || len(early) > 0 {
+			return false, cmp.Or(err, errEarly)
 		}
 	} else if list != nil { // someone chose to trust this, so it comes before what we heard
 		before, err := listOf(tx, v.ID, v.Owner)
 		if err != nil {
+			return false, err
+		}
+		if _, _, err := takeIn(tx, v.ID, identity.List{Person: v.Owner, Links: list.Links}); err != nil {
 			return false, err
 		}
 		if err := setList(tx, v.ID, identity.Settle(v.Owner, nil, slices.Concat(list.Links, before.Links))); err != nil {
@@ -113,6 +116,9 @@ func (s *Store) take(tx *sql.Tx, v Server, list *identity.List) (news bool, err 
 		if err != nil || by == "" || v.Peer == "" && by != v.Owner {
 			return false, cmp.Or(err, invite.ErrInvalid)
 		}
+	}
+	if v.Peer != "" && !news {
+		return false, nil // anyone can knock as often as they like
 	}
 	return news, s.settle(tx, v.ID)
 }

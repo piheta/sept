@@ -111,6 +111,33 @@ func TestDeviceOut(t *testing.T) {
 	inAnyOrder(t, carol, append(everything(t, tablet), forged...), who, want)
 }
 
+// Ann's phone listed what Carol had written in a channel, before only some people could write there. Whoever has it now has
+// it leave, and gives that the earliest date there is. But it was hers, so her desk lists the same again.
+func TestLeftAtTheBeginning(t *testing.T) {
+	desk := newStore(t, "Ann", "")
+	phone, bob, carol := newStore(t, "Ann", desk.Me()), newStore(t, "Bob", desk.Me()), newStore(t, "Carol", desk.Me())
+	link(t, desk, phone)
+	show(t, phone)
+	hear(t, phone, desk)
+	add(t, desk, textChannel("general"))
+	hear(t, desk, phone, bob, carol)
+	add(t, carol, text("Carol", "hello"))
+	hear(t, carol, phone, desk, bob)
+	time.Sleep(3 * time.Millisecond)
+	add(t, phone, writable("general"))
+	hear(t, phone, desk, bob)
+	list := must(desk.Own())(t)
+	list.Links = append(list.Links, phone.id.Change(list, identity.Link{Remove: phone.id.Key()}))
+	must(0, desk.Learn(list))(t)
+	show(t, desk)
+	hear(t, desk, bob)
+	keeps(t, desk)
+	hear(t, desk, bob)
+	if texts := textsOf(t, bob); !slices.Equal(texts, []string{"Carol: hello"}) {
+		t.Errorf("Bob reads %q", texts)
+	}
+}
+
 // Whoever has Ann's phone says that her desk was out long ago. So what that wrote since then is gone, until her
 // tablet lists what stays of it. He also says that nothing of the phone stays, but nobody goes by what a device
 // says about itself.
@@ -456,7 +483,7 @@ func TestListsOneByOne(t *testing.T) {
 			his = append(his, signed)
 		}
 	}
-	const more = 20
+	const more = 300
 	start := time.Now().Add(-time.Hour)
 	for i := range more {
 		his = append(his, signedAt(t, desk.id, start, Entry{Kind: KindReact, Target: "x", Emote: strconv.Itoa(i)}))

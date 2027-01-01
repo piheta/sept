@@ -2,12 +2,15 @@ package store
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,6 +267,11 @@ func TestStolenDevice(t *testing.T) {
 	if got := must(dave.Person(server, his.id.Key()))(t); got != "" {
 		t.Errorf("for Dave his device is still %q's", got)
 	}
+	hello := signedAt(t, his.id, time.Now(), text("Ann", "from him"))
+	receive(t, dave, signedAt(t, his.id, time.Now(), Entry{Kind: KindKeep, Type: keepDevice + his.id.Key(), Keep: []string{hello.ID(server)}}), hello)
+	if slices.ContainsFunc(page(t, dave), func(m Message) bool { return m.Text == "from him" }) {
+		t.Error("for Dave it still has a say")
+	}
 	for device, whose := range map[*Store]string{desk: "", phone: ann, his: his.id.Key(), bob: bob.id.Key()} {
 		if got, err := bob.Person(server, device.id.Key()); got != whose || err != nil {
 			t.Errorf("a device is %q's, want %q (%v)", got, whose, err)
@@ -271,6 +279,49 @@ func TestStolenDevice(t *testing.T) {
 	}
 	if got := sight(t, bob, who); got != want {
 		t.Errorf("Bob sees\n%s", got)
+	}
+	// Her phone doesn't take that device for one of hers that is out, or it would list what he writes there as hers.
+	receive(t, phone, signedAt(t, his.id, time.Now(), text("Ann", "from him")), claim(t, his.id, ann, list.Links...))
+	must(phone.Keep(server))(t)
+	if slices.ContainsFunc(page(t, phone), func(m Message) bool { return m.Key == ann && m.Text == "from him" }) {
+		t.Error("what he writes counts as hers")
+	}
+}
+
+// Ann's phone added a tablet, and that made a channel read-only, which lists what stays there. Her desk was off, and removes the
+// phone. So the tablet never was hers, and nothing of it counts, also not for Dave and her laptop, who had heard of it. The
+// laptop doesn't bring back the change without the list, or Carol's message would be gone.
+func TestNeverHers(t *testing.T) {
+	desk := newStore(t, "Ann", "")
+	ann := desk.Me()
+	phone, laptop, tablet := newStore(t, "Ann", ann), newStore(t, "Ann", ann), newStore(t, "Ann", ann)
+	carol, dave := newStore(t, "Carol", ann), newStore(t, "Dave", ann)
+	link(t, desk, phone)
+	link(t, desk, laptop)
+	must(0, phone.Learn(must(laptop.Own())(t)))(t)
+	add(t, desk, textChannel("general"))
+	hear(t, desk, carol)
+	add(t, carol, text("Carol", "hello"))
+	hear(t, carol, desk, laptop, dave)
+	link(t, phone, tablet)
+	show(t, tablet)
+	hear(t, carol, tablet)
+	add(t, tablet, writable("general"))
+	add(t, tablet, text("Ann", "from the tablet"))
+	hear(t, tablet, laptop, dave)
+	if texts := textsOf(t, dave); len(texts) != 2 {
+		t.Fatalf("while it's hers, Dave reads %q", texts)
+	}
+	time.Sleep(3 * time.Millisecond)
+	change(t, desk, identity.Link{Remove: phone.id.Key()})
+	must(0, laptop.Learn(must(desk.Own())(t)))(t)
+	show(t, laptop)
+	keeps(t, laptop)
+	hear(t, laptop, dave)
+	for name, s := range map[string]*Store{"Ann": laptop, "Dave": dave} {
+		if texts := textsOf(t, s); !slices.Equal(texts, []string{"Carol: hello"}) {
+			t.Errorf("%s reads %q", name, texts)
+		}
 	}
 }
 
@@ -403,6 +454,245 @@ func TestOthersDevices(t *testing.T) {
 		if slices.Contains(must(current(next.db, server))(t).Links, claims.Links[i].ID(claims.Person)) {
 			t.Fatal("a key says that it's his")
 		}
+	}
+}
+
+// claim is an entry in which a device says something about someone's others.
+func claim(t *testing.T, by *identity.Identity, person string, links ...identity.Link) Signed {
+	t.Helper()
+	return signedAt(t, by, time.Now(), Entry{Kind: KindProfile, Type: PartDevice, Name: "Ann", Devices: &identity.List{Person: person, Links: links}})
+}
+
+// Hearing of someone's devices takes as long in a server where much was written.
+func TestListsInLongHistory(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	add(t, alice, textChannel("general"))
+	var people []*identity.Identity
+	for range 50 {
+		people = append(people, must(identity.Load(t.TempDir()))(t))
+	}
+	n := 0
+	hear := func() { // each says something new, and nothing of it matters
+		ann := people[n%len(people)]
+		n++
+		link := ann.Change(identity.List{Person: ann.Key()}, identity.Link{At: 1, Remove: strconv.Itoa(n)})
+		receive(t, alice, claim(t, ann, ann.Key(), link))
+	}
+	hear()
+	hello := add(t, alice, text("Alice", "hello")).ID(server)
+	quick(t, hear, func() { // as if she wrote that very often
+		if _, err := alice.db.Exec(`WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 20000)
+			INSERT INTO entries (server, id, author, person, at, body, sig) SELECT server, n, author, person, at, body, sig FROM entries, n WHERE id = ?`, hello); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Ann's stolen phone says more than any device can, before anyone else of hers says something. Bob is new and hears that
+// first. Her laptop, which the phone had added, is still hers, and the phone isn't.
+func TestThiefSaysTooMuch(t *testing.T) {
+	bob := newStore(t, "Bob", "")
+	desk, phone, laptop := must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t)
+	for _, by := range []*identity.Identity{desk, laptop} {
+		s := anotherCopy(t, bob, bob.id.Key())
+		ann := identity.List{Person: desk.Key()}
+		say := func(by *identity.Identity, link identity.Link) {
+			ann.Links = append(ann.Links, by.Change(ann, link))
+		}
+		say(desk, identity.Link{At: 1, Add: phone.Key(), Yes: phone.Join(ann.Person)})
+		say(phone, identity.Link{At: 2, Add: laptop.Key(), Yes: laptop.Join(ann.Person)})
+		var much []identity.Link
+		for i := range 100 {
+			much = append(much, phone.Change(ann, identity.Link{At: 3, Remove: strconv.Itoa(i)}))
+		}
+		say(by, identity.Link{At: 4, Remove: phone.Key()})
+		receive(t, s, claim(t, phone, ann.Person, much[:50]...), claim(t, phone, ann.Person, much[50:]...), claim(t, by, ann.Person, ann.Links...))
+		if got := must(s.Person(server, laptop.Key()))(t); got != ann.Person {
+			t.Error("the laptop isn't hers any more")
+		}
+		if got := must(s.Person(server, phone.Key()))(t); got == ann.Person {
+			t.Error("the phone is still hers")
+		}
+	}
+}
+
+// What someone says about Ann's devices who isn't one of them changes nothing. So her list isn't made again for that,
+// until we hear that it is one.
+func TestStrangerSaysSomething(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	ann, phone, tablet := must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t)
+	list := identity.List{Person: ann.Key()}
+	first := ann.Change(list, identity.Link{At: 1, Add: phone.Key(), Yes: phone.Join(list.Person)})
+	second := phone.Change(list, identity.Link{At: 2, Add: tablet.Key(), Yes: tablet.Join(list.Person)})
+	for _, v := range []struct {
+		link  identity.Link
+		about string
+	}{{second, ""}, {first, list.Person}, {second, ""}} {
+		signed := claim(t, tablet, list.Person, v.link)
+		if got := must(alice.Open(server, signed))(t); got.About != v.about {
+			t.Errorf("the link that adds %s changes the list of %q, and should that of %q", v.link.Add, got.About, v.about)
+		}
+		receive(t, alice, signed)
+	}
+	if got := must(alice.Person(server, tablet.Key()))(t); got != list.Person {
+		t.Error("the tablet isn't Ann's")
+	}
+}
+
+// All that comes in together is one piece of work, and does the same as one after the other.
+func TestHearTogether(t *testing.T) {
+	one, all := newStore(t, "Alice", ""), newStore(t, "Alice", "")
+	ann := must(identity.Load(t.TempDir()))(t)
+	list, names := identity.List{Person: ann.Key()}, map[string]string{ann.Key(): "ann"}
+	var came []Signed
+	for i := range 10 {
+		next := must(identity.Load(t.TempDir()))(t)
+		names[next.Key()] = fmt.Sprint("device ", i)
+		list.Links = append(list.Links, ann.Change(list, identity.Link{At: int64(i + 1), Add: next.Key(), Yes: next.Join(list.Person)}))
+		if i%3 == 2 {
+			list.Links = append(list.Links, next.Change(list, identity.Link{At: int64(i + 1), Remove: list.Links[i-1].Add}))
+		}
+		came = append(came, signedAt(t, next, time.Now(), text("Ann", fmt.Sprint("hello ", i))), claim(t, next, list.Person, list.Links[len(list.Links)-1:]...))
+	}
+	tomorrow := claim(t, ann, list.Person, ann.Change(list, identity.Link{At: time.Now().Add(30 * time.Hour).UnixMilli(), Remove: ann.Key()}))
+	early := must(all.Open(server, tomorrow))(t)
+	arrived, lists := []*Arrival{}, []*Arrival{early}
+	for _, signed := range came {
+		receive(t, one, signed)
+		v := must(all.Open(server, signed))(t)
+		if arrived = append(arrived, v); v.Devices != nil {
+			lists = append(lists, v)
+		}
+	}
+	all.Hear(server, lists...)
+	for _, v := range arrived {
+		must(0, func() error { _, _, err := all.Add(server, v); return err }())(t)
+	}
+	if _, _, err := all.Add(server, early); !errors.Is(err, errEarly) {
+		t.Errorf("what is dated ahead: %v", err)
+	}
+	if a, b := sight(t, one, names), sight(t, all, names); a != b {
+		t.Errorf("one after the other:\n%s\ntogether:\n%s", a, b)
+	}
+}
+
+// A new device of Olga's removed another, and that comes with an invite. It doesn't count yet. Once it does, we only
+// have to hear of it again.
+func TestEarlyInInvite(t *testing.T) {
+	identity.Settled = time.Hour
+	defer func() { identity.Settled = 0 }()
+	olga, phone, tablet := must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t)
+	list, now := identity.List{Person: olga.Key()}, time.Now()
+	at := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
+	list.Links = append(list.Links, olga.Change(list, identity.Link{At: at(-time.Hour), Add: phone.Key(), Yes: phone.Join(list.Person)}))
+	list.Links = append(list.Links, olga.Change(list, identity.Link{At: at(-time.Minute), Add: tablet.Key(), Yes: tablet.Join(list.Person)}))
+	list.Links = append(list.Links, tablet.Change(list, identity.Link{At: at(30 * time.Minute), Remove: phone.Key()}))
+	bob := newStore(t, "Bob", list.Person)
+	if err := bob.tx(func(tx *sql.Tx) error {
+		v, err := bob.servers(tx, `WHERE id = ?`, server)
+		if err == nil {
+			_, err = bob.take(tx, v[0], &list)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if must(bob.Person(server, phone.Key()))(t) != list.Person {
+		t.Fatal("the removal counts at once")
+	}
+	identity.Settled = 0 // the day is over
+	receive(t, bob, claim(t, tablet, list.Person, list.Links...))
+	if must(bob.Person(server, phone.Key()))(t) == list.Person {
+		t.Error("the phone is still hers")
+	}
+}
+
+// What changes with someone's devices is the same as if everything was made again, and as in a database from before
+// there was a table for what people said about them.
+func TestListsAgain(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	owner := alice.id.Key()
+	ann, phone, tablet, bob := newStore(t, "Ann", owner), newStore(t, "Ann", owner), newStore(t, "Ann", owner), newStore(t, "Bob", owner)
+	who := map[string]string{owner: "alice", ann.id.Key(): "ann", phone.id.Key(): "phone", tablet.id.Key(): "tablet", bob.id.Key(): "bob"}
+	add(t, alice, textChannel("general"))
+	hello := add(t, alice, text("Alice", "hello"))
+	link(t, ann, phone)
+	link(t, phone, tablet)
+	all := []*Store{ann, phone, tablet, bob}
+	said := map[*Store]string{}
+	for i, s := range all {
+		receive(t, s, everything(t, alice)...)
+		said[s] = add(t, s, text("Ann", fmt.Sprint("hello ", i))).ID(server)
+		add(t, s, Entry{Kind: KindEdit, Target: said[s], Text: fmt.Sprint("hello there ", i)})
+		add(t, s, Entry{Kind: KindReact, Target: hello.ID(server), Emote: "wave"})
+	}
+	check := func(what string) {
+		t.Helper()
+		before := sight(t, alice, who)
+		for _, how := range []string{`UPDATE entries SET person = 'nobody'; `, `UPDATE entries SET person = 'nobody'; DELETE FROM links; `} {
+			err := alice.tx(func(tx *sql.Tx) error {
+				if _, err := tx.Exec(how); err != nil {
+					return err
+				}
+				return errors.Join(relearn(tx, server), alice.settle(tx, server))
+			})
+			if got := sight(t, alice, who); err != nil || got != before {
+				t.Errorf("%s: Alice sees (%v)\n%s\nand from the start\n%s", what, err, before, got)
+			}
+		}
+	}
+	for _, s := range []*Store{phone, tablet, bob} { // before she knows whose they are
+		receive(t, alice, slices.DeleteFunc(everything(t, s), func(e Signed) bool { return strings.Contains(string(e.Body), `"kind":"profile"`) })...)
+	}
+	check("strangers")
+	receive(t, alice, show(t, tablet))
+	check("a tablet")
+	receive(t, alice, show(t, phone), show(t, bob))
+	check("all")
+	time.Sleep(3 * time.Millisecond)
+	change(t, phone, identity.Link{Remove: tablet.id.Key()})
+	time.Sleep(3 * time.Millisecond)
+	for _, e := range []Entry{text("Ann", "too late"), {Kind: KindEdit, Target: said[tablet], Text: "too late"}, {Kind: KindProfile, Type: PartAbout, Name: "Ann", Text: "too late"}} {
+		receive(t, alice, add(t, tablet, e)) // which count until she hears the rest
+	}
+	receive(t, alice, show(t, phone))
+	if got := sight(t, alice, who); strings.Contains(got, "too late") {
+		t.Errorf("the tablet is out, and Alice still sees\n%s", got)
+	}
+	check("the tablet is out")
+	receive(t, alice, everything(t, ann)...)
+	receive(t, alice, everything(t, phone)...)
+	check("she heard the rest")
+}
+
+// Ann's first device also said that it is Bob's, and Alice heard that first. So only what Ann's phone showed says whose
+// the phone is. That still holds once nobody needs those entries any more, and everything is made again.
+func TestListStays(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	owner := alice.id.Key()
+	ann, phone, bob := newStore(t, "Ann", owner), newStore(t, "Ann", owner), newStore(t, "Bob", owner)
+	add(t, alice, textChannel("general"))
+	who := map[string]string{owner: "alice", ann.id.Key(): "ann", phone.id.Key(): "phone", bob.id.Key(): "bob"}
+	adds := func(by, device *Store) Signed {
+		person := by.id.Key()
+		return claim(t, device.id, person, by.id.Change(identity.List{Person: person}, identity.Link{At: 1, Add: device.id.Key(), Yes: device.id.Join(person)}))
+	}
+	receive(t, phone, everything(t, alice)...)
+	receive(t, alice, adds(bob, ann), adds(ann, phone), add(t, phone, text("Ann", "from the phone")))
+	time.Sleep(3 * time.Millisecond)
+	receive(t, alice, claim(t, phone.id, ann.id.Key()), claim(t, ann.id, bob.id.Key()))
+	before := sight(t, alice, who)
+	if !strings.Contains(before, "from the phone") {
+		t.Fatalf("Alice sees\n%s", before)
+	}
+	sweep(t, alice, 31)
+	for range 2 {
+		if err := alice.tx(func(tx *sql.Tx) error { return alice.settle(tx, server) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := sight(t, alice, who); after != before {
+		t.Errorf("Alice saw\n%s\nand after a month\n%s", before, after)
 	}
 }
 
@@ -739,5 +1029,42 @@ func TestFromLaterVersions(t *testing.T) {
 		if person, err := s.Person(server, phone.Key()); person != owner || err != nil {
 			t.Errorf("the phone is %q's (%v)", person, err)
 		}
+	}
+}
+
+// Mallory adds the same device thousands of times. Whether something new of hers matters is as quick to find out after
+// that, as nobody counts how long that takes.
+func TestThiefAddsTooMuch(t *testing.T) {
+	alice := newStore(t, "Alice", "")
+	mallory, phone := must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t)
+	list, at := identity.List{Person: mallory.Key()}, int64(0)
+	yes := phone.Join(list.Person)
+	adds := func(links int) Signed {
+		var more []identity.Link
+		for range links {
+			at++
+			more = append(more, mallory.Change(list, identity.Link{At: at, Add: phone.Key(), Yes: yes}))
+		}
+		return claim(t, mallory, list.Person, more...)
+	}
+	opens := func() time.Duration { // the quickest of a few, as other tests run meanwhile
+		least := time.Hour
+		for range 20 {
+			signed := adds(1)
+			start := time.Now()
+			if got := must(alice.Open(server, signed))(t); got.About != list.Person {
+				t.Fatal("it doesn't matter")
+			}
+			least = min(least, time.Since(start))
+		}
+		return least
+	}
+	receive(t, alice, adds(1))
+	before := opens()
+	for range 40 {
+		receive(t, alice, adds(250))
+	}
+	if after := opens(); after > 5*before {
+		t.Errorf("it took %v, and takes %v now", before, after)
 	}
 }

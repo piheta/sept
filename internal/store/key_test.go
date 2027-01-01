@@ -528,6 +528,38 @@ func TestKeyFromInvite(t *testing.T) {
 	}
 }
 
+// Olga's phone is stolen, and the thief sends Bob an invite with a key that he made. Bob has no entry of the phone, so
+// only that key is from it. Once he hears that the phone was out by then, Olga's own key counts.
+func TestKeyOfThiefInInvite(t *testing.T) {
+	desk, phone := must(identity.Load(t.TempDir()))(t), must(identity.Load(t.TempDir()))(t)
+	olga, at := identity.List{Person: desk.Key()}, time.Now().Add(-time.Minute).UnixMilli()
+	bob := newStore(t, "Bob", olga.Person)
+	olga.Links = append(olga.Links, desk.Change(olga, identity.Link{At: at, Add: phone.Key(), Yes: phone.Join(olga.Person)}))
+	before := olga
+	olga.Links = append(olga.Links, desk.Change(olga, identity.Link{At: at + 1, Remove: phone.Key()}))
+	hers := must(invite.NewKey(desk, server, olga.Person, 1, at+2))(t)
+	his := must(invite.NewKey(phone, server, olga.Person, 5, at+3))(t)
+	must(invited(bob, hers))(t)
+	if err := bob.tx(func(tx *sql.Tx) error {
+		v, err := bob.servers(tx, `WHERE id = ?`, server)
+		if err == nil {
+			v[0].Key = his
+			_, err = bob.take(tx, v[0], &before)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	said := hers
+	said.Secret = nil
+	copies := map[string][]byte{bob.id.Key(): must(identity.SealFor(bob.id.SealKey(), purpose(server, 1), hers.Secret))(t)}
+	receive(t, bob, signedAt(t, desk, time.UnixMilli(at+2), Entry{Kind: KindKey, Key: &KeyChange{Key: said, Copies: copies}}),
+		claim(t, desk, olga.Person, olga.Links...))
+	if got := keyOf(t, bob); got.N != 1 {
+		t.Errorf("he still uses key %d", got.N)
+	}
+}
+
 // The owner's own app may get a key from an invite too, after going back to an old
 // copy. It learns later what to tell those who still look in the old room.
 func TestOwnerWithInvite(t *testing.T) {
