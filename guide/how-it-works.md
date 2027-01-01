@@ -59,6 +59,9 @@ The first message arrives as a request, which they can accept, answer or decline
 request on a node they don't use waits until they accept it, so nobody can make their app
 connect where they like.
 
+Any chat can have a window of its own, next to the one with everything else: drag it out of
+Sept, or right-click it. That also goes for the channels of a server.
+
 **Notes to yourself** are at the top of the People tab, marked "you". What you write
 there, files included, stays on your device. If you have several, it goes to those, and a
 node passes it on sealed.

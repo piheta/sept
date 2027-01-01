@@ -283,7 +283,7 @@ static bool opensWindows(void) {
 import "C"
 
 // prepareWindows lets the page open windows for shared screens, which Wails has no way for.
-// It must run before the main window is made.
+// It must run before the app does.
 func (d *Desktop) prepareWindows() { C.allowPopouts() }
 
 func (d *Desktop) keepOnTop(on bool) { C.keepOnTop(C.bool(on)) }

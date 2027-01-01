@@ -8,6 +8,7 @@ import type { OwnWindow, Place } from "./types";
  */
 class Windows {
   #all = $state.raw<OwnWindow[]>([]);
+  #opening = new Set<string>();
 
   async start() {
     backend.on("windows", (all) => this.#take(all));
@@ -33,12 +34,17 @@ class Windows {
    * `at` is where the pointer is in ours.
    */
   async open(place: Place, title: string, at: { x: number; y: number } | null) {
-    if (!this.has(place.server, place.channel)) pass(place);
+    const key = `${place.server}/${place.channel}`;
+    // Only once, or the second time would leave an empty text in place of the first.
+    if (!this.has(place.server, place.channel) && !this.#opening.has(key)) pass(place);
+    this.#opening.add(key);
     try {
       await backend.openChatWindow(place, title, at);
     } catch (err) {
       gather(this.#all);
       throw err;
+    } finally {
+      this.#opening.delete(key);
     }
   }
 }

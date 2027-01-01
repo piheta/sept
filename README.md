@@ -32,7 +32,8 @@ No accounts. Your messages are kept on your own devices, and the node that passe
 - **Calls** with cameras and several shared screens at once. You pick which screens to
   watch, make one large, or move it to a window of its own.
 - **Split view.** Drag a channel or a person out of the sidebar to open them next to
-  what's there, such as a chat beside a call.
+  what's there, such as a chat beside a call. Drag it out of Sept, and it gets a window
+  of its own.
 - **Private messages** to anyone you share a server with, and notes to yourself.
 - **Files** up to 100 MB. Sept removes where a photo or video was taken before it sends
   it.
