@@ -8,6 +8,8 @@ export type Inline =
   | { type: Wrap; children: Inline[] }
   | { type: "code"; text: string }
   | { type: "link"; href: string; children: Inline[] }
+  /** A link into a server, where there is no room for a card. */
+  | { type: "invite"; link: string }
   | { type: "emote"; name: string; url: string }
   | { type: "mention"; key: string; name: string };
 
@@ -17,6 +19,8 @@ export type Block =
   | { type: "quote"; lines: Inline[][] }
   | { type: "list"; ordered: boolean; start: number; items: Inline[][] }
   | { type: "code"; language: string; text: string }
+  /** A card for a link into a server. */
+  | { type: "invite"; link: string }
   /** As it was typed. */
   | { type: "plain"; text: string };
 
@@ -25,6 +29,11 @@ const MENTIONS = new RegExp(MENTION.source.slice(1), "g");
 const EMOTE = /^:([A-Za-z0-9_]{1,32}):/;
 const LINK = /^\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)/;
 const URL_TEXT = /^https?:\/\/[^\s<>"'`]+/;
+/** A code, and the address of a node unless it's the official one. That can hold a token. */
+const INVITE = /^sept:\/\/join\/[A-Z0-9]{26}(?:@[^\s<>"'`]{1,400}(?![^\s<>"'`])|(?![\w@]))/;
+const INVITES = new RegExp(INVITE.source.slice(1), "g");
+/** What stands for one in a line of text. */
+export const INVITE_TEXT = "server invite";
 const ITEM = /^\s{0,3}(?:[-*•]|(\d{1,4})[.)])\s+(.*)$/;
 const MAX_DEPTH = 6;
 
@@ -123,6 +132,15 @@ export function parseInline(src: string, depth = 0): Inline[] {
         continue;
       }
     }
+    if (char === "s" && depth < MAX_DEPTH && !wordy(src[i - 1])) {
+      const m = INVITE.exec(rest);
+      if (m) {
+        const link = trimUrl(m[0]);
+        push({ type: "invite", link });
+        i += link.length;
+        continue;
+      }
+    }
     if (depth < MAX_DEPTH) {
       for (const [mark, type] of marks) {
         if (!rest.startsWith(mark)) continue;
@@ -162,6 +180,17 @@ export function parse(src: string): Block[] {
   return blocks;
 }
 
+/** The invites in some lines, each as a card. */
+const cardsOf = (lines: Inline[][]): Block[] => lines.flat().filter((n) => n.type === "invite");
+
+/** What is left of a line to read if its invites show as cards below it. */
+function besideCards(line: Inline[]): Inline[] {
+  const words = line.filter((n) => n.type !== "invite" && !(n.type === "text" && !n.text.trim()));
+  if (!words.length) return [];
+  const only = line.filter((n) => n.type === "invite").length === 1;
+  return only && line.at(-1)?.type === "invite" ? line.slice(0, -1) : line;
+}
+
 function parseLines(src: string, blocks: Block[]) {
   const trimmed = src.replace(/^\n|\n$/g, "");
   if (!trimmed) return;
@@ -190,12 +219,23 @@ function parseLines(src: string, blocks: Block[]) {
         m = ITEM.exec(lines[++i] ?? "");
       }
       blocks.push({ type: "list", ordered, start: Number(first[1] ?? 1), items });
+      blocks.push(...cardsOf(items));
       continue;
     }
-    const paragraph: Inline[][] = [];
-    do paragraph.push(parseInline(lines[i++]));
-    while (i < lines.length && !/^(?:>|#{1,3}\s+\S)/.test(lines[i]) && !ITEM.test(lines[i]));
-    blocks.push({ type: "paragraph", lines: paragraph });
+    let paragraph: Inline[][] = [];
+    const end = () => {
+      if (paragraph.length) blocks.push({ type: "paragraph", lines: paragraph });
+      paragraph = [];
+    };
+    do {
+      const line = parseInline(lines[i++]);
+      const cards = cardsOf([line]);
+      const left = cards.length ? besideCards(line) : line;
+      if (left.length || !cards.length) paragraph.push(left);
+      if (cards.length) end();
+      blocks.push(...cards);
+    } while (i < lines.length && !/^(?:>|#{1,3}\s+\S)/.test(lines[i]) && !ITEM.test(lines[i]));
+    end();
   }
 }
 
@@ -221,6 +261,7 @@ export function isJumbo(blocks: Block[]): boolean {
 export function plain(src: string): string {
   return src
     .replace(/```(?:[\w+#-]{1,20}\n)?\n?([\s\S]*?)\n?```/g, "$1")
+    .replace(INVITES, (link) => INVITE_TEXT + link.slice(trimUrl(link).length))
     .replace(/@\[([^\]\n]{1,64})\]\([A-Za-z0-9+/=_-]{8,128}\)/g, "@$1")
     .replace(/\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
     .replace(/\|\|[\s\S]+?\|\|/g, "▮▮▮")

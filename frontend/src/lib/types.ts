@@ -41,6 +41,19 @@ export interface Invite {
   others: boolean;
 }
 
+/** What a chat shows of an invite. Until the node it leads to was asked, that's only where it is. */
+export interface InviteCard {
+  /** The server's, without its access token. */
+  node: string;
+  /** The server's as well, or "". */
+  id: string;
+  name: string;
+  /** For `pictureUrl`, or "". */
+  icon: string;
+  /** "ended" if it doesn't work any more, and "away" if the node can't be reached. */
+  problem: "" | "ended" | "away";
+}
+
 export interface Channel {
   id: string;
   name: string;
@@ -303,7 +316,7 @@ export interface Backend {
   setAbout(text: string): Promise<void>;
   /** Takes a JPEG from `shrink` and the GIF it was made of, if any. Null removes the picture. */
   setPicture(part: "picture" | "background", picture: Blob | null, gif?: File): Promise<void>;
-  /** Where to show a picture of a profile from. */
+  /** Where to show a picture of a profile, a server or an invite from. */
   pictureUrl(id: string): string;
   /** Gets a GIF, which can take a while, and returns an address that stays valid. */
   fetchGif(id: string): Promise<string>;
@@ -355,6 +368,11 @@ export interface Backend {
   arrangeRoles(server: string, order: string[]): Promise<void>;
   /** Returns a link that works for a week. With `alone`, those that this device made before end. */
   invite(server: string, alone: boolean): Promise<Invite>;
+  /**
+   * What to show of an invite. Without `ask`, it only asks for that if the invite waits on the node of
+   * the server or chat that it was written in, which is "" for a text that isn't a message.
+   */
+  readInvite(server: string, link: string, ask: boolean): Promise<InviteCard>;
 
   /**
    * Returns the id of the private chat with someone, starting one if needed. Only

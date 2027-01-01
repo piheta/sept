@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/app.svelte";
-  import type { Inline } from "../../lib/markdown";
+  import { INVITE_TEXT, type Inline } from "../../lib/markdown";
   import { personMenu } from "../../lib/menus";
   import { usePane } from "../../lib/pane";
   import { openLink } from "../../lib/platform";
@@ -37,7 +37,9 @@
       }}
     >
       <Self nodes={node.children} />
-    </a>{:else if node.type === "emote"}<img
+    </a>{:else if node.type === "invite"}<span class="text-gray-400">
+      {INVITE_TEXT}
+    </span>{:else if node.type === "emote"}<img
       src={node.url}
       alt=":{node.name}:"
       title=":{node.name}:"

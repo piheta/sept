@@ -55,6 +55,8 @@ type App struct {
 	rest     time.Time          // until when nobody has a turn who used up their time, see spend
 	linking  *linking           // while someone adds a device, see link.go
 
+	cards map[string]*card // what we know of the invites in chats, see ReadInvite
+
 	// Private chats, see chats.go.
 	knocks   map[int64]string // by the Ref of their stored knock
 	knockRef int64
@@ -64,7 +66,8 @@ type App struct {
 type link struct {
 	conn    *client.Conn
 	cancel  context.CancelFunc
-	refused string // why the node doesn't let us in, or ""
+	refused string        // why the node doesn't let us in, or ""
+	asking  chan struct{} // has room for the invites that we ask for by ourselves, see ReadInvite
 	// What the node said when we connected.
 	storage string // its database
 	session string // us
@@ -117,7 +120,7 @@ func New(dir string, emit func(event string, data any)) (*App, error) {
 	a := &App{
 		store: db, files: kept, id: id, emit: emit, changed: make(chan struct{}, 1),
 		links: map[string]*link{}, servers: map[string]*server{}, moved: make(chan struct{}, 1),
-		knocks: map[int64]string{},
+		knocks: map[int64]string{}, cards: map[string]*card{},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil

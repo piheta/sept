@@ -89,6 +89,8 @@
       items.push(action("Copy text", "copy", () => void copy("message", message.text)));
     const picture = (e.target as Element).closest("figure, dialog")?.querySelector("img");
     if (picture) items.push(action("Copy picture", "copy", () => void copyPicture(picture.src)));
+    const invite = (e.target as Element).closest<HTMLElement>("[data-invite]")?.dataset.invite;
+    if (invite) items.push(action("Copy invite", "copy", () => void copy("invite", invite)));
     message.files.forEach(({ name }, i) =>
       items.push(action(`Save ${name}`, "download", () => void saveFile(i))),
     );
@@ -199,7 +201,7 @@
             ? 'opacity-55'
             : ''}"
         >
-          <Markdown text={message.text} />
+          <Markdown text={message.text} {server} />
         </div>
       {/if}
       {#if message.files.length}

@@ -16,6 +16,7 @@ import {
   broken,
   chat,
   files,
+  invited,
   me,
   message,
   messages,
@@ -146,6 +147,11 @@ function nodesChanged() {
   state.onlyOwn &&= state.nodes.length > 0;
   changed();
 }
+
+const codeOf = (link: string) => link.slice("sept://join/".length).split("@")[0];
+const nodeOf = (link: string) => link.split("@").slice(1).at(-1) ?? state.official[0];
+/** Invites that someone asked for. */
+const asked = new Set<string>();
 
 /** Keeps a picture and returns its id. */
 function kept(picture: Blob | null, gif?: File) {
@@ -307,7 +313,22 @@ const demo: Backend = {
   async joinServer(invite) {
     await wait(300);
     if (!invite.startsWith("sept:")) throw new Error("that isn't a Sept invite");
-    return this.createServer("Joined server");
+    const id = await this.createServer("Joined server");
+    const { id: known = id, ...card } = invited.get(codeOf(invite)) ?? {};
+    Object.assign(server(id), { id: known, owner: false, node: nodeOf(invite), ...card });
+    changed();
+    return known;
+  },
+  async readInvite(place, link, ask) {
+    const node = nodeOf(link);
+    const card = { node, id: "", name: "", icon: "", problem: "" as const };
+    if (ask) asked.add(link);
+    if (!asked.has(link) && state.servers.find((s) => s.id === place)?.node !== node) return card;
+    await wait(300);
+    if (state.servers.some((s) => s.node === node && !s.online))
+      return { ...card, problem: "away" };
+    const found = invited.get(codeOf(link));
+    return found ? { ...card, ...found } : { ...card, problem: "ended" };
   },
   async leaveServer(id) {
     await wait();

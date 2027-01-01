@@ -11,7 +11,8 @@ const marksIn = (nodes: Inline[]): number =>
 export function partsOf(blocks: Block[]): number {
   return blocks.reduce((sum, block) => {
     if (block.type === "plain") return sum + 1;
-    // The box around it takes as much as ten.
+    // The box around each takes as much as ten.
+    if (block.type === "invite") return sum + 10;
     if (block.type === "code") return sum + 10 + highlight(block.text, block.language).length;
     if (block.type === "heading") return sum + 1 + marksIn(block.children);
     const lines = block.type === "list" ? block.items : block.lines;

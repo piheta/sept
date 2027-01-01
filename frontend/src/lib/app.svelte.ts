@@ -347,7 +347,9 @@ class App {
   }
 
   async #startMain() {
-    backend.on("open", ({ server, channel }) => {
+    backend.on("open", async ({ server, channel }) => {
+      // Someone may have joined it in the window of a chat just now.
+      if (!this.find(server)) this.#setState(await backend.getState());
       if (this.find(server)) this.open(server, channel);
     });
     backend.on("closed", () => void this.#closed());

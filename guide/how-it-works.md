@@ -11,6 +11,11 @@ Servers have text and voice channels. You join one with an invite link, which wo
 week. The link only has a code in it. The server's secret key waits on the node until
 then, sealed in a way that takes the code to open it.
 
+If you post an invite in a chat, everyone sees the server's name and picture there, and a
+button to join. Sept gets those from the node that the invite is on, which then sees that
+you looked. So it only does that by itself if the chat is on the same node. Otherwise the
+invite just names its node, until you click on **Show**.
+
 Click on the house beside a server's name to see its members, plans and pinned messages.
 The owner can give it pictures and a description, and drag its channels into the order
 everyone sees.

@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { covers, expect, methodOf, test, type Person } from "./world";
 
 declare global {
@@ -123,6 +125,127 @@ test("an old invite lets nobody in, and says what to do", async ({ world }) => {
   await bob.button("Remove from sidebar").click();
   await expect(bob.button(/^Shed/)).toBeHidden();
   await expect(bob.page.getByRole("heading", { name: "Den", exact: true })).toBeVisible();
+});
+
+/** Makes one more server, and returns an invite to it. */
+const newShed = async (person: Person) => {
+  await person.button("Add a server").click();
+  await person.page.getByRole("textbox", { name: "Name" }).fill("Shed");
+  await person.button("Create").click();
+  const invite = (await person.page.getByText(/^sept:/).textContent())!.trim();
+  await person.page.keyboard.press("Escape");
+  return invite;
+};
+
+/** An invite in a chat. */
+const card = (who: Person, name: string) => who.page.getByRole("group", { name });
+
+test("an invite in a chat shows what it leads to, and a click joins", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  await newShed(ann);
+  await ann.button("Edit").click();
+  const dialog = ann.page.getByRole("dialog");
+  await dialog.getByLabel("Choose the icon").setInputFiles(picture);
+  await expect(ann.button("Remove the icon")).toBeVisible();
+  await ann.page.keyboard.press("Escape");
+  await ann.button("Invite").click();
+  const invite = (await ann.page.getByText(/^sept:/).textContent())!.trim();
+
+  await bob.channel("general").click();
+  await write(bob, `there is a shed: ${invite}`);
+  const shed = card(bob, "Shed");
+  await expect(shed.locator("img")).toHaveJSProperty("naturalWidth", 96);
+  await expect(bob.page.getByText("sept://")).toHaveCount(0);
+  await expect(bob.button("Shed's page")).toBeHidden();
+  // Also from a window that only has the chat. The main one shows the server then.
+  await popOut(bob, "general");
+  const own = await world.chatWindow(bob);
+  await card(own, "Shed").getByRole("button", { name: "Join" }).click();
+  await expect(bob.page.getByRole("heading", { name: "Shed", exact: true })).toBeVisible();
+  await bob.channel("general").first().click();
+  await shed.getByRole("button", { name: "Open" }).click();
+  await expect(bob.page.getByRole("heading", { name: "Shed", exact: true })).toBeVisible();
+
+  // It only asks another node than that of the chat after a click.
+  let came = 0;
+  const trap = createServer((socket) => {
+    came++;
+    socket.destroy();
+  });
+  await once(trap.listen(0, "127.0.0.1"), "listening");
+  const { port } = trap.address() as AddressInfo;
+  await bob.channel("general").first().click();
+  await write(bob, invite.replace(/@.*/, `@127.0.0.1:${port}`));
+  const other = card(bob, "Invite to a server").filter({ hasText: `127.0.0.1:${port}` });
+  await expect(other).toBeVisible();
+  await bob.page.waitForTimeout(1000);
+  expect(came).toBe(0);
+  await other.getByRole("button", { name: "Show" }).click();
+  await expect(other).toContainText("can't be reached");
+  expect(came).toBeGreaterThan(0);
+  trap.close();
+
+  // Open never joins once more, also while there is no connection.
+  const join = methodOf("JoinServer", "app");
+  let joined = 0;
+  await bob.page.route("**/wails/runtime", (route) => {
+    if (route.request().postDataJSON().args?.methodID === join) joined++;
+    return route.fallback();
+  });
+  await world.stopNode();
+  const lost = bob.page.getByRole("status").filter({ hasText: "Reconnecting" });
+  await expect(lost).toHaveCount(2); // both servers
+  await shed.getByRole("button", { name: "Open" }).click();
+  await expect(bob.page.getByRole("heading", { name: "Shed", exact: true })).toBeVisible();
+  expect(joined).toBe(0);
+});
+
+test("an invite in a chat goes by keyboard too, and shows what has changed", async ({ world }) => {
+  const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
+  await world.server(ann, bob);
+  const invite = await newShed(ann);
+  // The chat knows its node by another name, so the app doesn't ask by itself.
+  await write(bob, invite.replace("127.0.0.1", "localhost"));
+  const shed = card(bob, "Shed");
+  await expect(card(bob, "Invite to a server")).toContainText("localhost");
+  await card(bob, "Invite to a server").getByRole("button", { name: "Show" }).focus();
+  await bob.page.keyboard.down("Enter");
+  const join = shed.getByRole("button", { name: "Join" });
+  await expect(join).toBeFocused();
+  await expect(join).toBeEnabled();
+  await bob.page.keyboard.down("Enter"); // as it's still down
+  await bob.page.waitForTimeout(500);
+  await bob.page.keyboard.up("Enter");
+  await expect(bob.button("Shed's page")).toBeHidden();
+
+  // It ended since then.
+  await ann.button("Invite").click();
+  await ann.button("Stop earlier invites").click();
+  await expect(ann.button("Stop earlier invites")).toBeHidden();
+  const second = (await ann.page.getByText(/^sept:/).textContent())!.trim();
+  await bob.page.keyboard.press("Enter");
+  const ended = card(bob, "Invite to a server").filter({ hasText: "It doesn't work any more" });
+  await expect(ended).toBeVisible();
+  await expect(ended.getByRole("button")).toBeHidden();
+
+  // The app doesn't answer once, and does when someone looks again.
+  const read = methodOf("ReadInvite", "app");
+  let answers = false;
+  await bob.page.route("**/wails/runtime", (route) =>
+    answers || route.request().postDataJSON().args?.methodID !== read
+      ? route.fallback()
+      : route.fulfill({ status: 500, body: "the app is busy" }),
+  );
+  await write(bob, second);
+  const last = bob.page.locator("[data-invite]").last();
+  await expect(last).toContainText(/busy/);
+  answers = true;
+  await last.evaluate((e) => (e.style.display = "none"));
+  await bob.page.waitForTimeout(300);
+  await last.evaluate((e) => (e.style.display = ""));
+  await expect(shed.getByRole("button", { name: "Join" })).toBeVisible();
+  await expect(last).not.toContainText(/busy/);
 });
 
 test("someone who set Sept up twice is removed as both, and stays out", async ({ world }) => {

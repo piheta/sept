@@ -3,6 +3,7 @@ package invite
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/piheta/sept/internal/identity"
@@ -34,7 +35,8 @@ func TestNormalizeNode(t *testing.T) {
 			t.Errorf("%q isn't stable: %q (%v)", got, again, err)
 		}
 	}
-	for _, bad := range []string{"", "s3cret@", "https://node.example.com", "node:0", "node:70000", "a b", "node/path"} {
+	for _, bad := range []string{"", "s3cret@", "https://node.example.com", "node:0", "node:70000", "a b", "node/path",
+		"node\tb", "node\n\nb", "node\u00a0b", "node(b)", "[fe80::1%a\nb]:7378", strings.Repeat("a", 254)} {
 		if got, err := NormalizeNode(bad); err == nil {
 			t.Errorf("accepted %q as %q", bad, got)
 		}

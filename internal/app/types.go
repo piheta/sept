@@ -129,6 +129,17 @@ type Invite struct {
 	Others bool   `json:"others"`
 }
 
+// InviteCard is what a chat shows of an invite, see ReadInvite. Until we asked the node that the
+// invite waits on, that's only where it is.
+type InviteCard struct {
+	Node string `json:"node"` // the server's, without its access token
+	ID   string `json:"id"`   // the server's as well, or ""
+	Name string `json:"name"`
+	Icon string `json:"icon"` // a JPEG as a data URL, or ""
+	// Problem is "ended" if it doesn't work any more, and "away" if the node can't be reached.
+	Problem string `json:"problem"`
+}
+
 type State struct {
 	Me      *Me      `json:"me"`
 	Servers []Server `json:"servers"`

@@ -295,7 +295,7 @@ func (a *App) linkTo(node string) *link {
 	if l := a.links[node]; l != nil {
 		return l
 	}
-	l := &link{}
+	l := &link{asking: make(chan struct{}, cardsAtOnce)}
 	l.conn = &client.Conn{
 		Address: node, ID: a.id,
 		OnOnline:  func(ready proto.Ready) { a.online(l, ready) },

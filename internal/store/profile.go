@@ -64,7 +64,7 @@ func (e Entry) picture() (id string, file []byte) {
 }
 
 func validShown(e Entry) error {
-	return cmp.Or(validPicture(e.Data), validMoving(e.Data, e.Files))
+	return cmp.Or(CheckPicture(e.Data), validMoving(e.Data, e.Files))
 }
 
 func validMoving(still []byte, files []File) error {
@@ -96,9 +96,9 @@ func validSides(size image.Config) error {
 	return nil
 }
 
-// validPicture accepts small JPEGs, or nothing to remove a picture. Others could
+// CheckPicture accepts small JPEGs, or nothing to remove a picture. Others could
 // be tiny files that take up gigabytes once they are shown.
-func validPicture(data []byte) error {
+func CheckPicture(data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}

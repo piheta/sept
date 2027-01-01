@@ -41,6 +41,21 @@ func (s *Store) Invite(server string) (invite.Invite, error) {
 	return inv, errors.Join(err, err2, err3)
 }
 
+// NamesItsNode tells whether an invite leads to the node that it names, which is the one that people see
+// before they join. Take goes by the owner's entry about a move. In every invite that we make, the two
+// are the same, as move sets both.
+func NamesItsNode(inv invite.Invite) bool {
+	if len(inv.Move) == 0 {
+		return true
+	}
+	var move Signed
+	if json.Unmarshal(inv.Move, &move) != nil {
+		return false
+	}
+	e, err := parse(move)
+	return err == nil && e.node() == inv.Node
+}
+
 // Take puts us in the server or the chat of an invite, or brings what we don't know about one
 // that we are in: its key, and where it moved to. It tells which it is, and whether there was
 // anything. A chat that someone asks us for is a request.

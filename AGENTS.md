@@ -235,6 +235,16 @@ released, and what to keep in mind while doing it.
     for each server (`Identity.For`), and so finds the links that it made.
   - After a new key, a link only gets someone as far as the note that they need a new one.
     After a move, it leads to the old room, and from there to the new one.
+  - In a chat, an invite shows as a card (`InviteCard.svelte`), and as "server invite" where there
+    is no room for one. What it says is in the box, with a small picture of the server.
+  - A node sees who asks it for an invite, and when. So the app asks by itself only if the invite is
+    on the node of the server or private chat that it was written in, and by its own address of that
+    (`usual`). Everywhere else it takes a click, also in a profile, and on a node of our own.
+  - It asks once for each invite, when its card is on screen, and each node for three at a time.
+  - A card only shows what is in the box. Nothing of that counts before someone clicks on **Join**.
+    **Open** only opens the server.
+  - An invite that names another node than the owner's entry about a move isn't valid
+    (`NamesItsNode`). So people join on the node that the card shows.
 - **Nodes** pass sealed entries on and keep them up to 30 days for members who
   are offline, or shorter if it's full. They can't read them. When the node is
   missing something, members fill the gap from each other by comparing digests. A

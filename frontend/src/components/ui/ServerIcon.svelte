@@ -3,7 +3,8 @@
   import ProfilePicture from "./ProfilePicture.svelte";
 
   /** A server's icon, or the first letter of its name on a colour of its own. */
-  let { server, size = "1.25rem" }: { server: Server; size?: string } = $props();
+  type Props = { server: Pick<Server, "id" | "name" | "icon">; size?: string };
+  let { server, size = "1.25rem" }: Props = $props();
 
   const letter = $derived(Array.from(server.name.trim())[0]?.toUpperCase() ?? "");
   // The same on every device, since it comes from the server's id.

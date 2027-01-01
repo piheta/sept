@@ -40,6 +40,8 @@ type Invite struct {
 	Name  string `json:"n"`
 	Node  string `json:"a"`
 	Owner string `json:"o"`
+	// Icon is a small JPEG of the server's picture, if it has one. Only links have it.
+	Icon []byte `json:"i,omitempty"`
 	// Secret is the one the server started with, which its id comes from. Key is there
 	// once the owner replaced it.
 	Secret []byte `json:"s"`
@@ -141,7 +143,11 @@ func Unpack(code string, sealed []byte) (Invite, error) {
 // names turns host names outside ASCII into the spelling that DNS uses.
 var names = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false))
 
-// NormalizeNode checks a [token][~pin]@host[:port] address and fills in the port.
+// maxHost is how long a host name can be.
+const maxHost = 253
+
+// NormalizeNode checks a [token][~pin]@host[:port] address and fills in the port. People see the host
+// of what others sent them, so nothing else can be in there.
 func NormalizeNode(address string) (string, error) {
 	address = strings.TrimSpace(address)
 	token, hostport := SplitToken(address)
@@ -160,11 +166,19 @@ func NormalizeNode(address string) (string, error) {
 			return "", errors.New("that isn't a valid host name")
 		}
 	}
+	if len(host) > maxHost || strings.ContainsFunc(host, odd) {
+		return "", errors.New("that isn't a valid host name")
+	}
 	hostport = net.JoinHostPort(host, port)
 	if token != "" {
 		return token + "@" + hostport, nil
 	}
 	return hostport, nil
+}
+
+// odd tells whether a character is in no host name and in no IP address.
+func odd(r rune) bool {
+	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:%", r)
 }
 
 // SplitToken separates what comes before the @ of a node address, if anything: the

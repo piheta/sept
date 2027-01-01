@@ -209,9 +209,9 @@ function prepare({ udp, port }: { udp: boolean; port: number }) {
   };
 }
 
-/** The number that the page calls a method of Desktop by. */
-export function methodOf(name: string): number {
-  const bindings = "bindings/github.com/piheta/sept/internal/desktop/desktop.ts";
+/** The number that the page calls a method of Desktop by, or one of App. */
+export function methodOf(name: string, where: "desktop" | "app" = "desktop"): number {
+  const bindings = `bindings/github.com/piheta/sept/internal/${where}/${where}.ts`;
   const made = new RegExp(`${name}\\([^}]*ByID\\((\\d+)`).exec(readFileSync(bindings, "utf8"));
   return Number(made![1]);
 }

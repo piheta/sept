@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -248,10 +250,21 @@ func TestMovingFromDeadNode(t *testing.T) {
 	eventually(t, "Alice is on the new node", func() bool { return alice.isOn(server, next) })
 	fresh := alice.inviteTo(server)
 
-	// Mallory is a member too, and would like everyone to come to a node of theirs.
+	// An invite names the node that Alice's entry about the move names, or it isn't valid.
 	forged := must(bob.openInvite(fresh))(t)
 	forged.Node = evil.addr
-	if _, err := bob.JoinServer(bob.pass(forged)); err != nil {
+	another := must(json.Marshal(alice.dated(server, time.Now(), store.Entry{Kind: store.KindServer, Name: "Den"})))(t)
+	for name, move := range map[string][]byte{"Alice's": forged.Move, "another": another, "nonsense": []byte(`{"b":1}`), "empty": []byte(`{}`)} {
+		forged.Move = move
+		link := bob.pass(forged)
+		if c, err := bob.ReadInvite("", link, true); !errors.Is(err, invite.ErrInvalid) || c.Name != "" {
+			t.Errorf("with %s entry, the card is %+v, %v", name, c, err)
+		}
+		if _, err := bob.JoinServer(link); !errors.Is(err, invite.ErrInvalid) {
+			t.Errorf("with %s entry, joining says %v", name, err)
+		}
+	}
+	if _, err := bob.JoinServer(fresh); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "Bob goes where Alice says", func() bool { return bob.isOn(server, next) })
@@ -263,14 +276,6 @@ func TestMovingFromDeadNode(t *testing.T) {
 	}()} {
 		if _, err := bob.JoinServer(text); err == nil {
 			t.Errorf("the %s invite did something", name)
-		}
-	}
-	for name, move := range map[string]string{"nonsense": `{"b":1}`, "a bad signature": strings.Replace(string(must(bob.openInvite(fresh))(t).Move), `"s":"`, `"s":"AAAA`, 1)} {
-		forged.Move = []byte(move)
-		carol := startApp(t, "Carol")
-		id, err := carol.JoinServer(bob.pass(forged))
-		if err == nil && carol.state(id).Node != evil.addr {
-			t.Errorf("%s was believed", name)
 		}
 	}
 	if !bob.isOn(server, next) {

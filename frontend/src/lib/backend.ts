@@ -3,7 +3,7 @@ import * as App from "../../bindings/github.com/piheta/sept/internal/app/app";
 import * as Desktop from "../../bindings/github.com/piheta/sept/internal/desktop/desktop";
 import * as Updates from "../../bindings/github.com/piheta/sept/internal/update/updates";
 import { kindOf } from "./files";
-import type { Backend, Events, Message, OwnWindow, State, UpdateStatus } from "./types";
+import type { Backend, Events, InviteCard, Message, OwnWindow, State, UpdateStatus } from "./types";
 
 // The generated types allow null for every list, because Go does. Our Go code
 // always sends empty lists instead, hence the casts.
@@ -90,7 +90,8 @@ export const backend: Backend = {
   setUp: App.SetUp,
   setAbout: App.SetAbout,
   setPicture: (part, ...rest) => setPicture((...ids) => App.SetPicture(part, ...ids), ...rest),
-  pictureUrl: (id) => `/pictures/${id}`,
+  // That of an invite is an address already.
+  pictureUrl: (id) => (id.startsWith("data:") ? id : `/pictures/${id}`),
   // As a blob, all places that show it share one copy.
   fetchGif: async (id) => blobUrl(await App.FetchGIF(id), "image/gif"),
 
@@ -120,6 +121,7 @@ export const backend: Backend = {
   giveRole: App.GiveRole,
   arrangeRoles: App.ArrangeRoles,
   invite: App.Invite,
+  readInvite: (...args) => App.ReadInvite(...args) as Promise<InviteCard>,
 
   openChat: App.OpenChat,
   acceptChat: App.AcceptChat,

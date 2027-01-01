@@ -14,8 +14,14 @@
   import { partsOf } from "../../lib/parts";
   import IconButton from "../ui/IconButton.svelte";
   import Inlines from "./Inlines.svelte";
+  import InviteCard from "./InviteCard.svelte";
 
-  let { text }: { text: string } = $props();
+  type Props = {
+    text: string;
+    /** Where it is, if it's a message. */
+    server?: string;
+  };
+  let { text, server = "" }: Props = $props();
   const place = { inView: true, load() {}, unload() {} };
   const blocks = $derived.by(() => {
     const blocks = parse(text);
@@ -46,6 +52,8 @@
     >
       {block.text}
     </p>
+  {:else if block.type === "invite"}
+    {#key block.link}<InviteCard link={block.link} {server} />{/key}
   {:else if block.type === "heading"}
     <p class="mt-1 text-[1.1rem] font-bold"><Inlines nodes={block.children} /></p>
   {:else if block.type === "quote"}

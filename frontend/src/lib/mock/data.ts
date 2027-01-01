@@ -1,6 +1,7 @@
 import type {
   Channel,
   ChannelKind,
+  InviteCard,
   Me,
   Member,
   Message,
@@ -54,6 +55,12 @@ const flask = drawn(
   72,
   72,
   `<rect width="72" height="72" fill="#e5ae49"/><g fill="none" stroke="#2a2140" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M29 16h14M32 16v16L17.500 54q-2 5 3 5h31q5 0 3-5L40 32V16"/></g><path d="M25 47h22l5 9H20z" fill="#2a2140"/>`,
+);
+const bowl = drawn(
+  "soup-icon",
+  64,
+  64,
+  `<rect width="64" height="64" fill="#8c3f3a"/><path d="M12 32h40a20 20 0 0 1-40 0Z" fill="#f3e3c3"/><path d="M24 26q-4-5 0-10M34 26q-4-5 0-10" fill="none" stroke="#f3e3c3" stroke-width="3" stroke-linecap="round"/>`,
 );
 /** Stars over some hills, after sunset. */
 const dusk = drawn(
@@ -387,6 +394,37 @@ messages.set("owls-news", [
   message("owls-news", "Wiktoria", now - 27 * 60 * MINUTE, "new here? tell us when you sleep"),
   message("owls-news", "Liv", now - 4 * 60 * MINUTE, "campfire on friday, bring a blanket"),
 ]);
+
+/** What invites lead to, by their codes. Any other has run out. */
+export const invited = new Map<string, Partial<InviteCard>>([
+  ["OWLS".padEnd(26, "2"), { id: "owls", name: "Night Owls" }],
+  ["SOUP".padEnd(26, "2"), { id: "soup", name: "Sunday Soup", icon: bowl }],
+  ["GAMES".padEnd(26, "2"), { id: "games", name: "Brettspill og kaffe hver torsdag i Bodø" }],
+  ["ROOF".padEnd(26, "2"), { id: "roof", name: "Soup next door", icon: bowl }],
+]);
+const inviteTo = (code: string, node: string) => `sept://join/${code.padEnd(26, "2")}@${node}`;
+const soup = inviteTo("SOUP", "owls.example:7378");
+messages.get("owls-news")!.push(
+  message(
+    "owls-news",
+    "Liv",
+    now - 90 * MINUTE,
+    `soup at ours on sunday, all are welcome: ${soup}`,
+  ),
+  message("owls-news", "Wiktoria", now - 80 * MINUTE, inviteTo("GAMES", "owls.example:7378")),
+  message("owls-news", "sindre", now - 70 * MINUTE, inviteTo("OWLS", "owls.example:7378")),
+  message(
+    "owls-news",
+    "Wiktoria",
+    now - 60 * MINUTE,
+    `and the neighbours have one now\n${inviteTo("ROOF", "a-token@203.0.113.7:7400")}`,
+  ),
+  message("owls-news", "sindre", now - 50 * MINUTE, inviteTo("OLD", "owls.example:7378")),
+  message("owls-news", "sindre", now - 45 * MINUTE, inviteTo("AWAY", "10.0.4.12:7378")),
+  message("owls-news", "Liv", now - 40 * MINUTE, `does ${soup} still work for you?`, {
+    reply: { id: "", key: people.Liv.key, name: "Liv", text: `soup at ours: ${soup}` },
+  }),
+);
 messages.set("off-general", [
   message(
     "off-general",
