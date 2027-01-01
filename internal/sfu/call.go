@@ -3,6 +3,7 @@ package sfu
 import (
 	"errors"
 	"log/slog"
+	"net"
 	"regexp"
 	"slices"
 	"strings"
@@ -70,6 +71,18 @@ type track struct {
 	until   time.Time     // when we may ask again
 	next    time.Time     // the same once it's there, so that viewers can't make them come too often
 	waiting bool
+
+	newest uint16    // the last packet,
+	open   bool      // whether more of its picture has to come,
+	lost   []gap     // and those before it that didn't come yet
+	came   time.Time // when we last got one,
+	again  time.Time // and when we last asked for lost ones
+}
+
+// gap is a lost packet, and when we noticed that.
+type gap struct {
+	packet uint16
+	since  time.Time
 }
 
 // viewer is someone who gets a track, and what still has to go out to them before anything else.
@@ -337,7 +350,16 @@ func (p *Peer) receive(remote *webrtc.TrackRemote, number uint8) {
 	var full uint32            // the last full picture,
 	var first, got, all uint16 // its first packet, and how many of all came
 	for {
+		if video {
+			t.askForLost()
+			// The library keeps what was sent again until something new comes. That can take a second
+			// when a screen stands still, and longer on a slow line. So we never wait long.
+			_ = remote.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		}
 		n, _, err := remote.Read(buf)
+		if late, ok := errors.AsType[net.Error](err); ok && late.Timeout() {
+			continue
+		}
 		if err != nil {
 			return // the publisher left
 		}
@@ -348,22 +370,27 @@ func (p *Peer) receive(remote *webrtc.TrackRemote, number uint8) {
 		// mean something else to a subscriber, and `send` leaves them out.
 		said := packet.GetExtension(number)
 		t.mu.Lock()
+		if video && !t.isNew(&packet) {
+			t.mu.Unlock()
+			continue
+		}
 		if video && (packet.Timestamp == full || startsFullPicture(remote.Codec().MimeType, packet.Payload)) {
 			if packet.Timestamp != full {
 				full, first, got, all = packet.Timestamp, packet.SequenceNumber, 0, 0
 				t.full, t.since = time.Time{}, []*rtp.Packet{}
 				clear(t.had)
+				t.lost = slices.DeleteFunc(t.lost, func(g gap) bool { return g.packet-first > 1<<15 }) // nobody needs those now
 			}
 			got++
 			if packet.Marker {
 				all = packet.SequenceNumber - first + 1
 			}
 			switch {
-			case !t.full.IsZero(): // browsers send some twice
+			case !t.full.IsZero():
 			case all > 0 && got >= all:
 				t.full, t.until = time.Now(), t.next
 			default:
-				t.until = time.Now().Add(keyframeInterval)
+				t.until = time.Now().Add(2 * keyframeInterval) // on a slow line browsers take breaks of a second
 			}
 		}
 		if said != nil || packet.Marker && packet.Timestamp == full {
@@ -491,6 +518,63 @@ func (t *track) ask() {
 			t.ask()
 		}
 	})
+}
+
+// isNew says whether a packet wasn't here yet, as browsers send some twice, and takes note of those
+// that are missing before it.
+func (t *track) isNew(packet *rtp.Packet) bool {
+	n := packet.SequenceNumber
+	if i := slices.IndexFunc(t.lost, func(g gap) bool { return g.packet == n }); i >= 0 {
+		t.lost = slices.Delete(t.lost, i, i+1)
+	} else if t.lost != nil && t.newest-n < 1<<15 {
+		return false
+	} else {
+		if t.lost == nil {
+			t.lost = []gap{} // the first packet
+		} else if len(t.lost)+int(n-t.newest) > 500 {
+			// Too much is missing. By themselves, browsers wait for three seconds before they want
+			// another full picture.
+			t.lost = []gap{}
+			if len(t.viewers) > 0 {
+				t.wantFull()
+			}
+		} else {
+			for t.newest++; t.newest != n; t.newest++ {
+				t.lost = append(t.lost, gap{t.newest, time.Now()})
+			}
+		}
+		t.newest, t.open = n, !packet.Marker
+	}
+	t.came = time.Now()
+	return true
+}
+
+// askForLost asks the publisher for what got lost, until it comes. The library would go on after
+// that, as it doesn't notice (pion/webrtc issue 3063).
+//
+// Browsers send whatever waits within two seconds, even if the line can't take that, and then most
+// of it gets lost. So we ask for nothing while a picture is on its way, and never for much at once.
+func (t *track) askForLost() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	quiet := time.Since(t.came)
+	if time.Since(t.again) < 100*time.Millisecond || t.open && quiet < 100*time.Millisecond {
+		return
+	}
+	t.lost = slices.DeleteFunc(t.lost, func(g gap) bool { return time.Since(g.since) > 10*time.Second })
+	var lost []uint16
+	for _, g := range t.lost[:min(len(t.lost), 64)] {
+		lost = append(lost, g.packet)
+	}
+	// When the end of a picture gets lost, nothing shows us that before the next one. Browsers
+	// ignore numbers that they haven't used yet.
+	for n := t.newest + 1; t.open && quiet < 2*keyframeInterval && len(lost) < 64; n++ {
+		lost = append(lost, n)
+	}
+	if len(lost) > 0 {
+		t.again = time.Now()
+		_ = t.owner.pub.WriteRTCP([]rtcp.Packet{&rtcp.TransportLayerNack{MediaSSRC: uint32(t.remote.SSRC()), Nacks: rtcp.NackPairsFromSequenceNumbers(lost)}})
+	}
 }
 
 // startsFullPicture tells whether a packet begins a picture that needs no others. The

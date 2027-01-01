@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/stun/v4"
@@ -54,6 +55,7 @@ type stream struct {
 
 // client stands in for the app's side of a call.
 type client struct {
+	interceptor.NoOp
 	t        *testing.T
 	peer     *Peer
 	pub, sub *webrtc.PeerConnection
@@ -61,6 +63,8 @@ type client struct {
 	deaf     atomic.Int64 // how many of those get lost first
 	asked    atomic.Int64 // for lost packets
 	partly   atomic.Bool  // more of the same picture comes
+	slips    atomic.Bool  // the next packet gets lost, and comes again when the node asks for it
+	mute     atomic.Int64 // how many times that gets lost as well
 	left     atomic.Bool
 	colours  atomic.Value // what we say that our pictures have
 
@@ -80,7 +84,12 @@ func join(t *testing.T, call *Call) *client {
 	); err != nil {
 		t.Fatal(err)
 	}
-	api := webrtc.NewAPI(webrtc.WithMediaEngine(media))
+	line := &interceptor.Registry{}
+	line.Add(c)
+	if err := webrtc.RegisterDefaultInterceptors(media, line); err != nil {
+		t.Fatal(err)
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(line))
 	var err error
 	if c.pub, err = api.NewPeerConnection(webrtc.Configuration{}); err != nil {
 		t.Fatal(err)
@@ -106,6 +115,25 @@ func join(t *testing.T, call *Call) *client {
 	}()
 	t.Cleanup(func() { close(done); c.leave() })
 	return c
+}
+
+// NewInterceptor and BindLocalStream make the client's line lose a packet. Like browsers, it sends
+// some twice when the node asks for them.
+func (c *client) NewInterceptor(string) (interceptor.Interceptor, error) { return c, nil }
+
+func (c *client) BindLocalStream(info *interceptor.StreamInfo, line interceptor.RTPWriter) interceptor.RTPWriter {
+	return interceptor.RTPWriterFunc(func(header *rtp.Header, payload []byte, a interceptor.Attributes) (int, error) {
+		again := header.SSRC != info.SSRC
+		if again && c.mute.Add(-1) >= 0 || !again && info.MimeType != red.MimeType && c.slips.Swap(false) {
+			return len(payload), nil
+		}
+		if again {
+			twice := *header
+			twice.SequenceNumber++
+			_, _ = line.Write(&twice, payload, a)
+		}
+		return line.Write(header, payload, a)
+	})
 }
 
 func (c *client) leave() {
@@ -583,7 +611,8 @@ func TestMicrophoneIsOnlySound(t *testing.T) {
 	}
 }
 
-// Asking again and again for what is lost would flood a line that has trouble already.
+// Asking for what is there by now, or while more of a picture comes, would flood a line that has
+// trouble already.
 func TestLostPacket(t *testing.T) {
 	call := newSFU(t).NewCall()
 	alice := join(t, call)
@@ -591,17 +620,53 @@ func TestLostPacket(t *testing.T) {
 	eventually(t, "Alice is connected", func() bool {
 		return alice.pub.ConnectionState() == webrtc.PeerConnectionStateConnected
 	})
-	for i := range 150 {
-		if i == 20 {
-			send(nil, 900)
-		} else {
-			send(make([]byte, 100), 900)
+	asked := func(step uint32, lose func()) int64 {
+		alice.asked.Store(0)
+		for i := range 100 {
+			if i == 20 {
+				lose()
+			}
+			send(make([]byte, 100), step)
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+		return alice.asked.Load()
 	}
-	if n := alice.asked.Load(); n < 1 || n > 3 {
-		t.Errorf("the node asked for a lost packet %d times, want 1 to 3", n)
+	if n := asked(900, func() { alice.slips.Store(true) }); n != 1 {
+		t.Errorf("the node asked %d times for a packet that then came, want 1", n)
 	}
+	if n := asked(900, func() { send(nil, 900) }); n < 2 {
+		t.Errorf("the node asked %d times for a packet that never came, want more", n)
+	}
+	send([]byte{0x08, 1, 2, 3}, 900) // a full picture
+	time.Sleep(50 * time.Millisecond)
+	if n := asked(900, func() {}); n != 0 {
+		t.Errorf("the node asked %d times for what nobody needs any more", n)
+	}
+	alice.partly.Store(true)
+	if n := asked(0, func() { alice.slips.Store(true) }); n != 0 {
+		t.Errorf("the node asked %d times while more of the picture came", n)
+	}
+	eventually(t, "the node asks", func() bool { return alice.asked.Load() > 0 })
+}
+
+// After a moment without a line too much is missing to ask for all of it. A browser that watches would
+// wait for three seconds before it wants a full picture.
+func TestTooMuchLost(t *testing.T) {
+	call := newSFU(t).NewCall()
+	alice, bob := join(t, call), join(t, call)
+	send := alice.share("screen", webrtc.MimeTypeVP9, false)
+	bob.peer.Watch([]string{"screen"})
+	eventually(t, "Bob gets the screen", func() bool {
+		send([]byte{0x08, 1, 2, 3}, 900)
+		return bob.stream("screen").packets.Load() > 0
+	})
+	time.Sleep(2 * keyframeInterval)
+	wishes := alice.wishes.Load()
+	for range 600 {
+		send(nil, 900)
+	}
+	send([]byte{0x48, 1, 2, 3}, 900)
+	eventually(t, "the node asks for a full picture", func() bool { return alice.wishes.Load() > wishes })
 }
 
 // Who starts to watch asks for a full picture twice. Another costs everyone sharpness, but
@@ -615,12 +680,17 @@ func TestFullPictures(t *testing.T) {
 			answer               []byte
 			deaf                 int64
 			slow, holed, askLate bool
-			want                 int64
+			late, cut            bool
+			mute, want           int64
 		}{
 			"the first serves both":        {answer: begins[0], want: 1},
 			"the wish gets lost":           {answer: begins[0], deaf: 3, want: 1},
 			"it takes a while":             {answer: begins[0], slow: true, want: 1},
 			"a part of it gets lost":       {answer: begins[0], slow: true, holed: true, want: 2},
+			"a part of it comes again":     {answer: begins[0], slow: true, late: true, want: 1},
+			"its end comes again":          {answer: begins[0], slow: true, cut: true, want: 1},
+			"its end takes a second":       {answer: begins[0], slow: true, cut: true, mute: 9, want: 1},
+			"one part comes, another not":  {answer: begins[0], slow: true, holed: true, late: true, want: 2},
 			"it gets lost":                 {answer: begins[0], askLate: true, want: 2},
 			"the publisher doesn't answer": {answer: begins[1], want: 2},
 		} {
@@ -655,7 +725,13 @@ func TestFullPictures(t *testing.T) {
 				if test.holed {
 					send(nil, 0)
 				}
+				if test.late {
+					alice.slips.Store(true)
+					send(test.answer, 0)
+				}
 				if alice.partly.Swap(false) {
+					alice.mute.Store(test.mute)
+					alice.slips.Store(test.cut)
 					send(test.answer, 0)
 				}
 				time.Sleep(200 * time.Millisecond)
@@ -666,7 +742,7 @@ func TestFullPictures(t *testing.T) {
 					screen.requestKeyframe()
 					send(test.answer, 0) // browsers send some of it twice
 				}
-				time.Sleep(2 * keyframeInterval)
+				time.Sleep(3 * keyframeInterval) // the node asks again after two, and once more after four
 				if n := alice.wishes.Load(); n != test.want {
 					t.Errorf("the node asked for %d full pictures, want %d", n, test.want)
 				}
