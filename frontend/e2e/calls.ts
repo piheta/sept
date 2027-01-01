@@ -720,8 +720,9 @@ test("a screen stops when the line is too slow for it, but not when packets get 
   const screen = bob.page.getByLabel("Ann's screen", { exact: true });
   await bob.sees(screen);
 
-  // Both sound and pictures are asked for again.
-  bob.line!.loss = 0.3;
+  // Both sound and pictures are asked for again. The node calls a line too slow from a third on, and
+  // loss goes by chance, so this stays well below that.
+  bob.line!.loss = 0.2;
   await bob.page.waitForTimeout(8000);
   expect(await bob.asked()).toBeGreaterThan(20);
   await bob.sees(screen);
