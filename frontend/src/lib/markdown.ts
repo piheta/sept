@@ -180,8 +180,12 @@ export function parse(src: string): Block[] {
   return blocks;
 }
 
-/** The invites in some lines, each as a card. */
-const cardsOf = (lines: Inline[][]): Block[] => lines.flat().filter((n) => n.type === "invite");
+/** The invites in some lines, each as a card. What is hidden in a spoiler stays there. */
+const cardsOf = (lines: Inline[][]): Block[] =>
+  lines.flat().flatMap((n) => {
+    if (n.type === "invite") return [n];
+    return "children" in n && n.type !== "spoiler" ? cardsOf([n.children]) : [];
+  });
 
 /** What is left of a line to read if its invites show as cards below it. */
 function besideCards(line: Inline[]): Inline[] {

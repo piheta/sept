@@ -203,6 +203,27 @@ func TestInviteCards(t *testing.T) {
 	}
 }
 
+// After the owner removed someone, older invites lead nowhere, but the node still has them.
+func TestInviteCardOfOldKey(t *testing.T) {
+	n := startNode(t, "")
+	alice, bob, carol := startApp(t, "Alice"), startApp(t, "Bob"), startApp(t, "Carol")
+	here, shed := den(t, n, alice, bob), must(alice.CreateServer("Shed", n.addr))(t)
+	joinBy(t, alice, carol, shed)
+	link := alice.inviteTo(shed)
+	alice.newKey(shed, carol)
+	if c := must(bob.ReadInvite(here, link, false))(t); c.Name != "Shed" {
+		t.Errorf("before he joins, the card is %+v", c)
+	}
+	must(bob.JoinServer(link))(t)
+	eventually(t, "Bob hears that he needs a new one", func() bool { return bob.state(shed).Out != "" })
+	if _, err := bob.JoinServer(link); !errors.Is(err, invite.ErrEnded) {
+		t.Errorf("joining once more: %v", err)
+	}
+	if c := must(bob.ReadInvite(here, link, true))(t); c.Problem != "ended" || c.Name != "" {
+		t.Errorf("after that, the card is %+v", c)
+	}
+}
+
 // A node that takes connections and never says anything only holds up the invites that wait on it.
 func TestInviteCardsOfSlowNode(t *testing.T) {
 	n := startNode(t, "")

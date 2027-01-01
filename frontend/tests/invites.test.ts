@@ -44,6 +44,16 @@ test("where other words follow, a short text stands for it", () => {
   }
 });
 
+test("one in bold, italics or a list has a card as well", () => {
+  for (const link of [short, long]) {
+    for (const mark of ["**", "*", "__", "~~"])
+      expect(shown(`now ${mark}${link}${mark}`)).toEqual(["now #", [link]]);
+    expect(shown(`__**${link}**__`)).toEqual(["#", [link]]);
+    expect(shown(`- **${link}**`)).toEqual(["#", [link]]);
+    expect(shown(`**||${link}||**`)).toEqual(["#"]);
+  }
+});
+
 test("there is no card in a quote, a spoiler or a heading, and nothing at all in code", () => {
   for (const link of [short, long]) {
     expect(shown(`> ${link}`)).toEqual(["#"]);

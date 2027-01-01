@@ -124,17 +124,18 @@ func (a *App) leaveInvite(inv invite.Invite, alone bool) (Invite, error) {
 	return Invite{Link: linkPrefix + spell(code, inv.Node), Others: box.Others}, nil
 }
 
-func (a *App) JoinServer(link string) (string, error) {
+func (a *App) JoinServer(link string) (id string, err error) {
 	inv, err := a.openInvite(link)
-	if errors.Is(err, invite.ErrEnded) {
+	if err == nil {
+		id, err = a.take(inv)
+	}
+	if errors.Is(err, invite.ErrEnded) { // after a new key, its node still has it
+		_, node, _ := wayOf(link)
 		a.mu.Lock()
-		delete(a.cards, link) // it says so as well, once the page asks again
+		a.cards[link] = &card{InviteCard: InviteCard{Node: hostOf(node), Problem: "ended"}, asked: time.Now()}
 		a.mu.Unlock()
 	}
-	if err != nil {
-		return "", err
-	}
-	return a.take(inv)
+	return id, err
 }
 
 func (a *App) openInvite(link string) (invite.Invite, error) {
