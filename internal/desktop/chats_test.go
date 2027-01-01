@@ -60,7 +60,8 @@ func TestClosedWaitsForChats(t *testing.T) {
 		t.Error("nobody looks at the chat")
 	}
 	d.forget(place)
-	if closed := d.Closed(); closed == 0 || closed > time.Minute {
+	// The clock of Windows may not have moved since, so it can be 0.
+	if closed := d.Closed(); !d.isClosed() || len(d.Chats()) > 0 || closed > time.Minute {
 		t.Errorf("closed for %v once the last chat is", closed)
 	}
 }
