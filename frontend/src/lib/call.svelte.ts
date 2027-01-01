@@ -42,6 +42,10 @@ declare const RTCRtpScriptTransform: new (
 type Transformable = { transform: RTCRtpScriptTransform | null };
 
 const REPLY_TIMEOUT = 15_000;
+/** How long after a screen began it can get its full size at once, in ms, see #enlarge, */
+const OPENING = 5000;
+/** and how fast our line has to be for that, in bit/s. */
+const FAST = 2_500_000;
 /** How long sound may take to get through to the node. */
 const REACH_TIMEOUT = 12_000;
 
@@ -64,6 +68,8 @@ interface Screen {
   id: string;
   /** What people see of it who don't watch it, and when that was made. */
   still?: { jpeg: string; at: number };
+  /** Until when it can be enlarged. */
+  opening?: number;
 }
 
 /** Our camera, from the click that turns it on until it's off. */
@@ -753,6 +759,7 @@ class Call implements CallEngine {
     if (generation !== this.#generation) return;
     if (!this.#screens.has(screen)) return this.#release(slot); // stopped meanwhile
     screen.id = slot.id;
+    if (quality === "motion") screen.opening = performance.now() + OPENING;
     this.streams = { ...this.streams, [slot.id]: new MediaStream([video]) };
     this.sharing = [...this.sharing, slot.id];
     this.#sendStill(screen);
@@ -1153,6 +1160,7 @@ class Call implements CallEngine {
     const connections = this.#connections;
     const reports = await Promise.all(connections.map((pc) => pc.getStats()));
     if (generation !== this.#generation) return;
+    if (this.#pub) this.#enlarge(reports[0]);
     const levels = new Map<string, number>();
     const missing = new Map<string, [samples: number, packets: number]>();
     let own = 0;
@@ -1187,6 +1195,37 @@ class Call implements CallEngine {
       speaking[session] = !muted && level > 0.015;
     }
     if (JSON.stringify(speaking) !== JSON.stringify(this.speaking)) this.speaking = speaking;
+  }
+
+  /**
+   * While only voices go out, the browser takes our line for a slow one. So it begins a game with a
+   * small part of its size, and can need more than ten seconds for all of it. This gives the game its
+   * full size as soon as the line turns out to be fast. On a slow one nothing changes: that would be a
+   * few large pictures in place of many small ones.
+   */
+  #enlarge(reports: RTCStatsReport) {
+    const opening = [...this.#screens].filter((s) => (s.opening ?? 0) > performance.now());
+    if (!opening.length) return;
+    let room = 0;
+    const widths = new Map<string, number>();
+    for (const report of reports.values()) {
+      if (report.type === "candidate-pair" && report.nominated)
+        room = Math.max(room, report.availableOutgoingBitrate ?? 0);
+      else if (report.type === "outbound-rtp") widths.set(report.mid, report.frameWidth ?? 0);
+    }
+    if (room < FAST) return;
+    for (const screen of opening) {
+      const line = this.#slots.find((s) => s.id === screen.id)?.line;
+      const now = widths.get(line?.video?.mid ?? "");
+      const { width = 0 } = line?.video?.sender.track?.getSettings() ?? {};
+      if (!line?.video || !now || now > 0.9 * width) continue; // some are a pixel less than that
+      screen.opening = 0;
+      // The browser forgets how small it made a picture when it changes from or to "balanced".
+      void limit(line.video.sender, "balanced").then(() => {
+        line.quality = null; // and #feed sets what the slot has by now, until that works
+        this.#feed();
+      });
+    }
   }
 
   #traffic: Traffic | null = null;

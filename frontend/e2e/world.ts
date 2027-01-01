@@ -301,10 +301,10 @@ export class Person {
     await expect(this.button("Leave call")).toBeHidden();
   }
 
-  async share({ sound = false, busy = false } = {}) {
+  async share({ sound = false, busy = false, as = "Balanced" } = {}) {
     await this.page.evaluate((wanted) => Object.assign(window, wanted), { loud: sound, busy });
     await this.button("Share your screen").click();
-    await this.page.getByRole("menuitem", { name: "Balanced" }).click();
+    await this.page.getByRole("menuitem", { name: as }).click();
     await expect(this.button("Share another screen")).toBeVisible();
   }
 
@@ -405,6 +405,18 @@ export class Person {
           if (s.type === "outbound-rtp" && s.kind === "audio" && s.targetBitrate)
             found.push(Math.round(s.targetBitrate / 1000));
       return found.sort((a, b) => a - b);
+    });
+  }
+
+  /** How wide the pictures are that we send now, of each screen and camera. */
+  widths(): Promise<number[]> {
+    return this.page.evaluate(async () => {
+      const widths: number[] = [];
+      for (const connection of window.connections)
+        for (const s of (await connection.getStats()).values())
+          if (s.type === "outbound-rtp" && s.kind === "video" && s.frameWidth)
+            widths.push(s.frameWidth);
+      return widths;
     });
   }
 

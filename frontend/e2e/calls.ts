@@ -481,6 +481,19 @@ test("a call's first screen starts fast, but not what comes later or a camera", 
   await expect.poll(() => told(bob)).toEqual([false, false]);
 });
 
+test("a game soon has its full size", async ({ world }) => {
+  const ann = await world.person("Ann");
+  await world.server(ann);
+  await ann.join();
+  await ann.share();
+  await ann.stopSharing();
+  // With only her voice for a while, Ann's browser takes the line for a slow one. So the game begins
+  // small. By itself it would take more than eight seconds to its full size.
+  await ann.page.waitForTimeout(12_000);
+  await ann.share({ as: "Games and video", busy: true });
+  await expect.poll(() => ann.widths(), { timeout: 5000 }).toEqual([1280]);
+});
+
 test("the others close up when someone with a camera leaves", async ({ world }) => {
   const [ann, bob, cat] = [
     await world.person("Ann"),

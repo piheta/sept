@@ -280,6 +280,9 @@ released, and what to keep in mind while doing it.
   - The node's own line can be too slow for everyone in a call, mostly at someone's home. So whoever
     has that trouble gets smaller cameras, but only one after the other gives something up
     (`CallSlow.Turn`), as that can be enough for all.
+  - While only voices go out, a browser takes its line for a slow one, and begins a game small. Once the
+    line turns out to be fast, the game gets its full size (`#enlarge`). Not before: on a slow line
+    that would be a few large pictures in place of many small ones.
   - Whoever films sends a second, smaller picture (`KindSmall`) only while someone's line needs one
     and others need more. Layers in one picture would be simpler, but the Mac's web view can't.
 - **Pictures of screens** (`internal/app/still.go`, `STILL` in `lib/picture.ts`) are for members who
