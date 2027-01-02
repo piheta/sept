@@ -22,6 +22,8 @@ const MORE = 60;
 const MOST = 160;
 const FOR_COPIES = 100;
 const QUIET = 60_000;
+/** For this long after we were deafened gaps teach us nothing, as they are from when nothing came. */
+const BACK = 1500;
 /** How softly volumes change, in seconds. */
 const FADE = 0.03;
 
@@ -43,6 +45,8 @@ export class Player {
   #output: string;
   #volume = 1;
   #silent = false;
+  /** When that last ended. */
+  #back = -Infinity;
   #settled = false;
 
   constructor(receiver: RTCRtpReceiver, context: Context, output: string) {
@@ -64,7 +68,12 @@ export class Player {
       setTimeout(() => this.#keep(this.#store), wait + HEAD_START_FOR);
     };
     settle(track.muted ? UNTOLD : SETTLING);
-    track.addEventListener("unmute", () => settle(SETTLING), { once: true });
+    track.addEventListener("unmute", () => this.#justBack || settle(SETTLING), { once: true });
+  }
+
+  /** Whether we were deafened a moment ago. Whoever came meanwhile needs no head start then. */
+  get #justBack() {
+    return this.#settled && performance.now() - this.#back < BACK;
   }
 
   /** Learns from gaps, once a second. It takes how many samples and packets were missing so far. */
@@ -73,6 +82,10 @@ export class Player {
     const before = this.#seen;
     if (now - before.at < 1000) return;
     this.#seen = { at: now, samples, packets };
+    if (this.#silent || this.#justBack) {
+      if (before.at) this.#since += now - before.at; // and we forget nothing meanwhile
+      return;
+    }
     const past = now - this.#since;
     const most = packets > before.packets ? FOR_COPIES : MOST;
     if (samples - before.samples > 240 && past > 0)
@@ -91,6 +104,7 @@ export class Player {
   }
 
   set silent(silent: boolean) {
+    if (this.#silent && !silent) this.#back = performance.now();
     this.#silent = silent;
     this.#apply();
   }

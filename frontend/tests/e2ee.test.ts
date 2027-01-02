@@ -8,7 +8,7 @@ await import("../src/lib/e2ee.worker.ts");
 type Frame = { type?: string; data: ArrayBuffer; getMetadata?(): { rtpTimestamp?: number } };
 
 const newKey = () => crypto.getRandomValues(new Uint8Array(32)).buffer;
-const setKey = (name: string, key: ArrayBuffer) => scope.onmessage({ data: { name, key } });
+const setKey = (name: string, key: ArrayBuffer | null) => scope.onmessage({ data: { name, key } });
 const frame = (size: number, type?: string): Frame => ({
   type,
   data: new Uint8Array(size).map((_, i) => i * 7 + size).buffer,
@@ -40,6 +40,19 @@ async function run(op: "encrypt" | "decrypt", key: string, frames: Frame[], anot
 }
 
 const plain = [frame(500, "key"), frame(200, "delta"), frame(2, "delta"), frame(0, "empty")];
+
+test("the worker never rests while it has a key", () => {
+  const timers = new Set<unknown>();
+  const { setInterval: begin, clearInterval: end } = scope;
+  scope.setInterval = () => (timers.add((scope.last = {})), scope.last);
+  scope.clearInterval = (timer: unknown) => timers.delete(timer);
+  const running = (name: string, key: ArrayBuffer | null) => (setKey(name, key), timers.size);
+  expect(running("a", newKey())).toBe(1);
+  expect(running("b", newKey())).toBe(1);
+  expect(running("a", null)).toBe(1);
+  expect(running("b", null)).toBe(0);
+  Object.assign(scope, { setInterval: begin, clearInterval: end });
+});
 
 test("a line that is used again takes the key of its next share", async () => {
   for (const name of ["first", "second"]) setKey(name, newKey());

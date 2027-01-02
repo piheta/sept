@@ -336,6 +336,21 @@ export class Person {
     return Object.keys(after).filter((id) => after[id] - (before[id] ?? 0) > 1e-4).length;
   }
 
+  /** How many packets of sound arrive in a second, from everyone together. */
+  async packets(): Promise<number> {
+    const read = () =>
+      this.page.evaluate(async () => {
+        let packets = 0;
+        for (const connection of window.connections)
+          for (const s of (await connection.getStats()).values())
+            if (s.type === "inbound-rtp" && s.kind === "audio") packets += s.packetsReceived;
+        return packets;
+      });
+    const before = await read();
+    await this.page.waitForTimeout(1000);
+    return (await read()) - before;
+  }
+
   /** How much of each sound that arrives the browser has to keep in store, in ms. */
   stores(): Promise<(number | null)[]> {
     return this.page.evaluate(() =>

@@ -269,6 +269,12 @@ released, and what to keep in mind while doing it.
   stops before anything else when it's turned off or the call ends. Each app says
   which cameras it shows large (`View` in `proto.Status`), and people send theirs
   only as sharp as that needs.
+- **Deafened.** The node sends no sound to whoever is deafened (`internal/sfu/ears.go`), and pictures go on.
+  It stops the sound before it tells the others, and lets it through again only after it told them. So nobody
+  is heard by someone whom they see as deafened.
+  - It numbers the packets anew, without a gap. Otherwise a browser takes the pause for a loss, and keeps
+    voices back for longer from then on.
+  - The first three packets after that are left out, as each has a copy of sound from before.
 - **Slow lines.** Whatever waits in someone's line holds up voices, and what doesn't fit in takes
   them with it. So nothing of a picture may wait there:
   - Browsers tell the node many times a second which packets of pictures arrived when. From that it

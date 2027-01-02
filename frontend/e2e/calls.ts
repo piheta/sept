@@ -17,6 +17,46 @@ test("everyone hears everyone, but nobody who is muted", async ({ world }) => {
   await expect.poll(() => bob.hearing()).toBe(2);
 });
 
+test("someone who is deafened gets no sound until the others see that it's over", async ({
+  world,
+}) => {
+  const [ann, bob, cat] = [
+    await world.person("Ann"),
+    await world.person("Bob"),
+    await world.person("Cat"),
+  ];
+  await world.server(ann, bob, cat);
+  await ann.join();
+  await bob.join();
+  await ann.share({ sound: true });
+  await bob.button("Watch: Ann's screen").click();
+  const screen = bob.page.getByLabel("Ann's screen", { exact: true });
+  await bob.sees(screen);
+  await expect.poll(() => bob.hearing()).toBe(2);
+  const stores = await bob.stores();
+
+  await bob.button("Deafen").click();
+  await expect(ann.tile("Bob")).toHaveAccessibleName("Bob, deafened");
+  await bob.page.waitForTimeout(500); // for what was on its way
+  expect(await bob.packets()).toBe(0);
+  await bob.sees(screen);
+
+  // Cat's voice is new to Bob, and he misses nothing of it either.
+  await cat.join();
+  await expect.poll(() => ann.hearing()).toBe(1);
+  await expect.poll(() => cat.hearing()).toBe(1);
+  expect(await bob.packets()).toBe(0);
+  // That nothing came is no reason to play anyone later from now on.
+  await expect.poll(() => bob.stores()).toEqual([...stores, 0]);
+  const asked = await bob.asked();
+  await bob.button("Undeafen").click();
+  await expect(ann.tile("Bob")).toHaveAccessibleName("Bob");
+  await expect.poll(() => bob.hearing()).toBe(3);
+  expect((await bob.stores())[2]).toBe(0);
+  expect(await bob.madeUp()).toBeLessThan(0.02);
+  expect(await bob.asked()).toBe(asked);
+});
+
 test("a voice plays although the browser tidies up as it begins", async ({ world }) => {
   const [ann, bob] = [await world.person("Ann"), await world.person("Bob")];
   await world.server(ann, bob);

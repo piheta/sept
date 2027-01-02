@@ -288,7 +288,8 @@ type Still struct {
 const MaxStill = 16 << 10
 
 type Status struct {
-	Muted    bool `json:"muted"`
+	Muted bool `json:"muted"`
+	// Deafened also stops the node from sending them any sound.
 	Deafened bool `json:"deafened"`
 	// View says which cameras the app shows large, so that the others know how
 	// sharp theirs has to be: the id of one, "all" if they have the same size, or

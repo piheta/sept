@@ -42,7 +42,10 @@ const TRAILER = 5;
 
 /** The number of Opus, which the node gives it. */
 const OPUS = 111;
-/** How many packets later a copy of each sound travels. That many may get lost in a row. */
+/**
+ * How many packets later a copy of each sound travels. That many may get lost in a row. The node
+ * goes by it, too: see `copies` in internal/sfu/ears.go.
+ */
 const LATER = 3;
 
 /** How far out of order frames may arrive, and how many we remember having seen. */
@@ -58,18 +61,21 @@ interface Key {
 }
 
 const keys = new Map<string, Key>();
+let awake: ReturnType<typeof setInterval> | undefined;
 
 self.onmessage = ({ data: { name, key } }: MessageEvent<KeyMessage>) => {
-  if (!key) {
-    keys.delete(name);
-    return;
-  }
-  keys.set(name, {
-    key: crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]),
-    next: 0,
-    newest: 0,
-    seen: new Uint32Array(WINDOW),
-  });
+  if (!key) keys.delete(name);
+  else
+    keys.set(name, {
+      key: crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]),
+      next: 0,
+      newest: 0,
+      seen: new Uint32Array(WINDOW),
+    });
+  // In WebKit, a worker that has nothing to do about 45 seconds after it began, such as while we are deafened,
+  // takes a second to wake up, and the first voice waits for that. So this one never rests during a call.
+  clearInterval(awake);
+  if (keys.size) awake = setInterval(() => {}, 1000);
 };
 
 // WebRTC's VP8 and VP9 code peeks at the start of a frame to tell keyframes

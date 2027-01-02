@@ -485,10 +485,16 @@ func (n *Node) handle(s *session, f proto.Frame) error {
 			if len(d.View) > maxView || len(d.Most) > maxView {
 				return errors.New("bad view")
 			}
-			n.mu.Lock()
-			defer n.mu.Unlock()
-			s.status = d
-			s.owed += n.announceCalls(s.room)
+			peer, err := n.peer(s)
+			if err != nil {
+				return err
+			}
+			peer.Deafen(d.Deafened, func() {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				s.status = d
+				s.owed += n.announceCalls(s.room)
+			})
 			return nil
 		})
 	case proto.TRTC:

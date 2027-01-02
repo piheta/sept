@@ -130,6 +130,7 @@ type Peer struct {
 	pub   *webrtc.PeerConnection
 	sub   *webrtc.PeerConnection
 	way   *way
+	ears  *ears
 
 	// Guarded by call.mu.
 	shares  map[string]*share
@@ -154,14 +155,14 @@ func (c *Call) Join(offer func(sdp string), slow func(share string, turn bool)) 
 	if err != nil {
 		return nil, err
 	}
-	way := newWay(&c.turns, slow)
-	sub, err := c.sfu.connection(way.line)
+	way, ears := newWay(&c.turns, slow), &ears{}
+	sub, err := c.sfu.connection(way.line, ears)
 	if err != nil {
 		pub.Close()
 		return nil, err
 	}
 	p := &Peer{
-		call: c, offer: offer, pub: pub, sub: sub, way: way,
+		call: c, offer: offer, pub: pub, sub: sub, way: way, ears: ears,
 		shares: map[string]*share{}, watched: map[string]bool{},
 		senders: map[*track]*webrtc.RTPSender{}, fresh: map[*track]*webrtc.TrackLocalStaticRTP{},
 	}
@@ -262,6 +263,16 @@ func (p *Peer) Watch(ids []string) {
 	}
 	p.call.mu.Unlock()
 	p.sync()
+}
+
+// Deafen stops all sound to this peer before the others are told, or lets it go on after that. So what they
+// see is true. Only what waits for a slow TCP line by then still goes out.
+func (p *Peer) Deafen(deaf bool, tell func()) {
+	if deaf {
+		p.ears.close(true)
+	}
+	tell()
+	p.ears.close(deaf)
 }
 
 // Offer handles SDP for what the peer sends, and returns the answer.
@@ -425,6 +436,8 @@ func (t *track) show(p *Peer, out *webrtc.TrackLocalStaticRTP) {
 	v := &viewer{track: t, share: t.remote.StreamID(), out: out.WriteRTP, colours: colourNumber(p.senders[t].GetParameters().HeaderExtensions)}
 	if t.video {
 		v.way = p.way
+	} else {
+		v.out = p.ears.hear(v.out)
 	}
 	t.viewers[p] = v
 	old := !t.full.IsZero() && time.Since(t.full) > keepFor
