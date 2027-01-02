@@ -16,12 +16,16 @@ const copies = 3
 // doesn't come later either.
 type ears struct {
 	interceptor.NoOp
-	mu     sync.RWMutex // whoever sends sound holds it for reading
+	out    sync.RWMutex // whoever gives a packet its new number holds it for reading until that went out
+	mu     sync.RWMutex // whoever sends sound holds it for reading, and takes it after the other one
 	closed bool
 	opened int // how many times they were opened again
 }
 
+// close waits for packets that are on their way out. One with a number that never went out would look lost.
 func (e *ears) close(closed bool) {
+	e.out.Lock()
+	defer e.out.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed && !closed {
@@ -46,6 +50,8 @@ func (e *ears) hear(out func(*rtp.Packet) error) func(*rtp.Packet) error {
 	newest, first, last, less := int64(-1), int64(0), int64(0), int64(0)
 	var said, skipped uint32 // the time of the last one that went out, and how much of the time before it we left out
 	return func(packet *rtp.Packet) error {
+		e.out.RLock()
+		defer e.out.RUnlock()
 		closed, opened := e.state()
 		if newest < 0 {
 			newest = int64(packet.SequenceNumber) - 1

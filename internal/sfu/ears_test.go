@@ -118,6 +118,38 @@ func TestHoursLater(t *testing.T) {
 	}
 }
 
+// Someone is deafened just as a packet has its new number and is on its way out.
+func TestDeafenedAtOnce(t *testing.T) {
+	e, closed := &ears{}, make(chan struct{})
+	var numbers []uint16
+	line := e.BindLocalStream(&interceptor.StreamInfo{MimeType: red.MimeType}, interceptor.RTPWriterFunc(func(header *rtp.Header, _ []byte, _ interceptor.Attributes) (int, error) {
+		numbers = append(numbers, header.SequenceNumber)
+		return 0, nil
+	}))
+	hear := e.hear(func(p *rtp.Packet) error {
+		if p.Timestamp == 5 {
+			go func() { e.close(true); close(closed) }()
+			time.Sleep(50 * time.Millisecond)
+		}
+		_, err := line.Write(&p.Header, nil, nil)
+		return err
+	})
+	for n := range 20 {
+		switch n {
+		case 6:
+			<-closed
+		case 10:
+			e.close(false)
+		}
+		if err := hear(&rtp.Packet{Header: rtp.Header{SequenceNumber: uint16(n), Timestamp: uint32(n)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []uint16{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}; !slices.Equal(numbers, want) {
+		t.Errorf("these went out: %v, want %v", numbers, want)
+	}
+}
+
 // What the others see of someone is true at any moment.
 func TestNobodyIsToldTooSoon(t *testing.T) {
 	p := &Peer{ears: &ears{}}
@@ -194,17 +226,21 @@ func TestDeafened(t *testing.T) {
 	gets(bob, "Bob still hears Alice")
 
 	bob.peer.Deafen(true, func() {})
-	before, others := int64(0), hears(carol)
-	eventually(t, "what was on its way is there", func() bool {
-		before = hears(bob)
-		time.Sleep(200 * time.Millisecond)
-		return hears(bob) == before
-	})
+	// arrives waits until nothing is on its way to someone any more, and returns how much they heard by then.
+	arrives := func(c *client) (packets int64) {
+		t.Helper()
+		eventually(t, "what was on its way is there", func() bool {
+			packets = hears(c)
+			time.Sleep(200 * time.Millisecond)
+			return hears(c) == packets
+		})
+		return packets
+	}
+	before, others := arrives(bob), arrives(carol)
 	plays(40_000)
 	eventually(t, "Carol hears more", func() bool { return hears(carol) > others+100 })
-	if !bob.flows("screen") {
-		t.Error("the screen stopped as well")
-	}
+	arrives(carol)
+	eventually(t, "the screen goes on", func() bool { return bob.flows("screen") })
 	if n := hears(bob) - before; n > 0 {
 		t.Errorf("Bob got %d packets of sound", n)
 	}
