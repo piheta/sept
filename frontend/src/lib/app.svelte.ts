@@ -6,10 +6,10 @@ import { desktop } from "./desktop.svelte";
 import { plain } from "./markdown";
 import { isMuted, unreadEverywhere } from "./muted.svelte";
 import { own } from "./own";
-import { isMac } from "./platform";
+import { isMac, isMacWebKit } from "./platform";
 import { can, canWrite, type Right } from "./roles";
 import { backend, call } from "./services";
-import { play, type Sound } from "./sounds";
+import { play, stayAwake, type Sound } from "./sounds";
 import { serversInOrder } from "./order.svelte";
 import { sidebar } from "./sidebar.svelte";
 import type { Place as Spot } from "./split.svelte";
@@ -370,6 +370,8 @@ class App {
 
   /** Plays a sound when we get into a call, and when it ends for us, however that comes about. */
   #hearCall() {
+    // WebKit would stop everyone's voice for a moment to wake up for the next sound.
+    $effect(() => stayAwake(isMacWebKit && call.status !== "idle"));
     let before: CallStatus = "idle";
     $effect(() => {
       const wasIn = before === "connected" || before === "reconnecting";
